@@ -1,0 +1,15 @@
+build/
+build-bench/
+build-host/
+dist/
+managed_components/
+sdkconfig
+sdkconfig.old
+sdkconfig.defaults.local
+sdkconfig.defaults.bench
+tools/privacy-patterns.local
+tools/sim/node_modules/
+tools/sim/certs/
+.pio/
+.vscode/
+__pycache__/

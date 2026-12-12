@@ -1,0 +1,49 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include "esp_err.h"
+#include "config_store.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum {
+    BRIDGE_SERVER_STATE_UNKNOWN = 0,
+    BRIDGE_SERVER_STATE_PENDING,
+    BRIDGE_SERVER_STATE_UNASSIGNED,
+    BRIDGE_SERVER_STATE_ASSIGNED,
+} bridge_server_state_t;
+
+typedef struct {
+    bool connected;
+    bool session_open;
+    bool sntp_synced;
+    bool net_up;
+    bool dns_ok;
+    bool tls_ok;
+    bool server_reached;
+    bool authenticated;
+    bool serial_ready;
+    bridge_server_state_t server_state;
+    char last_error[64];
+    uint16_t last_close_code;
+    int last_http_status;
+    uint32_t backoff_s;
+    uint64_t rx_bytes;      /* Server -> Serial */
+    uint64_t tx_bytes;      /* Serial -> Server */
+    uint64_t dropped;
+    size_t tx_buf_used;     /* Queued bytes in Server -> Serial ring buffer */
+} ws_bridge_status_t;
+
+esp_err_t ws_bridge_init(const bridge_config_t *cfg);
+void ws_bridge_get_status(ws_bridge_status_t *out);
+bool ws_bridge_is_session_open(void);
+bool ws_bridge_send_button_short(void);
+const char *ws_bridge_server_state_str(bridge_server_state_t state);
+
+#ifdef __cplusplus
+}
+#endif
