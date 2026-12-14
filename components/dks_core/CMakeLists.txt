@@ -29,6 +29,7 @@ idf_component_register(
         "src/log_page.c"
         "src/sec2_session.c"
         "src/bt_policy.c"
+        "src/ota_policy.c"
     INCLUDE_DIRS "include"
 )
 

@@ -348,6 +348,97 @@ static void test_admin_local_auth_grant_and_user_set(void)
     TEST_ASSERT_EQUAL_STRING("verifierB64", err.field);
 }
 
+static void test_admin_ota_ops(void)
+{
+    dks_admin_req_t req;
+    dks_admin_parse_err_t err;
+    const char *sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    char json[1024];
+
+    /* Valid ota_start without pqSig */
+    snprintf(json, sizeof(json),
+             "{\"type\":\"admin\",\"id\":50,\"op\":\"ota_start\","
+             "\"releaseId\":\"rel-1\",\"version\":\"1.2.0\",\"boardVariant\":\"p4-eth\","
+             "\"sha256\":\"%s\",\"size\":1048576,\"otaToken\":\"tok_abc_123\"}",
+             sha);
+    TEST_ASSERT_TRUE(dks_admin_parse_request(json, strlen(json), &req, &err));
+    TEST_ASSERT_EQUAL_INT(DKS_ADMIN_OP_OTA_START, req.op);
+    TEST_ASSERT_TRUE(dks_admin_op_requires_no_session(req.op));
+    TEST_ASSERT_EQUAL_STRING("rel-1", req.ota_release_id);
+    TEST_ASSERT_EQUAL_STRING("1.2.0", req.ota_version);
+    TEST_ASSERT_EQUAL_STRING("p4-eth", req.ota_board_variant);
+    TEST_ASSERT_EQUAL_UINT32(1048576U, req.ota_size);
+    TEST_ASSERT_EQUAL_STRING("tok_abc_123", req.ota_token);
+    TEST_ASSERT_FALSE(req.has_pq_sig);
+
+    /* Valid ota_start with pqSig */
+    snprintf(json, sizeof(json),
+             "{\"type\":\"admin\",\"id\":51,\"op\":\"ota_start\","
+             "\"releaseId\":\"rel-2\",\"version\":\"1.2.1\",\"boardVariant\":\"p4-wifi6\","
+             "\"sha256\":\"%s\",\"size\":2048,\"otaToken\":\"tok2\","
+             "\"pqSig\":{\"alg\":\"ml-dsa-65\",\"keyId\":\"k1\",\"sigB64\":\"AAAA\"}}",
+             sha);
+    TEST_ASSERT_TRUE(dks_admin_parse_request(json, strlen(json), &req, &err));
+    TEST_ASSERT_TRUE(req.has_pq_sig);
+    TEST_ASSERT_EQUAL_STRING("ml-dsa-65", req.ota_pq_alg);
+
+    /* Reject url / urlPath */
+    snprintf(json, sizeof(json),
+             "{\"type\":\"admin\",\"id\":52,\"op\":\"ota_start\","
+             "\"url\":\"https://evil.example/fw.bin\","
+             "\"releaseId\":\"rel-1\",\"version\":\"1.2.0\",\"boardVariant\":\"p4-eth\","
+             "\"sha256\":\"%s\",\"size\":2048,\"otaToken\":\"tok\"}",
+             sha);
+    TEST_ASSERT_FALSE(dks_admin_parse_request(json, strlen(json), &req, &err));
+    TEST_ASSERT_EQUAL_STRING("invalid_field", err.code);
+    TEST_ASSERT_EQUAL_STRING("url", err.field);
+
+    snprintf(json, sizeof(json),
+             "{\"type\":\"admin\",\"id\":53,\"op\":\"ota_start\","
+             "\"urlPath\":\"/evil\","
+             "\"releaseId\":\"rel-1\",\"version\":\"1.2.0\",\"boardVariant\":\"p4-eth\","
+             "\"sha256\":\"%s\",\"size\":2048,\"otaToken\":\"tok\"}",
+             sha);
+    TEST_ASSERT_FALSE(dks_admin_parse_request(json, strlen(json), &req, &err));
+    TEST_ASSERT_EQUAL_STRING("invalid_field", err.code);
+    TEST_ASSERT_EQUAL_STRING("urlPath", err.field);
+
+    /* Missing boardVariant -> invalid_field field=boardVariant */
+    snprintf(json, sizeof(json),
+             "{\"type\":\"admin\",\"id\":54,\"op\":\"ota_start\","
+             "\"releaseId\":\"rel-1\",\"version\":\"1.2.0\","
+             "\"sha256\":\"%s\",\"size\":2048,\"otaToken\":\"tok\"}",
+             sha);
+    TEST_ASSERT_FALSE(dks_admin_parse_request(json, strlen(json), &req, &err));
+    TEST_ASSERT_EQUAL_STRING("invalid_field", err.code);
+    TEST_ASSERT_EQUAL_STRING("boardVariant", err.field);
+
+    /* Invalid releaseId -> ota_invalid_release */
+    snprintf(json, sizeof(json),
+             "{\"type\":\"admin\",\"id\":55,\"op\":\"ota_start\","
+             "\"releaseId\":\"../bad\",\"version\":\"1.2.0\",\"boardVariant\":\"p4-eth\","
+             "\"sha256\":\"%s\",\"size\":2048,\"otaToken\":\"tok\"}",
+             sha);
+    TEST_ASSERT_FALSE(dks_admin_parse_request(json, strlen(json), &req, &err));
+    TEST_ASSERT_EQUAL_STRING("ota_invalid_release", err.code);
+
+    /* ota_status & ota_abort */
+    const char *st_json = "{\"type\":\"admin\",\"id\":56,\"op\":\"ota_status\"}";
+    TEST_ASSERT_TRUE(dks_admin_parse_request(st_json, strlen(st_json), &req, &err));
+    TEST_ASSERT_EQUAL_INT(DKS_ADMIN_OP_OTA_STATUS, req.op);
+    TEST_ASSERT_FALSE(dks_admin_op_requires_no_session(req.op));
+
+    const char *ab_json = "{\"type\":\"admin\",\"id\":57,\"op\":\"ota_abort\",\"releaseId\":\"rel-1\"}";
+    TEST_ASSERT_TRUE(dks_admin_parse_request(ab_json, strlen(ab_json), &req, &err));
+    TEST_ASSERT_EQUAL_INT(DKS_ADMIN_OP_OTA_ABORT, req.op);
+    TEST_ASSERT_TRUE(req.has_ota_release_id);
+    TEST_ASSERT_EQUAL_STRING("rel-1", req.ota_release_id);
+
+    const char *ab_no_id = "{\"type\":\"admin\",\"id\":58,\"op\":\"ota_abort\"}";
+    TEST_ASSERT_TRUE(dks_admin_parse_request(ab_no_id, strlen(ab_no_id), &req, &err));
+    TEST_ASSERT_FALSE(req.has_ota_release_id);
+}
+
 void register_admin_req_tests(void)
 {
     RUN_TEST(test_admin_envelope_and_unknown_op);
@@ -357,4 +448,5 @@ void register_admin_req_tests(void)
     RUN_TEST(test_admin_logs_get_bounds);
     RUN_TEST(test_admin_build_error_and_trimming);
     RUN_TEST(test_admin_local_auth_grant_and_user_set);
+    RUN_TEST(test_admin_ota_ops);
 }

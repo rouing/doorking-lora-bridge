@@ -28,6 +28,7 @@ void register_trial_tests(void);
 void register_log_page_tests(void);
 void register_sec2_session_tests(void);
 void register_bt_policy_tests(void);
+void register_ota_policy_tests(void);
 void register_vectors_tests(void);
 
 void setUp(void) {}
@@ -64,6 +65,7 @@ int main(void)
     register_log_page_tests();
     register_sec2_session_tests();
     register_bt_policy_tests();
+    register_ota_policy_tests();
     register_vectors_tests();
     return UNITY_END();
 }

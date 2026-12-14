@@ -1,11 +1,15 @@
 import crypto from 'node:crypto';
+import https from 'node:https';
 import { WebSocket } from 'ws';
 import {
   ADMIN_NO_SESSION_OPS,
   BLE_CHAN_SEC2_CMD,
   BLE_CHAN_SEC2_SESSION,
+  BOARD_FOR_VARIANT,
   BRIDGE_WS_PATH,
   MAX_UINT32,
+  OTA_IMAGE_HEADER_BYTES,
+  OTA_MAX_IMAGE_BYTES,
   SEC2_IDLE_TIMEOUT_S,
   SEC2_MAX_FAILURES,
   buildConsoleAuthStart,
@@ -14,6 +18,7 @@ import {
   buildHello,
   buildSessionAck,
   buildStatus,
+  checkSimOtaAppDesc,
   computeClaimCodeHash,
   decodeBleSec2Frame,
   decodeStrictBase64,
@@ -26,7 +31,10 @@ import {
   isValidConsoleAuthId,
   isValidHostname,
   isValidIpv4,
+  isValidOtaReleaseId,
+  isValidPqSig,
   isValidPrintableAscii,
+  isValidSha256Hex,
   isValidUint32,
   isValidWssUrl,
   parseWssUrl,
@@ -126,6 +134,21 @@ export class SimDevice {
     // Console sign-in state (Wave F11: DC-24, CC-11, CC-12)
     this._nextConsoleAuthId = 1;
     this.consoleAuth = null;
+
+    // Network OTA state (Wave F12: DC-25, RC-24..RC-26)
+    this.otaRollbackPending = options.otaRollbackPending ?? false;
+    this.ota = {
+      state: 'idle',
+      releaseId: null,
+      version: null,
+      percent: 0,
+      bytesWritten: 0,
+      totalBytes: 0,
+      lastResult: null,
+      aborted: false,
+      req: null,
+      espOtaBeginCalled: false,
+    };
   }
 
   _defaultFeatures(boardVariant, keySource) {
@@ -136,7 +159,7 @@ export class SimDevice {
     if (keySource === 'ecdsa_efuse') {
       f.push('hw_ecdsa');
     }
-    f.push('local_setup_page', 'admin', 'local_auth', 'console_auth');
+    f.push('local_setup_page', 'admin', 'local_auth', 'console_auth', 'ota');
     return f;
   }
 
@@ -462,6 +485,9 @@ export class SimDevice {
       'logs_get',
       'local_auth_grant',
       'local_user_set',
+      'ota_start',
+      'ota_status',
+      'ota_abort',
     ]);
     if (!knownOps.has(op)) {
       reply({ ok: false, error: 'unknown_op' });
@@ -519,6 +545,15 @@ export class SimDevice {
             break;
           case 'local_user_set':
             finish(this._opLocalUserSet(msg));
+            break;
+          case 'ota_start':
+            finish(this._opOtaStart(msg));
+            break;
+          case 'ota_status':
+            finish(this._opOtaStatus());
+            break;
+          case 'ota_abort':
+            finish(this._opOtaAbort(msg));
             break;
           default:
             finish({ ok: false, error: 'unknown_op' });
@@ -824,6 +859,266 @@ export class SimDevice {
       generation: msg.generation,
       linked: true,
     };
+  }
+
+  _opOtaStart(msg) {
+    if (this.ota.state === 'downloading' || this.ota.state === 'verifying') {
+      return { ok: false, error: 'ota_in_progress' };
+    }
+    if (this.otaRollbackPending) {
+      return { ok: false, error: 'ota_rollback_pending' };
+    }
+    if (
+      typeof msg.boardVariant !== 'string' ||
+      msg.boardVariant.length === 0 ||
+      !Object.hasOwn(BOARD_FOR_VARIANT, msg.boardVariant)
+    ) {
+      return { ok: false, error: 'invalid_field', field: 'boardVariant' };
+    }
+    if (msg.boardVariant !== this.boardVariant) {
+      return { ok: false, error: 'ota_variant_mismatch' };
+    }
+    if (!isValidOtaReleaseId(msg.releaseId)) {
+      return { ok: false, error: 'ota_invalid_release' };
+    }
+    if (!isValidPrintableAscii(msg.version, 1, 64)) {
+      return { ok: false, error: 'invalid_field', field: 'version' };
+    }
+    if (!isValidSha256Hex(msg.sha256)) {
+      return { ok: false, error: 'invalid_field', field: 'sha256' };
+    }
+    if (
+      !Number.isInteger(msg.size) ||
+      msg.size < OTA_IMAGE_HEADER_BYTES ||
+      msg.size > OTA_MAX_IMAGE_BYTES
+    ) {
+      return { ok: false, error: 'invalid_field', field: 'size' };
+    }
+    if (!isValidPrintableAscii(msg.otaToken, 1, 256)) {
+      return { ok: false, error: 'invalid_field', field: 'otaToken' };
+    }
+    if (!isValidPqSig(msg.pqSig)) {
+      return { ok: false, error: 'invalid_field', field: 'pqSig' };
+    }
+
+    this.ota = {
+      state: 'downloading',
+      releaseId: msg.releaseId,
+      version: msg.version,
+      percent: 0,
+      bytesWritten: 0,
+      totalBytes: msg.size,
+      lastResult: null,
+      aborted: false,
+      req: null,
+      espOtaBeginCalled: false,
+    };
+
+    queueMicrotask(() => this._runOtaDownload(msg));
+    return {
+      ok: true,
+      accepted: true,
+      releaseId: msg.releaseId,
+    };
+  }
+
+  _opOtaStatus() {
+    const res = {
+      ok: true,
+      state: this.ota.state,
+      percent: this.ota.percent,
+      bytesWritten: this.ota.bytesWritten,
+      totalBytes: this.ota.totalBytes,
+    };
+    if (this.ota.releaseId) res.releaseId = this.ota.releaseId;
+    if (this.ota.version) res.version = this.ota.version;
+    if (this.ota.lastResult) res.lastResult = this.ota.lastResult;
+    return res;
+  }
+
+  _opOtaAbort(msg) {
+    if (this.ota.state !== 'downloading' && this.ota.state !== 'verifying') {
+      return { ok: false, error: 'ota_not_active' };
+    }
+    if (msg.releaseId !== undefined && msg.releaseId !== this.ota.releaseId) {
+      return { ok: false, error: 'ota_not_active' };
+    }
+    this.ota.aborted = true;
+    if (this.ota.req) {
+      this.ota.req.destroy();
+    }
+    return { ok: true, aborted: true };
+  }
+
+  _sendWsJson(obj) {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(obj));
+    }
+  }
+
+  _finishOta(releaseId, ok, extra = {}) {
+    this.ota.state = 'idle';
+    this.ota.req = null;
+    this.ota.lastResult = ok ? 'ok' : extra.error ?? 'ota_download_failed';
+    const msg = {
+      type: 'ota_result',
+      releaseId,
+      ok,
+      ...extra,
+    };
+    this._sendWsJson(msg);
+    this._resolveWaiter('ota_result', msg);
+  }
+
+  _runOtaDownload(msg) {
+    const parsed = parseWssUrl(this.url);
+    if (!parsed) {
+      this._finishOta(msg.releaseId, false, { error: 'ota_download_failed' });
+      return;
+    }
+
+    const dialHost = this.connectHost ?? parsed.host;
+    const dialPort = this.connectPort ?? parsed.port;
+    const req = https.request(
+      {
+        host: dialHost,
+        port: dialPort,
+        path: `/api/bridge/v1/ota/${msg.releaseId}`,
+        method: 'GET',
+        ca: this.ca,
+        rejectUnauthorized: this.rejectUnauthorized,
+        servername: parsed.signedHost,
+        headers: {
+          Host: parsed.host,
+          Authorization: `Bearer ${msg.otaToken}`,
+        },
+      },
+      (res) => {
+        if (res.statusCode >= 300 && res.statusCode <= 399) {
+          res.resume();
+          req.destroy();
+          this._finishOta(msg.releaseId, false, { error: 'ota_redirect_refused' });
+          return;
+        }
+        if (res.statusCode !== 200) {
+          res.resume();
+          this._finishOta(msg.releaseId, false, { error: 'ota_download_failed' });
+          return;
+        }
+
+        const hash = crypto.createHash('sha256');
+        let headerBuf = Buffer.alloc(0);
+        let headerChecked = false;
+        let bytesWritten = 0;
+        let lastSentPercent = -1;
+        let lastProgressAt = Date.now();
+        let settled = false;
+
+        const fail = (errorCode) => {
+          if (settled) return;
+          settled = true;
+          res.destroy();
+          req.destroy();
+          this._finishOta(msg.releaseId, false, { error: errorCode });
+        };
+
+        res.on('data', (chunk) => {
+          if (settled) return;
+          if (this.ota.aborted) {
+            fail('ota_aborted');
+            return;
+          }
+
+          if (!headerChecked) {
+            headerBuf = Buffer.concat([headerBuf, chunk]);
+            if (headerBuf.length >= OTA_IMAGE_HEADER_BYTES) {
+              const check = checkSimOtaAppDesc(headerBuf, this.boardVariant);
+              if (!check.ok) {
+                fail(check.error);
+                return;
+              }
+              headerChecked = true;
+              this.ota.espOtaBeginCalled = true;
+            }
+          }
+
+          hash.update(chunk);
+          bytesWritten += chunk.length;
+          if (bytesWritten > msg.size) {
+            fail('ota_download_failed');
+            return;
+          }
+
+          const percent = Math.min(100, Math.floor((bytesWritten * 100) / msg.size));
+          this.ota.bytesWritten = bytesWritten;
+          this.ota.percent = percent;
+
+          const now = Date.now();
+          if (
+            lastSentPercent < 0 ||
+            percent - lastSentPercent >= 10 ||
+            now - lastProgressAt >= 2000
+          ) {
+            lastSentPercent = percent;
+            lastProgressAt = now;
+            this._sendWsJson({
+              type: 'ota_progress',
+              releaseId: msg.releaseId,
+              bytesWritten,
+              totalBytes: msg.size,
+              percent,
+            });
+          }
+        });
+
+        res.on('end', () => {
+          if (settled) return;
+          if (this.ota.aborted) {
+            fail('ota_aborted');
+            return;
+          }
+          if (!headerChecked) {
+            const check = checkSimOtaAppDesc(headerBuf, this.boardVariant);
+            fail(check.error === 'need_more' ? 'ota_download_failed' : check.error);
+            return;
+          }
+          if (bytesWritten !== msg.size) {
+            fail('ota_download_failed');
+            return;
+          }
+          if (hash.digest('hex') !== msg.sha256) {
+            fail('ota_sha256_mismatch');
+            return;
+          }
+          settled = true;
+          if (lastSentPercent < 100) {
+            this._sendWsJson({
+              type: 'ota_progress',
+              releaseId: msg.releaseId,
+              bytesWritten,
+              totalBytes: msg.size,
+              percent: 100,
+            });
+          }
+          this._finishOta(msg.releaseId, true, { version: msg.version });
+        });
+
+        res.on('error', () => {
+          if (settled) return;
+          fail(this.ota.aborted ? 'ota_aborted' : 'ota_download_failed');
+        });
+      },
+    );
+
+    this.ota.req = req;
+    req.on('error', () => {
+      if (this.ota.state === 'downloading') {
+        this._finishOta(msg.releaseId, false, {
+          error: this.ota.aborted ? 'ota_aborted' : 'ota_download_failed',
+        });
+      }
+    });
+    req.end();
   }
 
   sendStatus() {

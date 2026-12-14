@@ -241,6 +241,61 @@ static void test_json_depth_limit(void)
         "{\"op\":\"configure\",\"val\":\"[[[[[[[[[[[[[[[[[[[[\\\"[[[[\"}", 16U));
 }
 
+static void test_proto_ota_features_and_messages(void)
+{
+    dks_hello_params_t hp = {
+        .firmware = "1.0.0",
+        .board = "waveshare-esp32-p4-poe-eth",
+        .board_variant = "p4-eth",
+        .chip_rev = "3.0",
+        .key_source = "nvs_sw",
+        .link = "ethernet",
+        .serial_ready = true,
+        .linked = true,
+        .local_user_gen = 1U,
+        .ota_enabled = true,
+        .ext_led_gpio = -1,
+        .ext_btn_gpio = -1,
+    };
+    cJSON *hello = dks_proto_build_hello(&hp);
+    TEST_ASSERT_NOT_NULL(hello);
+    cJSON *features = cJSON_GetObjectItemCaseSensitive(hello, "features");
+    TEST_ASSERT_NOT_NULL(features);
+    bool found_ota = false;
+    cJSON *el = NULL;
+    cJSON_ArrayForEach(el, features) {
+        if (cJSON_IsString(el) && el->valuestring && strcmp(el->valuestring, "ota") == 0) {
+            found_ota = true;
+        }
+    }
+    TEST_ASSERT_TRUE(found_ota);
+    cJSON_Delete(hello);
+
+    cJSON *prog = dks_proto_build_ota_progress("rel-1", 512000U, 1024000U, 50U);
+    TEST_ASSERT_NOT_NULL(prog);
+    TEST_ASSERT_EQUAL_STRING("ota_progress", cJSON_GetObjectItemCaseSensitive(prog, "type")->valuestring);
+    TEST_ASSERT_EQUAL_STRING("rel-1", cJSON_GetObjectItemCaseSensitive(prog, "releaseId")->valuestring);
+    TEST_ASSERT_EQUAL_UINT32(512000U, (uint32_t)cJSON_GetObjectItemCaseSensitive(prog, "bytesWritten")->valuedouble);
+    TEST_ASSERT_EQUAL_UINT32(1024000U, (uint32_t)cJSON_GetObjectItemCaseSensitive(prog, "totalBytes")->valuedouble);
+    TEST_ASSERT_EQUAL_UINT32(50U, (uint32_t)cJSON_GetObjectItemCaseSensitive(prog, "percent")->valuedouble);
+    cJSON_Delete(prog);
+
+    cJSON *res_ok = dks_proto_build_ota_result("rel-1", true, NULL, true);
+    TEST_ASSERT_NOT_NULL(res_ok);
+    TEST_ASSERT_EQUAL_STRING("ota_result", cJSON_GetObjectItemCaseSensitive(res_ok, "type")->valuestring);
+    TEST_ASSERT_TRUE(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(res_ok, "ok")));
+    TEST_ASSERT_TRUE(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(res_ok, "restarting")));
+    TEST_ASSERT_NULL(cJSON_GetObjectItemCaseSensitive(res_ok, "error"));
+    cJSON_Delete(res_ok);
+
+    cJSON *res_err = dks_proto_build_ota_result("rel-1", false, "ota_sha256_mismatch", false);
+    TEST_ASSERT_NOT_NULL(res_err);
+    TEST_ASSERT_TRUE(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(res_err, "ok")));
+    TEST_ASSERT_EQUAL_STRING("ota_sha256_mismatch", cJSON_GetObjectItemCaseSensitive(res_err, "error")->valuestring);
+    TEST_ASSERT_NULL(cJSON_GetObjectItemCaseSensitive(res_err, "restarting"));
+    cJSON_Delete(res_err);
+}
+
 void register_proto_msg_tests(void)
 {
     RUN_TEST(test_proto_u32_session_id_and_written_wrap);
@@ -248,4 +303,5 @@ void register_proto_msg_tests(void)
     RUN_TEST(test_proto_hello_metadata_and_gpio_matrix);
     RUN_TEST(test_proto_status_fixed_baud_and_rssi);
     RUN_TEST(test_json_depth_limit);
+    RUN_TEST(test_proto_ota_features_and_messages);
 }

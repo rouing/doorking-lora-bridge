@@ -8,6 +8,7 @@
 #include "driver/gpio.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "ota_mgr.h"
 #include "prov_mgr.h"
 #include "radio_txn.h"
 #include "ws_bridge.h"
@@ -36,6 +37,13 @@ static void ext_led_status_task(void *arg)
             state = !state;
             gpio_set_level(CONFIG_DKS_EXT_LED_GPIO, state ? 1 : 0);
             (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100));
+            continue;
+        }
+
+        if (ota_mgr_is_active()) {
+            state = !state;
+            gpio_set_level(CONFIG_DKS_EXT_LED_GPIO, state ? 1 : 0);
+            (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(150));
             continue;
         }
 

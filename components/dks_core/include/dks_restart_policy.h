@@ -40,6 +40,36 @@ dks_restart_action_t dks_restart_decide(dks_restart_kind_t kind, dks_port_state_
  */
 const char *dks_restart_refusal_code(dks_restart_action_t action);
 
+/* 30-minute PENDING_VERIFY rollback deadline (Wave F12, RC-24, AD-38). */
+#define DKS_OTA_ROLLBACK_DEADLINE_MS 1800000ULL
+
+typedef struct {
+    bool armed;
+    bool welcome_seen;
+    uint64_t armed_at_ms;
+} dks_rollback_deadline_t;
+
+void dks_rollback_deadline_init(
+    dks_rollback_deadline_t *d,
+    bool pending_verify,
+    uint64_t now_ms);
+
+void dks_rollback_deadline_on_welcome(dks_rollback_deadline_t *d);
+
+bool dks_rollback_deadline_expired(const dks_rollback_deadline_t *d, uint64_t now_ms);
+
+/*
+ * Evaluate rollback deadline against AD-38 timer restart policy:
+ *   - If not expired: *out_should_rollback = false, returns DKS_RESTART_PROCEED.
+ *   - If expired and port_state == FREE: *out_should_rollback = true, returns DKS_RESTART_PROCEED.
+ *   - If expired and port_state != FREE: *out_should_rollback = false, returns DKS_RESTART_WAIT_RCT.
+ */
+dks_restart_action_t dks_rollback_deadline_decide(
+    const dks_rollback_deadline_t *d,
+    uint64_t now_ms,
+    dks_port_state_t port_state,
+    bool *out_should_rollback);
+
 #ifdef __cplusplus
 }
 #endif

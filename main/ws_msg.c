@@ -28,6 +28,7 @@
 #include "esp_timer.h"
 #include "device_identity.h"
 #include "mbedtls/base64.h"
+#include "ota_mgr.h"
 #include "psa/crypto.h"
 #include "prov_mgr.h"
 #include "radio_txn.h"
@@ -291,6 +292,7 @@ void ws_bridge_populate_features(cJSON *features)
 #endif
     cJSON_AddItemToArray(features, cJSON_CreateString("local_auth"));
     cJSON_AddItemToArray(features, cJSON_CreateString("console_auth"));
+    cJSON_AddItemToArray(features, cJSON_CreateString("ota"));
     if (strcmp(device_identity_get_key_source(), "ecdsa_efuse") == 0) {
         cJSON_AddItemToArray(features, cJSON_CreateString("hw_ecdsa"));
     }
@@ -338,6 +340,36 @@ esp_err_t ws_bridge_send_console_gate_assign(uint32_t id, const char *gate_phone
     return ESP_OK;
 }
 
+esp_err_t ws_bridge_send_ota_progress(
+    const char *release_id,
+    uint32_t bytes_written,
+    uint32_t total_bytes,
+    uint8_t percent)
+{
+    cJSON *root = dks_proto_build_ota_progress(release_id, bytes_written, total_bytes, percent);
+    if (!root) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    bool ok = ws_msg_enqueue_cjson(DKS_TEXT_PRIO_4_TELEMETRY, root);
+    cJSON_Delete(root);
+    return ok ? ESP_OK : ESP_ERR_NO_MEM;
+}
+
+esp_err_t ws_bridge_send_ota_result(
+    const char *release_id,
+    bool ok,
+    const char *error,
+    bool restarting)
+{
+    cJSON *root = dks_proto_build_ota_result(release_id, ok, error, restarting);
+    if (!root) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    bool queued = ws_msg_enqueue_cjson(DKS_TEXT_PRIO_4_TELEMETRY, root);
+    cJSON_Delete(root);
+    return queued ? ESP_OK : ESP_ERR_NO_MEM;
+}
+
 void send_hello_msg(void)
 {
     usb_host_status_t usb;
@@ -376,6 +408,7 @@ void send_hello_msg(void)
         .wireless_enabled = wireless_enabled,
         .local_auth_enabled = true,
         .console_auth_enabled = true,
+        .ota_enabled = true,
         .ext_led_gpio = CONFIG_DKS_EXT_LED_GPIO,
         .ext_btn_gpio = CONFIG_DKS_EXT_BTN_GPIO,
     };
@@ -832,12 +865,14 @@ void handle_control_json(const char *json_str)
                 if (ota_err == ESP_OK) {
                     ESP_LOGI(TAG, "Marked OTA app valid after first authenticated welcome");
                     s_ota_marked_valid = true;
+                    ota_mgr_cancel_rollback_timer();
                 } else {
                     ESP_LOGW(TAG, "esp_ota_mark_app_valid_cancel_rollback failed: %s",
                              esp_err_to_name(ota_err));
                 }
             } else {
                 s_ota_marked_valid = true;
+                ota_mgr_cancel_rollback_timer();
             }
         }
 
@@ -934,6 +969,17 @@ void handle_control_json(const char *json_str)
 
         if (cJSON_IsString(state_item) && state_item->valuestring) {
             if (strcmp(state_item->valuestring, "open") == 0) {
+                if (ota_mgr_is_active()) {
+                    cJSON *ack = dks_proto_build_session_ack(req_id, "busy");
+                    if (ack) {
+                        cJSON_AddStringToObject(ack, "reason", "ota_in_progress");
+                        (void)ws_msg_enqueue_cjson(DKS_TEXT_PRIO_1_AUTH_HELLO_ACK, ack);
+                        cJSON_Delete(ack);
+                    }
+                    ESP_LOGW(TAG, "Session open refused: ota_in_progress (id=%" PRIu32 ")", req_id);
+                    cJSON_Delete(root);
+                    return;
+                }
                 ws_session_open_ctx_t open_ctx = {
                     .req_id = req_id,
                     .token = 0,

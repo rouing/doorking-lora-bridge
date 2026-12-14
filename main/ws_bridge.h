@@ -51,6 +51,16 @@ bool ws_bridge_is_mandated_wait(void);
 esp_err_t ws_bridge_send_admin_result(const char *json, size_t len);
 esp_err_t ws_bridge_send_console_auth_start(uint32_t id);
 esp_err_t ws_bridge_send_console_gate_assign(uint32_t id, const char *gate_phone);
+esp_err_t ws_bridge_send_ota_progress(
+    const char *release_id,
+    uint32_t bytes_written,
+    uint32_t total_bytes,
+    uint8_t percent);
+esp_err_t ws_bridge_send_ota_result(
+    const char *release_id,
+    bool ok,
+    const char *error,
+    bool restarting);
 
 /* RTC_NOINIT_ATTR persisted backoff & button state (AD-23) */
 void ws_bridge_flush_rtc_state(void);

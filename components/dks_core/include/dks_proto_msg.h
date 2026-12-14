@@ -27,6 +27,7 @@ typedef struct {
     bool wireless_enabled;
     bool local_auth_enabled;
     bool console_auth_enabled;
+    bool ota_enabled;
     int ext_led_gpio;
     int ext_btn_gpio;
 } dks_hello_params_t;
@@ -61,6 +62,16 @@ cJSON *dks_proto_build_hello(const dks_hello_params_t *p);
 cJSON *dks_proto_build_status(const dks_status_params_t *p);
 cJSON *dks_proto_build_session_ack(uint32_t session_id, const char *state);
 cJSON *dks_proto_build_credit(uint32_t session_id, uint32_t written);
+cJSON *dks_proto_build_ota_progress(
+    const char *release_id,
+    uint32_t bytes_written,
+    uint32_t total_bytes,
+    uint8_t percent);
+cJSON *dks_proto_build_ota_result(
+    const char *release_id,
+    bool ok,
+    const char *error,
+    bool restarting);
 
 /* DC-24 Console device-code sign-in & gate assignment messages. */
 typedef struct {

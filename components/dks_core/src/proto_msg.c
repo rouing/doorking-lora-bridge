@@ -136,6 +136,9 @@ cJSON *dks_proto_build_hello(const dks_hello_params_t *p)
     if (p->console_auth_enabled) {
         cJSON_AddItemToArray(features, cJSON_CreateString("console_auth"));
     }
+    if (p->ota_enabled) {
+        cJSON_AddItemToArray(features, cJSON_CreateString("ota"));
+    }
     if (p->key_source && strcmp(p->key_source, "ecdsa_efuse") == 0) {
         cJSON_AddItemToArray(features, cJSON_CreateString("hw_ecdsa"));
     }
@@ -530,4 +533,65 @@ bool dks_proto_parse_console_gate_assign_result(
 
     cJSON_Delete(root);
     return true;
+}
+
+cJSON *dks_proto_build_ota_progress(
+    const char *release_id,
+    uint32_t bytes_written,
+    uint32_t total_bytes,
+    uint8_t percent)
+{
+    if (!release_id || release_id[0] == '\0') {
+        return NULL;
+    }
+    if (percent > 100U) {
+        percent = 100U;
+    }
+    cJSON *root = cJSON_CreateObject();
+    if (!root) {
+        return NULL;
+    }
+    if (!cJSON_AddStringToObject(root, "type", "ota_progress") ||
+        !cJSON_AddStringToObject(root, "releaseId", release_id) ||
+        !cJSON_AddNumberToObject(root, "bytesWritten", (double)bytes_written) ||
+        !cJSON_AddNumberToObject(root, "totalBytes", (double)total_bytes) ||
+        !cJSON_AddNumberToObject(root, "percent", (double)percent)) {
+        cJSON_Delete(root);
+        return NULL;
+    }
+    return root;
+}
+
+cJSON *dks_proto_build_ota_result(
+    const char *release_id,
+    bool ok,
+    const char *error,
+    bool restarting)
+{
+    if (!release_id || release_id[0] == '\0') {
+        return NULL;
+    }
+    cJSON *root = cJSON_CreateObject();
+    if (!root) {
+        return NULL;
+    }
+    if (!cJSON_AddStringToObject(root, "type", "ota_result") ||
+        !cJSON_AddStringToObject(root, "releaseId", release_id) ||
+        !cJSON_AddBoolToObject(root, "ok", ok)) {
+        cJSON_Delete(root);
+        return NULL;
+    }
+    if (!ok && error && error[0] != '\0') {
+        if (!cJSON_AddStringToObject(root, "error", error)) {
+            cJSON_Delete(root);
+            return NULL;
+        }
+    }
+    if (restarting) {
+        if (!cJSON_AddBoolToObject(root, "restarting", true)) {
+            cJSON_Delete(root);
+            return NULL;
+        }
+    }
+    return root;
 }

@@ -11,6 +11,7 @@
 #include "dks_admin_req.h"
 #include "dks_at_profile.h"
 #include "dks_cfg_validate.h"
+#include "dks_ota_policy.h"
 #include "dks_radio_state.h"
 #include "dks_trial.h"
 #include "esp_app_desc.h"
@@ -25,6 +26,8 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "log_ring.h"
+#include "mbedtls/platform_util.h"
+#include "ota_mgr.h"
 #include "prov_mgr.h"
 #include "radio_txn.h"
 #include "restart_gate.h"
@@ -306,6 +309,10 @@ static bool handle_config_set(int32_t id, bool *commit_restart_out)
 {
     *commit_restart_out = false;
 
+    if (ota_mgr_is_active()) {
+        return build_error_resp(id, "ota_in_progress", NULL, -1);
+    }
+
     dks_restart_action_t act = dks_restart_gate_reserve(DKS_RESTART_COMMAND);
     if (act == DKS_RESTART_REFUSE_SESSION_OPEN) {
         return build_error_resp(id, "session_open", NULL, -1);
@@ -487,6 +494,10 @@ static bool handle_restart(int32_t id, bool *commit_restart_out)
 {
     *commit_restart_out = false;
 
+    if (ota_mgr_is_active()) {
+        return build_error_resp(id, "ota_in_progress", NULL, -1);
+    }
+
     dks_restart_action_t act = dks_restart_gate_reserve(DKS_RESTART_COMMAND);
     if (act == DKS_RESTART_REFUSE_SESSION_OPEN) {
         return build_error_resp(id, "session_open", NULL, -1);
@@ -612,6 +623,99 @@ static bool handle_local_user_set(int32_t id)
     return ok;
 }
 
+static bool handle_ota_start(int32_t id)
+{
+    dks_ota_err_t verr = dks_ota_validate_variant(s_req.ota_board_variant, CONFIG_DKS_BOARD_VARIANT);
+    if (verr == DKS_OTA_ERR_INVALID_FIELD) {
+        mbedtls_platform_zeroize(s_req.ota_token, sizeof(s_req.ota_token));
+        return build_error_resp(id, "invalid_field", "boardVariant", -1);
+    }
+    if (verr != DKS_OTA_OK) {
+        mbedtls_platform_zeroize(s_req.ota_token, sizeof(s_req.ota_token));
+        return build_error_resp(id, dks_ota_err_code(verr), NULL, -1);
+    }
+
+    const char *invalid_field = NULL;
+    dks_ota_err_t err = ota_mgr_start(
+        s_req.ota_release_id,
+        s_req.ota_version,
+        s_req.ota_board_variant,
+        s_req.ota_sha256,
+        s_req.ota_size,
+        s_req.ota_token,
+        &invalid_field);
+    mbedtls_platform_zeroize(s_req.ota_token, sizeof(s_req.ota_token));
+
+    if (err != DKS_OTA_OK) {
+        if (err == DKS_OTA_ERR_INVALID_FIELD) {
+            return build_error_resp(id, "invalid_field", invalid_field, -1);
+        }
+        const char *code = dks_ota_err_code(err);
+        return build_error_resp(id, code ? code : "internal_error", NULL, -1);
+    }
+
+    cJSON *root = create_ok_root(id);
+    if (!root) {
+        return false;
+    }
+    cJSON_AddBoolToObject(root, "accepted", 1);
+    cJSON_AddStringToObject(root, "releaseId", s_req.ota_release_id);
+    bool ok = dks_admin_serialize_trimmed(root, s_resp_buf, sizeof(s_resp_buf));
+    cJSON_Delete(root);
+    return ok;
+}
+
+static bool handle_ota_status(int32_t id)
+{
+    ota_status_t st;
+    ota_mgr_get_status(&st);
+
+    cJSON *root = create_ok_root(id);
+    if (!root) {
+        return false;
+    }
+    cJSON_AddStringToObject(root, "state", st.state);
+    if (st.has_release) {
+        cJSON_AddStringToObject(root, "releaseId", st.release_id);
+        cJSON_AddStringToObject(root, "version", st.version);
+    }
+    cJSON_AddNumberToObject(root, "percent", (double)st.percent);
+    cJSON_AddNumberToObject(root, "bytesWritten", (double)st.bytes_written);
+    cJSON_AddNumberToObject(root, "totalBytes", (double)st.total_bytes);
+    if (st.has_last_result) {
+        cJSON *lr = cJSON_AddObjectToObject(root, "lastResult");
+        if (lr) {
+            cJSON_AddStringToObject(lr, "releaseId", st.last_release_id);
+            cJSON_AddBoolToObject(lr, "ok", st.last_ok ? 1 : 0);
+            if (!st.last_ok && st.last_error[0] != '\0') {
+                cJSON_AddStringToObject(lr, "error", st.last_error);
+            }
+        }
+    }
+
+    bool ok = dks_admin_serialize_trimmed(root, s_resp_buf, sizeof(s_resp_buf));
+    cJSON_Delete(root);
+    return ok;
+}
+
+static bool handle_ota_abort(int32_t id)
+{
+    dks_ota_err_t err = ota_mgr_abort(s_req.has_ota_release_id ? s_req.ota_release_id : NULL);
+    if (err != DKS_OTA_OK) {
+        const char *code = dks_ota_err_code(err);
+        return build_error_resp(id, code ? code : "ota_not_active", NULL, -1);
+    }
+
+    cJSON *root = create_ok_root(id);
+    if (!root) {
+        return false;
+    }
+    cJSON_AddBoolToObject(root, "aborted", 1);
+    bool ok = dks_admin_serialize_trimmed(root, s_resp_buf, sizeof(s_resp_buf));
+    cJSON_Delete(root);
+    return ok;
+}
+
 static void admin_task(void *arg)
 {
     (void)arg;
@@ -672,16 +776,29 @@ static void admin_task(void *arg)
             case DKS_ADMIN_OP_LOCAL_USER_SET:
                 built = handle_local_user_set(s_req.id);
                 break;
+            case DKS_ADMIN_OP_OTA_START:
+                built = handle_ota_start(s_req.id);
+                break;
+            case DKS_ADMIN_OP_OTA_STATUS:
+                built = handle_ota_status(s_req.id);
+                break;
+            case DKS_ADMIN_OP_OTA_ABORT:
+                built = handle_ota_abort(s_req.id);
+                break;
             default:
                 built = build_error_resp(s_req.id, "unknown_op", NULL, -1);
                 break;
             }
         }
 
+        mbedtls_platform_zeroize(s_req.ota_token, sizeof(s_req.ota_token));
+
         if (!built) {
             int32_t err_id = (s_req.id > 0) ? s_req.id : extract_id_best_effort(s_req_buf, s_req_len);
             built = build_error_resp(err_id, "internal_error", NULL, -1);
         }
+
+        mbedtls_platform_zeroize(s_req_buf, sizeof(s_req_buf));
 
         if (built) {
             (void)ws_bridge_send_admin_result(s_resp_buf, strlen(s_resp_buf));

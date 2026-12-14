@@ -7,6 +7,7 @@
 #include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "ota_mgr.h"
 #include "restart_gate.h"
 #include "usb_serial_host.h"
 
@@ -165,7 +166,7 @@ dks_rct_err_t radio_txn_run(
     if (out == NULL) {
         return DKS_RCT_ERR_INVALID_ARG;
     }
-    if (dks_restart_gate_is_pending()) {
+    if (dks_restart_gate_is_pending() || ota_mgr_is_active()) {
         memset(out, 0, sizeof(*out));
         out->err = DKS_RCT_ERR_BUSY;
         out->radio_state = radio_txn_get_state();

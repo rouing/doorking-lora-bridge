@@ -1,10 +1,10 @@
 # DoorKing RS-232 USB Bridge (`DKS-RS232-USB-BRIDGE`)
 
-ESP-IDF v6.1.1 firmware (`v1.9.0`) for Waveshare ESP32-P4 Rev 3.x (`ESP32-P4NRW32X`) network bridges. The bridge hosts a Waveshare USB-TO-LoRa stick (`1A86:55D3`) on its USB 2.0 High-Speed OTG port at a fixed **19200 8N1** serial rate, dials out to the DoorKing server over an authenticated `wss://` WebSocket on port 443, and forwards Series 30 RS-232 bytes between the server and the gate radio link without requiring site VPNs or inbound port forwarding.
+ESP-IDF v6.1.1 firmware (`v1.10.0`) for Waveshare ESP32-P4 Rev 3.x (`ESP32-P4NRW32X`) network bridges. The bridge hosts a Waveshare USB-TO-LoRa stick (`1A86:55D3`) on its USB 2.0 High-Speed OTG port at a fixed **19200 8N1** serial rate, dials out to the DoorKing server over an authenticated `wss://` WebSocket on port 443, and forwards Series 30 RS-232 bytes between the server and the gate radio link without requiring site VPNs or inbound port forwarding.
 
 ## Documentation & Quickstart
 
-- **Wire & Provisioning Protocol Specification:** [`docs/PROTOCOL.md`](docs/PROTOCOL.md) (`DC-1`–`DC-21`, `DC-23`, `DC-24`, `DC-26`, `DC-27`, `PC-1`–`PC-21`, `CC-1`–`CC-9`, `CC-11`–`CC-14`, `RC-1`–`RC-14`, `RC-22`–`RC-23`; `DC-22`, `CC-10`, and `RC-15`–`RC-21` reserved)
+- **Wire & Provisioning Protocol Specification:** [`docs/PROTOCOL.md`](docs/PROTOCOL.md) (`DC-1`–`DC-21`, `DC-23`–`DC-27`, `PC-1`–`PC-21`, `CC-1`–`CC-9`, `CC-11`–`CC-14`, `RC-1`–`RC-14`, `RC-22`–`RC-26`; `DC-22`, `CC-10`, and `RC-15`–`RC-21` reserved)
 - **Hardware Bench Verification Checklist:** [`docs/BENCH.md`](docs/BENCH.md) (`B-1`–`B-39`, with `B-16` gating conditional Wave F9)
 
 ```bash
@@ -14,8 +14,8 @@ ESP-IDF v6.1.1 firmware (`v1.9.0`) for Waveshare ESP32-P4 Rev 3.x (`ESP32-P4NRW3
 # Run the pure-C host unit test suite (Unity + cJSON + ASan + UBSan)
 ./tools/test-host.sh
 
-# Build release artifacts + manifests in dist/1.9.0/
-./tools/release.sh
+# Build signed release artifacts + manifests in dist/1.10.0/
+DKS_OTA_SIGN_KEYS=/path/to/rsa3072-key.pem ./tools/release.sh
 ```
 
 ## Supported Hardware Variants
@@ -119,7 +119,7 @@ Because `GPIO35` (`BOOT`) is shared with Ethernet RMII `TXD1` on both ESP32-P4 b
   - A **short tap** after boot cycles the DTU's physical serial interface through `RS485 -> RS232 -> RS422`, moving it off `RS-232`.
   - A **long hold** (> 3 s after boot) factory-resets the DTU to `RS485 9600 8N1`.
   - Either action immediately cuts RS-232 communication with the DoorKing gate board until reconfigured on site.
-- **Stick firmware updates (not supported through the bridge in this release):** **This release (`1.9.0`) cannot update the USB LoRa stick firmware.** Bridge-hosted stick updates (Wave F9) are conditional on listen-only bench check `B-16` in [`docs/BENCH.md`](docs/BENCH.md) proving that the stick emits `3F 3E 01 0A` unprompted without writing a probe byte (`INV-20`). Update the stick (and DTU) on a computer away from the gate before installation. In [`docs/PROTOCOL.md`](docs/PROTOCOL.md), `DC-22` and `RC-15` through `RC-21` (and `CC-10`) are listed as reserved.
+- **Stick firmware updates (not supported through the bridge in this release):** **This release (`1.10.0`) cannot update the USB LoRa stick firmware.** Bridge-hosted stick updates (Wave F9) are conditional on listen-only bench check `B-16` in [`docs/BENCH.md`](docs/BENCH.md) proving that the stick emits `3F 3E 01 0A` unprompted without writing a probe byte (`INV-20`). Update the stick (and DTU) on a computer away from the gate before installation. In [`docs/PROTOCOL.md`](docs/PROTOCOL.md), `DC-22` and `RC-15` through `RC-21` (and `CC-10`) are listed as reserved.
 
 ## Setting it up
 
@@ -192,7 +192,12 @@ Once authenticated in server state `unassigned` or `assigned`, the bridge advert
 
 - **RISC-V task stack budgets & 32 MB HEX PSRAM ring buffer (`D-2`, `D-12`):** Task stacks are sized for ESP32-P4 RISC-V (`riscv32-esp-elf-gcc` 15.2, Picolibc, Mbed TLS 4.1.1 / PSA Crypto, and USB 2.0 HS OTG host): `main`, WebSocket client, remote admin (`dks_admin`, using static off-stack buffers), UART0 console (`console`, using static line buffers), `httpd`, and (on `p4-wifi6`) `nimble_host` run with 8,192-byte stacks; `ws_supervisor` uses 6,144 bytes; `supervisor`, `ws_serial_writer`, `ws_serial_reader`, `ws_text_tx`, and `sys_evt` (`CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=4096`) use 4,096 bytes. Runtime diagnostics (`diag.c`) track stack high-water marks across application and system tasks (`sys_evt`, `esp_timer`, `tcpip`, `emac_rx`, USB host, `httpd`, and `nimble_host` / `esp_hosted` on `p4-wifi6`) along with minimum free internal SRAM. Both boards provide 32 MB of 200 MHz HEX PSRAM (`CONFIG_SPIRAM_MODE_HEX=y`); the 512 KiB server-to-serial ring buffer is allocated strictly in PSRAM with no silent 32 KiB internal-SRAM fallback (`WS_FALLBACK_RINGBUF_BYTES` is removed, and a PSRAM allocation failure is treated as a fatal hardware fault).
 - **30 s Task Watchdog & 5 s sliced waits (`D-7`):** `esp_task_wdt` is configured with a 30 s panic timeout (`CONFIG_ESP_TASK_WDT_TIMEOUT_S=30`, `CONFIG_ESP_TASK_WDT_PANIC=y`). The system supervisor, WebSocket link supervisor (`ws_supervisor`), serial reader (`ws_serial_reader`), serial writer (`ws_serial_writer`), outgoing text pacer (`ws_text_tx`), remote admin worker (`dks_admin`), and UART0 console (`console`) all subscribe to the Task Watchdog and slice blocking waits into at most 5 s intervals (`<= 5 s` per wait slice, no single blocking call `> 10 s`) with `esp_task_wdt_reset()` between slices. Blocking WebSocket client teardown (`esp_websocket_client_stop` / `esp_websocket_client_destroy`) runs in a dedicated unsubscribed helper task while `ws_supervisor` waits in 5 s slices up to 60 s before triggering a gated recovery restart (`AD-38`).
-- **OTA rollback protection (`D-5`, `AD-26`, `AD-42`):** Bootloader rollback is enabled (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`). A newly booted OTA image is not marked valid in `app_main`; instead, `esp_ota_mark_app_valid_cancel_rollback()` is called only once the bridge completes its first authenticated server handshake and receives `welcome`. If a new image crashes, triggers the Task Watchdog, or resets before reaching `welcome`, the bootloader automatically rolls back to the previous working 4 MiB OTA slot (`ota_0` / `ota_1`) (30-minute self-rollback arrives in Wave F12).
+- **OTA rollback protection (`D-5`, `AD-26`, `AD-42`):** Bootloader rollback is enabled (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`). A newly booted OTA image enters `ESP_OTA_IMG_PENDING_VERIFY` and is marked valid via `esp_ota_mark_app_valid_cancel_rollback()` only after the bridge completes its first authenticated server handshake and receives `welcome`. If a new image crashes or trips the Task Watchdog before `welcome`, the bootloader automatically rolls back to the previous 4 MiB OTA slot (`ota_0` / `ota_1`); if it keeps running for `30` minutes without reaching `welcome`, the firmware self-rolls back via `esp_ota_mark_app_invalid_rollback_and_reboot()`.
+
+### Network HTTPS OTA Updates (`DC-25`, `RC-24`–`RC-26`, Wave F12)
+- **Same-host HTTPS pull (no redirects):** `ota_start` sends `{releaseId, version, boardVariant, sha256, size, otaToken, pqSig?}` without a URL. The bridge constructs `https://<serverUrl host>/api/bridge/v1/ota/<releaseId>` itself, authenticates with `Authorization: Bearer <otaToken>`, refuses any `3xx` redirect (`ota_redirect_refused`, zero requests to redirect targets), and streams `ota_progress` / `ota_result` via `text_pacer.c`.
+- **Dual-variant safety (`RC-26`):** `ota_start` rejects any mismatched `boardVariant` (`ota_variant_mismatch`) before opening an HTTPS connection, and the downloader inspects `esp_app_desc_t.project_name` (`dks-bridge-p4-eth` or `dks-bridge-p4-wifi6`) at offset `80` in the first `288` bytes before calling `esp_ota_begin()`.
+- **RSA-3072 signing & reserved `pqSig`:** `tools/sign-release.sh` wraps `espsecure sign-data --version 2` and `espsecure verify-signature --version 2` for up to 3 RSA-3072 keys supplied via `DKS_OTA_SIGN_KEYS`. `ota-manifest.json` and `ota_start` also reserve an optional `pqSig` metadata slot (`{alg, keyId, sigB64}` or `null`).
 - **Flash ELF core dump & auto-erase (`AD-26`):** Panic core dumps are written in ELF format with SHA-256 integrity checks (`CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y`) to the dedicated `coredump` flash partition (`AD-26`, 64 KiB budget in `0x40000` partition at `0x830000`, marked `encrypted` so dumps are XTS-AES-256 encrypted under Flash Encryption on locked production units and stored in plain flash on unlocked bench units). At boot, `diag_init()` caches the ELF summary into RAM via `esp_core_dump_get_summary()`; `diag_get_crash_summary()` serves it once to console `status` or server `status_get` and schedules `diag_poll_pending_erase()` to erase the flash partition outside the mutex when no session is active.
 - **Identity diagnostics (`D-6`, `UD-F22`, `UD-F23`):** `device_identity_init()` reports both `keySource` (`"ecdsa_efuse"` when using the hardware-sealed ECDSA P-256 key in eFuse `BLOCK_KEY5` on locked production units vs. `"nvs_sw"` when using the PSA Crypto P-256 key in NVS `bridge_id` on unlocked bench units) and the boot initialization/regeneration reason (`loaded`, `generated_first_boot`, `regenerated_corrupt`, `generated_nvs_erased`, or `efuse_hardware`). Both `keySource` and the init/regeneration reason are logged at boot, displayed in console `status` and server `status_get`, and indicated on the optional external LED when `CONFIG_DKS_EXT_LED_GPIO >= 0`.
 
@@ -269,17 +274,17 @@ Pure-C protocol, URL, IPv4, backoff, and NVS-policy modules live in `components/
 ./tools/test-host.sh --selftest
 ```
 
-### Build Release Artifacts
+### Build & Sign Release Artifacts
 
 ```bash
-./tools/release.sh
+DKS_OTA_SIGN_KEYS=/path/to/rsa3072-key1.pem[:/path/to/key2.pem] ./tools/release.sh
 ```
 
-`tools/release.sh` runs a clean build of both `p4-eth` and `p4-wifi6`, verifies `build/<variant>/sdkconfig` against `tools/release-flags.txt` (rejecting any bench test-CA overrides), merges flash images, and writes flat release outputs to `dist/<version>/`:
+`tools/release.sh` runs a clean build of both `p4-eth` and `p4-wifi6`, verifies `build/<variant>/sdkconfig` against `tools/release-flags.txt` (rejecting any bench test-CA overrides), merges flash images, signs both `ota.bin` images with RSA-3072 via `tools/sign-release.sh` (refusing unsigned builds when `CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y` unless `--allow-unsigned-dev` is passed), and writes flat release outputs to `dist/<version>/`:
 - `dks-bridge-p4-eth-merged.bin` and `dks-bridge-p4-eth-ota.bin`
 - `dks-bridge-p4-wifi6-merged.bin` and `dks-bridge-p4-wifi6-ota.bin`
-- `ota-manifest.json`
-- `webtools-manifest-p4-eth.json` and `webtools-manifest-p4-wifi6.json`
+- `ota-manifest.json` (`{version, variants: {"p4-eth": ..., "p4-wifi6": ...}}`, with `pqSig: null`)
+- `webtools-manifest-p4-eth.json` and `webtools-manifest-p4-wifi6.json` (`chipFamily: "ESP32-P4"`, offset `0`)
 - `build-flags-p4-eth.txt`, `build-flags-p4-wifi6.txt`, and `SHA256SUMS`
 
 ## Flashing Over USB-C UART0

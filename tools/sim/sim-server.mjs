@@ -17,6 +17,8 @@ import {
   validateConsoleGateAssign,
   validateCredit,
   validateHello,
+  validateOtaProgress,
+  validateOtaResult,
   validateSessionAck,
   verifyAuthSignature,
 } from './protocol.mjs';
@@ -176,6 +178,9 @@ export class SimServer {
     ).map((g) => ({ ...g }));
     this.pendingConsoleAuths = new Map();
     this.consoleAuthAuditLog = [];
+    this.otaReleases = new Map();
+    this.otaRequests = [];
+    this.redirectTargetHits = 0;
 
     const { keyPem, certPem } =
       options.keyPem && options.certPem
@@ -199,7 +204,7 @@ export class SimServer {
       cert: this.certPem,
     });
 
-    this._httpServer.on('request', (_req, res) => {
+    this._httpServer.on('request', (req, res) => {
       if (this.redirect302) {
         res.writeHead(302, {
           Location:
@@ -210,6 +215,71 @@ export class SimServer {
         res.end();
         return;
       }
+
+      const urlPath = (req.url || '').split('?')[0];
+      if (urlPath.startsWith('/redirect-target')) {
+        this.redirectTargetHits += 1;
+        res.writeHead(200, { 'Content-Type': 'text/plain' });
+        res.end('redirect target');
+        return;
+      }
+
+      const otaPrefix = '/api/bridge/v1/ota/';
+      if (req.method === 'GET' && urlPath.startsWith(otaPrefix)) {
+        const releaseId = urlPath.slice(otaPrefix.length);
+        const auth = req.headers.authorization || '';
+        this.otaRequests.push({ method: req.method, path: urlPath, releaseId, auth });
+
+        const release = this.otaReleases.get(releaseId);
+        if (!release) {
+          res.writeHead(404);
+          res.end();
+          return;
+        }
+        if (auth !== `Bearer ${release.otaToken}`) {
+          res.writeHead(401);
+          res.end();
+          return;
+        }
+        if (release.redirectTo) {
+          res.writeHead(302, { Location: release.redirectTo });
+          res.end();
+          return;
+        }
+
+        res.writeHead(200, {
+          'Content-Type': 'application/octet-stream',
+          'Content-Length': String(release.data.length),
+          'X-DKS-OTA-SHA256': release.sha256,
+        });
+
+        if (release.chunkSize > 0 || release.chunkDelayMs > 0) {
+          const step = release.chunkSize > 0 ? release.chunkSize : 1024;
+          const delay = release.chunkDelayMs > 0 ? release.chunkDelayMs : 0;
+          let offset = 0;
+          let closed = false;
+          req.on('close', () => {
+            closed = true;
+          });
+          const pump = () => {
+            if (closed || res.destroyed) return;
+            if (offset >= release.data.length) {
+              res.end();
+              return;
+            }
+            const end = Math.min(release.data.length, offset + step);
+            res.write(release.data.subarray(offset, end));
+            offset = end;
+            setTimeout(pump, delay);
+          };
+          pump();
+          return;
+        }
+
+        res.end(release.data);
+        return;
+      }
+
       res.writeHead(404);
       res.end();
     });
@@ -319,6 +389,8 @@ export class SimServer {
       consoleAuthUser: null,
       consoleAuthGates: null,
       consoleAuthApproved: false,
+      otaProgress: [],
+      otaResults: [],
       credits: [],
       binaryReceived: [],
       unackedBytes: 0,
@@ -543,6 +615,20 @@ export class SimServer {
           resolveWaiter('console_gate_assign', msg);
           break;
         }
+        case 'ota_progress': {
+          if (validateOtaProgress(msg)) {
+            conn.otaProgress.push(msg);
+            resolveWaiter('ota_progress', msg);
+          }
+          break;
+        }
+        case 'ota_result': {
+          if (validateOtaResult(msg)) {
+            conn.otaResults.push(msg);
+            resolveWaiter('ota_result', msg);
+          }
+          break;
+        }
         default:
           break;
       }
@@ -620,6 +706,34 @@ export class SimServer {
     const p = this.waitForEvent(deviceId, `admin_result:${id}`, timeoutMs);
     this.sendAdmin(deviceId, id, op, fields);
     return p;
+  }
+
+  registerOtaRelease({
+    releaseId,
+    boardVariant = 'p4-eth',
+    version = '1.10.0',
+    data,
+    sha256,
+    otaToken,
+    redirectTo = null,
+    chunkSize = 0,
+    chunkDelayMs = 0,
+  }) {
+    const computedSha =
+      sha256 ?? crypto.createHash('sha256').update(data).digest('hex');
+    const entry = {
+      releaseId,
+      boardVariant,
+      version,
+      data,
+      sha256: computedSha,
+      otaToken,
+      redirectTo,
+      chunkSize,
+      chunkDelayMs,
+    };
+    this.otaReleases.set(releaseId, entry);
+    return entry;
   }
 
   async sendLocalAuthGrant(deviceId, id, { grantId, saltB64, verifierB64, ttlS, username }, timeoutMs = 5000) {

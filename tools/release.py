@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 import sys
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -40,6 +41,7 @@ FLAG_PREFIXES = (
     "CONFIG_MBEDTLS_",
     "CONFIG_NVS_",
     "CONFIG_BOOTLOADER_APP_ROLLBACK_",
+    "CONFIG_SECURE_",
     "CONFIG_ESP_HOSTED_",
     "CONFIG_SLAVE_IDF_TARGET_",
     "CONFIG_WIFI_RMT_",
@@ -91,6 +93,11 @@ def main() -> int:
         default=None,
         help="Validate a specific build directory (e.g. build-bench-p4-eth) and refuse if forbidden flags are set.",
     )
+    parser.add_argument(
+        "--allow-unsigned-dev",
+        action="store_true",
+        help="Allow unsigned OTA images for local development even when CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y.",
+    )
     args = parser.parse_args()
 
     version_path = os.path.join(ROOT_DIR, "version.txt")
@@ -123,10 +130,17 @@ def main() -> int:
         "variants": {},
     }
 
+    sign_keys = os.environ.get("DKS_OTA_SIGN_KEYS", "").strip()
+    sign_script = os.path.join(ROOT_DIR, "tools", "sign-release.sh")
+
     for variant in VARIANTS:
         build_dir = os.path.join(ROOT_DIR, "build", variant)
         sdkconfig_path = os.path.join(build_dir, "sdkconfig")
         filtered_flags = validate_sdkconfig(variant, sdkconfig_path, required_flags)
+
+        with open(sdkconfig_path, "r", encoding="utf-8") as f:
+            sdkconfig_lines = {line.rstrip("\n") for line in f}
+        signed_ota_required = "CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y" in sdkconfig_lines
 
         ota_src = os.path.join(build_dir, f"dks-bridge-{variant}.bin")
         merged_src = os.path.join(build_dir, f"dks-bridge-{variant}-merged.bin")
@@ -138,7 +152,25 @@ def main() -> int:
         merged_name = f"dks-bridge-{variant}-merged.bin"
         ota_dst = os.path.join(dist_dir, ota_name)
         merged_dst = os.path.join(dist_dir, merged_name)
-        shutil.copy2(ota_src, ota_dst)
+
+        if sign_keys:
+            print(f"==> Signing {ota_name} with RSA-3072 via tools/sign-release.sh")
+            subprocess.run([sign_script, "--sign", ota_src, ota_dst], check=True)
+            subprocess.run([sign_script, "--verify", ota_dst], check=True)
+        elif signed_ota_required and not args.allow_unsigned_dev:
+            sys.exit(
+                f"error: [{variant}] CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y is enabled; "
+                "set DKS_OTA_SIGN_KEYS to sign OTA images with tools/sign-release.sh "
+                "(or pass --allow-unsigned-dev for local unsigned testing)"
+            )
+        else:
+            if signed_ota_required:
+                print(
+                    f"warning: [{variant}] packaging unsigned {ota_name} (--allow-unsigned-dev)",
+                    file=sys.stderr,
+                )
+            shutil.copy2(ota_src, ota_dst)
+
         shutil.copy2(merged_src, merged_dst)
 
         ota_sha = sha256_file(ota_dst)

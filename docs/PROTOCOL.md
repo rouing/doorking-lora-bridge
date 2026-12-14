@@ -1,6 +1,6 @@
 # DoorKing RS-232 USB Bridge Wire Protocol (`docs/PROTOCOL.md`)
 
-This document specifies the device-side WebSocket wire contract (**DC-1 through DC-21**, **DC-23**, **DC-24**, **DC-26**, and **DC-27**, with **DC-22** reserved) between the ESP32-P4 bridge firmware (`p4-eth` and `p4-wifi6`, `v1.9.0`) and the DoorKing server (`/api/bridge/v1`), the local **Provisioning Contract (PC-1 through PC-21)**, the **Serial Console Contract (CC-1 through CC-9**, **CC-11 through CC-14**, with **CC-10** reserved), **Radio Command Transactions (RCT) & `RC-9` AT Grammar**, and the **Remote Administration Contract (RC-1 through RC-14**, **RC-22**, and **RC-23**, with **RC-15 through RC-21** reserved). See [`docs/BENCH.md`](BENCH.md) for the hardware verification checklist (`B-1` through `B-39`).
+This document specifies the device-side WebSocket wire contract (**DC-1 through DC-21**, **DC-23** through **DC-27**, with **DC-22** reserved) between the ESP32-P4 bridge firmware (`p4-eth` and `p4-wifi6`, `v1.10.0`) and the DoorKing server (`/api/bridge/v1`), the local **Provisioning Contract (PC-1 through PC-21)**, the **Serial Console Contract (CC-1 through CC-9**, **CC-11 through CC-14**, with **CC-10** reserved), **Radio Command Transactions (RCT) & `RC-9` AT Grammar**, and the **Remote Administration Contract (RC-1 through RC-14**, **RC-22** through **RC-26**, with **RC-15 through RC-21** reserved). See [`docs/BENCH.md`](BENCH.md) for the hardware verification checklist (`B-1` through `B-39`).
 
 ---
 
@@ -302,6 +302,14 @@ If `+++\r\n` is forwarded during a board session, the bridge reports `radio_comm
   - `{"type":"console_auth_result","id":<uint32>,"status":"approved"|"denied"|"expired","user"?:"<displayName>","gates"?:[{"phone":"...","name":"...","assigned":<bool>},...]}` (on a `pending` unlinked bridge, approval also claims the bridge to the approving user and pushes `local_user_set`).
   - `{"type":"console_gate_assign_result","id":<uint32>,"ok":<bool>,"error"?:"<code>"}` — server re-checks `gate-admin` permission, updates assignment, and writes an audit log entry with the operator's identity.
 - Only one console sign-in flow may be active at a time; unsolicited or mismatched `id` messages are ignored. No account password is ever typed at or sent to the bridge (`INV-29`).
+
+### `DC-25` — Network HTTPS OTA Progress, Result & Rollback (`AD-42`, `RC-24`–`RC-26`, `INV-32`, Wave F12)
+- `hello.features` includes `"ota"` when network OTA support is compiled in.
+- **Same-host HTTPS pull (no URL on wire, no redirects):** `ota_start` (`RC-24`) carries only `releaseId` (`^[A-Za-z0-9_-]{1,64}$`), `version`, `boardVariant`, `sha256`, `size`, `otaToken`, and optional `pqSig`. The device builds `https://<serverUrl host>/api/bridge/v1/ota/<releaseId>` itself and sends `Authorization: Bearer <otaToken>`. Any `3xx` HTTP response is refused immediately with `ota_redirect_refused` (0 requests to the redirect target).
+- **288-byte header & digest verification:** Before calling `esp_ota_begin()`, the device buffers at least the first `288` bytes of the response body and verifies `esp_app_desc_t` (`magic_word == 0xABCD5432` at offset `32` and `project_name == "dks-bridge-<boardVariant>"` at offset `80`). After streaming `size` bytes, it verifies exact byte count, SHA-256 (`ota_sha256_mismatch`), and RSA-3072 signature (`ota_verify_failed`).
+- **Device -> server `ota_progress`:** `{"type":"ota_progress","releaseId":"<id>","bytesWritten":<n>,"totalBytes":<n>,"percent":0..100}`, emitted through `text_pacer.c` whenever `percent` advances by `>= 10` percentage points or `>= 2 s` have elapsed since the previous frame (whichever comes first), plus a final `100%` frame.
+- **Device -> server `ota_result`:** `{"type":"ota_result","releaseId":"<id>","ok":true,"version":"<ver>"}` before rebooting into `ESP_OTA_IMG_PENDING_VERIFY`, or `{"type":"ota_result","releaseId":"<id>","ok":false,"error":"<RC-13 ota_* code>"}` on failure or `ota_abort`.
+- **Automatic rollback (`INV-32`):** A newly booted OTA image remains in `ESP_OTA_IMG_PENDING_VERIFY` until `welcome` is received. If it crashes or trips the Task Watchdog before `welcome`, the bootloader rolls back on reset; if it runs for `30` minutes without reaching `welcome`, firmware calls `esp_ota_mark_app_invalid_rollback_and_reboot()`.
 
 ### `DC-26` — Link State and Break-Glass Generation in `hello` and `status` (`AD-39`, `UD-F14`, `UD-F15`, Wave F10)
 - Both `hello` (`DC-6`) and `status` (`DC-13`) carry `"linked": <bool>` (`bridge_cfg/linked == 1`) and `"localUserGen": <uint32>` (`0` when no break-glass credential has been persisted yet).
@@ -907,7 +915,7 @@ Shared by UART0 console `radio at` (`CC-8`) and server `radio_at` (`RC-5`):
 
 ---
 
-## 8. Remote Administration Contract (`RC-1` – `RC-14`, `RC-22` – `RC-23`)
+## 8. Remote Administration Contract (`RC-1` – `RC-14`, `RC-22` – `RC-26`)
 
 ### `RC-1` — Envelope (`AD-19`)
 - **Server request:** `{"type":"admin","id":<int 1..2147483647>,"op":"<op>", ...fields}`.
@@ -1002,4 +1010,24 @@ Local-auth and break-glass ops (`local_auth_grant`, `local_user_set`) are added 
 - **Request:** `{"username":"<1..32 printable ASCII>","saltB64":"<base64 of 16..32 bytes>","verifierB64":"<base64 of 384-byte SRP6a verifier>","generation":<uint32 >= 1>}`.
 - **Reply:** `{"ok":true,"generation":<uint32>,"linked":true}` (or `{"ok":false,"error":"invalid_sec2_params"}` on invalid base64, decoded lengths, `username`, or `generation == 0`).
 - **Behavior:** Persisted atomically in NVS namespace `bridge_cfg` (`lu_user`, `lu_salt`, `lu_ver`, `lu_gen`, encrypted via `nvs_keys` on locked production units) and, in the same NVS commit, sets `bridge_cfg/linked = 1` and zeroizes the RAM/`RTC_NOINIT_ATTR` Local Claim Code (`DC-15`). This is the only place `linked` becomes `1` (`PC-16`). If a break-glass Security 2 session is active when `local_user_set` arrives after reconnect, the new verifier is queued and installed once the session closes or times out (`PC-20`).
+
+### `RC-24` — `ota_start` (`AD-42`, `DC-25`, `RC-26`, Wave F12)
+- **Request:** `{"releaseId":"<^[A-Za-z0-9_-]{1,64}$>","version":"<1..64 printable ASCII>","boardVariant":"p4-eth"|"p4-wifi6","sha256":"<64 lowercase hex>","size":<288..4194304>,"otaToken":"<1..256 printable ASCII>","pqSig"?:{"alg":"<string>","keyId":"<string>","sigB64":"<string>"}|null}`.
+- **Reply:** `{"ok":true,"accepted":true,"releaseId":"<releaseId>"}` on acceptance (starts asynchronous HTTPS download), or `{"ok":false,"error":"<code>"[,"field":"<name>"]}`:
+  - `invalid_field` (`"field":"boardVariant"`) if `boardVariant` is missing, non-string, or not `"p4-eth"` / `"p4-wifi6"`.
+  - `ota_variant_mismatch` if `boardVariant` names the other board variant (checked before any URL construction or HTTPS request).
+  - `ota_in_progress`, `ota_rollback_pending`, `ota_invalid_release`, `session_open`, `busy`, or `invalid_field`.
+- **Reserved `pqSig` slot (`Option B`):** Optional `pqSig` metadata object (`{alg, keyId, sigB64}` or `null`) is validated structurally and reserved for future stateless post-quantum signatures.
+
+### `RC-25` — `ota_status` & `ota_abort` (`AD-42`, `DC-25`, Wave F12)
+- **`ota_status`:**
+  - **Request:** `{"type":"admin","id":<id>,"op":"ota_status"}` (allowed while a gate session is open).
+  - **Reply:** `{"ok":true,"state":"idle"|"downloading"|"verifying","releaseId"?:<string>,"version"?:<string>,"percent":0..100,"bytesWritten":<uint32>,"totalBytes":<uint32>,"lastResult"?:<string>}`.
+- **`ota_abort`:**
+  - **Request:** `{"type":"admin","id":<id>,"op":"ota_abort","releaseId"?:<string>}`.
+  - **Reply:** `{"ok":true,"aborted":true}` (cancels active transfer and emits `ota_result` `ok:false`, `error:"ota_aborted"`), or `ota_not_active` / `invalid_field` (`"field":"releaseId"`).
+
+### `RC-26` — Dual-Variant OTA Safety & Hardware Identity in `status_get` (`UD-F20`, `UD-F23`, `DC-27`, Wave F12)
+- `status_get` includes `boardVariant` (`"p4-eth"` | `"p4-wifi6"`), `chipRev`, `keySource` (`"ecdsa_efuse"` | `"nvs_sw"`), and `features`, and omits `wifiSsid` / `wifiRssi` on `p4-eth`.
+- Dual-variant OTA protection operates at two layers: (1) `ota_start` rejects any mismatched `boardVariant` with `ota_variant_mismatch` before dialing HTTPS, and (2) the downloader verifies `esp_app_desc_t.project_name` (`"dks-bridge-p4-eth"` or `"dks-bridge-p4-wifi6"`) at offset `80` in the first `288` bytes before calling `esp_ota_begin()`.
 

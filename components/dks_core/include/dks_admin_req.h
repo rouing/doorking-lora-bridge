@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include "cJSON.h"
 #include "dks_at_profile.h"
+#include "dks_ota_policy.h"
 #include "dks_sec2_session.h"
 
 #ifdef __cplusplus
@@ -31,6 +32,9 @@ typedef enum {
     DKS_ADMIN_OP_LOGS_GET,
     DKS_ADMIN_OP_LOCAL_AUTH_GRANT,
     DKS_ADMIN_OP_LOCAL_USER_SET,
+    DKS_ADMIN_OP_OTA_START,
+    DKS_ADMIN_OP_OTA_STATUS,
+    DKS_ADMIN_OP_OTA_ABORT,
 } dks_admin_op_t;
 
 typedef struct {
@@ -68,6 +72,19 @@ typedef struct {
     uint8_t sec2_verifier[DKS_SEC2_VERIFIER_LEN];
     uint32_t ttl_s;
     uint32_t generation;
+
+    /* ota_start / ota_abort fields */
+    bool has_ota_release_id;
+    char ota_release_id[DKS_OTA_RELEASE_ID_MAX];
+    char ota_version[DKS_OTA_VERSION_MAX];
+    char ota_board_variant[DKS_OTA_BOARD_VARIANT_MAX];
+    char ota_sha256[DKS_OTA_SHA256_HEX_LEN + 1U];
+    uint32_t ota_size;
+    char ota_token[DKS_OTA_TOKEN_MAX];
+    bool has_pq_sig;
+    char ota_pq_alg[DKS_OTA_PQ_ALG_MAX];
+    char ota_pq_key_id[DKS_OTA_PQ_KEY_ID_MAX];
+    char ota_pq_sig_b64[DKS_OTA_PQ_SIG_B64_MAX];
 } dks_admin_req_t;
 
 typedef struct {

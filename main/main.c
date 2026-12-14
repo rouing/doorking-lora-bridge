@@ -30,6 +30,7 @@
 #include "mbedtls/platform_util.h"
 #include "mdns.h"
 #include "nvs_flash.h"
+#include "ota_mgr.h"
 #include "prov_http.h"
 #include "prov_mgr.h"
 #include "radio_txn.h"
@@ -328,6 +329,7 @@ static void supervisor_task(void *arg)
             uint64_t up_s = (uint64_t)(esp_timer_get_time() / 1000000LL);
             sec2_mgr_tick(up_s);
             prov_mgr_bt_tick(up_s);
+            ota_mgr_tick_rollback();
 
             if (!ws_bridge_is_session_active()) {
                 diag_poll_pending_erase();
@@ -453,6 +455,7 @@ void app_main(void)
 
     init_mdns(&cfg);
     radio_txn_init();
+    ota_mgr_init();
     ESP_ERROR_CHECK(usb_serial_host_init(&cfg));
     clock_trust_boot();
     ESP_ERROR_CHECK(admin_init());

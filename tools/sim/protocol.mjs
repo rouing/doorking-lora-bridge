@@ -227,7 +227,7 @@ export function buildHello({
   linked = false,
   localUserGen = 0,
   claimCodeHash,
-  features = ['local_setup_page', 'admin', 'local_auth', 'console_auth'],
+  features = ['local_setup_page', 'admin', 'local_auth', 'console_auth', 'ota'],
 }) {
   const board = BOARD_FOR_VARIANT[boardVariant];
   if (!board) {
@@ -434,7 +434,101 @@ export const ADMIN_ERROR_CODES = Object.freeze([
   'save_failed',
   'internal_error',
   'invalid_sec2_params',
+  'ota_in_progress',
+  'ota_invalid_release',
+  'ota_variant_mismatch',
+  'ota_redirect_refused',
+  'ota_download_failed',
+  'ota_sha256_mismatch',
+  'ota_verify_failed',
+  'ota_rollback_pending',
+  'ota_not_active',
 ]);
+
+export const OTA_IMAGE_HEADER_BYTES = 288;
+export const OTA_APP_DESC_OFFSET = 32;
+export const OTA_APP_DESC_MAGIC = 0xabcd5432;
+export const OTA_PROJECT_NAME_OFFSET = 80;
+export const OTA_MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+
+export function isValidOtaReleaseId(id) {
+  return typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id);
+}
+
+export function isValidSha256Hex(hex) {
+  return typeof hex === 'string' && /^[0-9a-f]{64}$/.test(hex);
+}
+
+export function isValidPqSig(pqSig) {
+  if (pqSig === undefined || pqSig === null) return true;
+  if (typeof pqSig !== 'object' || Array.isArray(pqSig)) return false;
+  return (
+    typeof pqSig.alg === 'string' &&
+    pqSig.alg.length > 0 &&
+    typeof pqSig.keyId === 'string' &&
+    pqSig.keyId.length > 0 &&
+    typeof pqSig.sigB64 === 'string' &&
+    pqSig.sigB64.length > 0
+  );
+}
+
+export function buildSimOtaImage({
+  boardVariant = 'p4-eth',
+  version = '1.10.0',
+  payloadSize = 4096,
+  corruptMagic = false,
+  projectNameOverride = null,
+} = {}) {
+  const totalSize = Math.max(OTA_IMAGE_HEADER_BYTES, payloadSize);
+  const buf = Buffer.alloc(totalSize, 0xff);
+  buf[0] = 0xe9; // ESP_IMAGE_HEADER_MAGIC
+  buf.writeUInt32LE(corruptMagic ? 0xdeadbeef : OTA_APP_DESC_MAGIC, OTA_APP_DESC_OFFSET);
+  Buffer.from(version.slice(0, 31), 'utf8').copy(buf, 48);
+  buf[48 + Math.min(31, version.length)] = 0;
+  const projectName = projectNameOverride ?? `dks-bridge-${boardVariant}`;
+  Buffer.from(projectName.slice(0, 31), 'utf8').copy(buf, OTA_PROJECT_NAME_OFFSET);
+  buf[OTA_PROJECT_NAME_OFFSET + Math.min(31, projectName.length)] = 0;
+  for (let i = OTA_IMAGE_HEADER_BYTES; i < totalSize; i += 1) {
+    buf[i] = i & 0xff;
+  }
+  return buf;
+}
+
+export function checkSimOtaAppDesc(buf, expectedBoardVariant) {
+  if (!Buffer.isBuffer(buf) || buf.length < OTA_IMAGE_HEADER_BYTES) {
+    return { ok: false, error: 'need_more' };
+  }
+  const magic = buf.readUInt32LE(OTA_APP_DESC_OFFSET);
+  if (magic !== OTA_APP_DESC_MAGIC) {
+    return { ok: false, error: 'ota_verify_failed' };
+  }
+  const nameSlice = buf.subarray(OTA_PROJECT_NAME_OFFSET, OTA_PROJECT_NAME_OFFSET + 32);
+  const nulIdx = nameSlice.indexOf(0);
+  const projectName = (nulIdx === -1 ? nameSlice : nameSlice.subarray(0, nulIdx)).toString('utf8');
+  if (projectName !== `dks-bridge-${expectedBoardVariant}`) {
+    return { ok: false, error: 'ota_variant_mismatch', projectName };
+  }
+  return { ok: true, projectName };
+}
+
+export function validateOtaProgress(msg) {
+  if (!msg || typeof msg !== 'object') return false;
+  if (msg.type !== 'ota_progress') return false;
+  if (!isValidOtaReleaseId(msg.releaseId)) return false;
+  if (!Number.isInteger(msg.bytesWritten) || msg.bytesWritten < 0) return false;
+  if (!Number.isInteger(msg.totalBytes) || msg.totalBytes <= 0) return false;
+  if (!Number.isInteger(msg.percent) || msg.percent < 0 || msg.percent > 100) return false;
+  return true;
+}
+
+export function validateOtaResult(msg) {
+  if (!msg || typeof msg !== 'object') return false;
+  if (msg.type !== 'ota_result') return false;
+  if (!isValidOtaReleaseId(msg.releaseId)) return false;
+  if (typeof msg.ok !== 'boolean') return false;
+  if (!msg.ok && (typeof msg.error !== 'string' || msg.error.length === 0)) return false;
+  return true;
+}
 
 export const SEC2_MIN_CMD_CIPHERTEXT_BYTES = 17;
 export const SEC2_IDLE_TIMEOUT_S = 300;

@@ -323,6 +323,115 @@ static bool parse_local_user_set(const cJSON *root, dks_admin_req_t *out, dks_ad
     return true;
 }
 
+static bool is_non_ws_ascii_str(const char *s, size_t min_len, size_t max_len)
+{
+    if (!s) {
+        return false;
+    }
+    size_t len = strlen(s);
+    if (len < min_len || len > max_len) {
+        return false;
+    }
+    for (size_t i = 0U; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c <= 0x20U || c > 0x7EU) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool parse_ota_start(const cJSON *root, dks_admin_req_t *out, dks_admin_parse_err_t *err)
+{
+    if (cJSON_GetObjectItemCaseSensitive(root, "url") != NULL) {
+        set_err(err, "invalid_field", "url", -1);
+        return false;
+    }
+    if (cJSON_GetObjectItemCaseSensitive(root, "urlPath") != NULL) {
+        set_err(err, "invalid_field", "urlPath", -1);
+        return false;
+    }
+
+    const cJSON *bv = cJSON_GetObjectItemCaseSensitive(root, "boardVariant");
+    if (!bv || !cJSON_IsString(bv) || !bv->valuestring ||
+        !dks_ota_is_valid_variant(bv->valuestring)) {
+        set_err(err, "invalid_field", "boardVariant", -1);
+        return false;
+    }
+    snprintf(out->ota_board_variant, sizeof(out->ota_board_variant), "%s", bv->valuestring);
+
+    const cJSON *rid = cJSON_GetObjectItemCaseSensitive(root, "releaseId");
+    if (!rid || !cJSON_IsString(rid) || !rid->valuestring ||
+        !dks_ota_is_valid_release_id(rid->valuestring)) {
+        set_err(err, "ota_invalid_release", "releaseId", -1);
+        return false;
+    }
+    snprintf(out->ota_release_id, sizeof(out->ota_release_id), "%s", rid->valuestring);
+    out->has_ota_release_id = true;
+
+    const cJSON *ver = cJSON_GetObjectItemCaseSensitive(root, "version");
+    if (!ver || !cJSON_IsString(ver) || !ver->valuestring ||
+        !is_printable_ascii_str(ver->valuestring, 1U, DKS_OTA_VERSION_MAX - 1U)) {
+        set_err(err, "invalid_field", "version", -1);
+        return false;
+    }
+    snprintf(out->ota_version, sizeof(out->ota_version), "%s", ver->valuestring);
+
+    const cJSON *sha = cJSON_GetObjectItemCaseSensitive(root, "sha256");
+    if (!sha || !cJSON_IsString(sha) || !sha->valuestring ||
+        !dks_ota_is_valid_sha256_hex(sha->valuestring)) {
+        set_err(err, "invalid_field", "sha256", -1);
+        return false;
+    }
+    snprintf(out->ota_sha256, sizeof(out->ota_sha256), "%s", sha->valuestring);
+
+    const cJSON *size_item = cJSON_GetObjectItemCaseSensitive(root, "size");
+    uint32_t size_val = 0U;
+    if (!size_item || !dks_proto_parse_u32(size_item, &size_val) ||
+        !dks_ota_is_valid_size(size_val, DKS_OTA_MAX_PARTITION_SIZE)) {
+        set_err(err, "invalid_field", "size", -1);
+        return false;
+    }
+    out->ota_size = size_val;
+
+    const cJSON *tok = cJSON_GetObjectItemCaseSensitive(root, "otaToken");
+    if (!tok || !cJSON_IsString(tok) || !tok->valuestring ||
+        !is_non_ws_ascii_str(tok->valuestring, 1U, DKS_OTA_TOKEN_MAX - 1U)) {
+        set_err(err, "invalid_field", "otaToken", -1);
+        return false;
+    }
+    snprintf(out->ota_token, sizeof(out->ota_token), "%s", tok->valuestring);
+
+    const cJSON *pq = cJSON_GetObjectItemCaseSensitive(root, "pqSig");
+    if (pq) {
+        if (!dks_ota_validate_pq_sig(pq,
+                                     out->ota_pq_alg, sizeof(out->ota_pq_alg),
+                                     out->ota_pq_key_id, sizeof(out->ota_pq_key_id),
+                                     out->ota_pq_sig_b64, sizeof(out->ota_pq_sig_b64))) {
+            set_err(err, "invalid_field", "pqSig", -1);
+            return false;
+        }
+        out->has_pq_sig = true;
+    }
+
+    return true;
+}
+
+static bool parse_ota_abort(const cJSON *root, dks_admin_req_t *out, dks_admin_parse_err_t *err)
+{
+    const cJSON *rid = cJSON_GetObjectItemCaseSensitive(root, "releaseId");
+    if (rid && !cJSON_IsNull(rid)) {
+        if (!cJSON_IsString(rid) || !rid->valuestring ||
+            !dks_ota_is_valid_release_id(rid->valuestring)) {
+            set_err(err, "ota_invalid_release", "releaseId", -1);
+            return false;
+        }
+        snprintf(out->ota_release_id, sizeof(out->ota_release_id), "%s", rid->valuestring);
+        out->has_ota_release_id = true;
+    }
+    return true;
+}
+
 bool dks_admin_parse_request(
     const char *json,
     size_t len,
@@ -404,6 +513,12 @@ bool dks_admin_parse_request_with_profile(
         out->op = DKS_ADMIN_OP_LOCAL_AUTH_GRANT;
     } else if (strcmp(op_str, "local_user_set") == 0) {
         out->op = DKS_ADMIN_OP_LOCAL_USER_SET;
+    } else if (strcmp(op_str, "ota_start") == 0) {
+        out->op = DKS_ADMIN_OP_OTA_START;
+    } else if (strcmp(op_str, "ota_status") == 0) {
+        out->op = DKS_ADMIN_OP_OTA_STATUS;
+    } else if (strcmp(op_str, "ota_abort") == 0) {
+        out->op = DKS_ADMIN_OP_OTA_ABORT;
     } else {
         cJSON_Delete(root);
         set_err(err, "unknown_op", "", -1);
@@ -427,10 +542,17 @@ bool dks_admin_parse_request_with_profile(
     case DKS_ADMIN_OP_LOCAL_USER_SET:
         ok = parse_local_user_set(root, out, err);
         break;
+    case DKS_ADMIN_OP_OTA_START:
+        ok = parse_ota_start(root, out, err);
+        break;
+    case DKS_ADMIN_OP_OTA_ABORT:
+        ok = parse_ota_abort(root, out, err);
+        break;
     case DKS_ADMIN_OP_STATUS_GET:
     case DKS_ADMIN_OP_CONFIG_GET:
     case DKS_ADMIN_OP_RADIO_RECOVER:
     case DKS_ADMIN_OP_RESTART:
+    case DKS_ADMIN_OP_OTA_STATUS:
     default:
         ok = true;
         break;
@@ -447,6 +569,7 @@ bool dks_admin_op_requires_no_session(dks_admin_op_t op)
     case DKS_ADMIN_OP_RADIO_AT:
     case DKS_ADMIN_OP_RADIO_RECOVER:
     case DKS_ADMIN_OP_RESTART:
+    case DKS_ADMIN_OP_OTA_START:
         return true;
     default:
         return false;

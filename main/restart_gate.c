@@ -55,18 +55,13 @@ void dks_restart_gate_release(void)
     atomic_store(&s_restart_pending, false);
 }
 
-esp_err_t dks_restart_with_hook(dks_restart_reason_t reason,
-                                dks_restart_kind_t kind,
-                                dks_pre_restart_cb_t pre_restart_cb)
+static esp_err_t restart_exec_reserved(dks_restart_reason_t reason,
+                                       dks_restart_kind_t kind,
+                                       dks_pre_restart_cb_t pre_restart_cb)
 {
-    bool expected = false;
-    bool we_reserved = atomic_compare_exchange_strong(&s_restart_pending, &expected, true);
-
     dks_restart_action_t act = dks_restart_gate_check(kind);
     if (act == DKS_RESTART_REFUSE_SESSION_OPEN || act == DKS_RESTART_REFUSE_BUSY) {
-        if (we_reserved) {
-            atomic_store(&s_restart_pending, false);
-        }
+        atomic_store(&s_restart_pending, false);
         ESP_LOGW(TAG, "Restart refused (reason=%d, kind=%d, action=%d)",
                  (int)reason, (int)kind, (int)act);
         return ESP_ERR_INVALID_STATE;
@@ -96,6 +91,21 @@ esp_err_t dks_restart_with_hook(dks_restart_reason_t reason,
     return ESP_OK;
 }
 
+esp_err_t dks_restart_with_hook(dks_restart_reason_t reason,
+                                dks_restart_kind_t kind,
+                                dks_pre_restart_cb_t pre_restart_cb)
+{
+    bool expected = false;
+    bool we_reserved = atomic_compare_exchange_strong(&s_restart_pending, &expected, true);
+    if (!we_reserved) {
+        ESP_LOGW(TAG, "Restart already pending; refusing concurrent restart (reason=%d, kind=%d)",
+                 (int)reason, (int)kind);
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    return restart_exec_reserved(reason, kind, pre_restart_cb);
+}
+
 esp_err_t dks_restart(dks_restart_reason_t reason, dks_restart_kind_t kind)
 {
     return dks_restart_with_hook(reason, kind, NULL);
@@ -118,7 +128,7 @@ static void restart_sched_task(void *arg)
     if (delay_ms > 0U) {
         vTaskDelay(pdMS_TO_TICKS(delay_ms));
     }
-    (void)dks_restart(reason, kind);
+    (void)restart_exec_reserved(reason, kind, NULL);
     vTaskDelete(NULL);
 }
 
@@ -158,7 +168,7 @@ esp_err_t dks_restart_schedule_ms(dks_restart_reason_t reason,
 
     restart_sched_arg_t *arg = (restart_sched_arg_t *)malloc(sizeof(restart_sched_arg_t));
     if (!arg) {
-        return dks_restart(reason, kind);
+        return restart_exec_reserved(reason, kind, NULL);
     }
     arg->reason = reason;
     arg->kind = kind;
@@ -166,7 +176,7 @@ esp_err_t dks_restart_schedule_ms(dks_restart_reason_t reason,
 
     if (xTaskCreate(restart_sched_task, "dks_restart", 4096, arg, 6, NULL) != pdPASS) {
         free(arg);
-        return dks_restart(reason, kind);
+        return restart_exec_reserved(reason, kind, NULL);
     }
     return ESP_OK;
 }

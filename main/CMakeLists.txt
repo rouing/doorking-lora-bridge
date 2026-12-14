@@ -7,6 +7,7 @@ set(MAIN_SRCS
     "usb_serial_host.c"
     "radio_txn.c"
     "admin.c"
+    "ota_mgr.c"
     "ws_link.c"
     "ws_session.c"
     "ws_msg.c"

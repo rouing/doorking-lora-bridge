@@ -19,4 +19,4 @@ for v in p4-eth p4-wifi6; do
         idf.py -B "build/$v" merge-bin -o "dks-bridge-$v-merged.bin"
 done
 
-python3 "$ROOT_DIR/tools/release.py"
+python3 "$ROOT_DIR/tools/release.py" "$@"
