@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host-sim-privacy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run host unit tests
+        run: ./tools/test-host.sh
+
+      - name: Run host sanitizer self-tests
+        run: ./tools/test-host.sh --selftest
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: tools/sim/package-lock.json
+
+      - name: Run simulator tests
+        working-directory: tools/sim
+        run: |
+          npm ci
+          npm test
+
+      - name: Run privacy check
+        env:
+          PRIVACY_PATTERNS_SECRET: ${{ secrets.DKS_PRIVACY_PATTERNS }}
+        run: |
+          if [ -n "${PRIVACY_PATTERNS_SECRET:-}" ]; then
+            patterns_file="$(mktemp)"
+            trap 'rm -f -- "$patterns_file"' EXIT
+            printf '%s\n' "$PRIVACY_PATTERNS_SECRET" > "$patterns_file"
+            DKS_PRIVACY_PATTERNS="$patterns_file" ./tools/privacy-check.sh
+          elif [ -f tools/privacy-patterns.local ]; then
+            ./tools/privacy-check.sh
+          else
+            echo "::notice::Skipping privacy-check.sh (DKS_PRIVACY_PATTERNS secret not configured)"
+          fi
+
+  firmware-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Build both firmware variants (p4-eth & p4-wifi6)
+        run: ./tools/build.sh --all
+
+      - name: Upload firmware binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-binaries
+          path: |
+            build/p4-eth/dks-bridge-p4-eth.bin
+            build/p4-wifi6/dks-bridge-p4-wifi6.bin
+          if-no-files-found: error
