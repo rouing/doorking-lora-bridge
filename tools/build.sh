@@ -190,6 +190,9 @@ build_one() {
         -u "$(id -u):$(id -g)" \
         --tmpfs /opt/esp/root_managed_components:rw,mode=1777 \
         -e HOME=/tmp \
+        -e GIT_CONFIG_COUNT=1 \
+        -e GIT_CONFIG_KEY_0=safe.directory \
+        -e GIT_CONFIG_VALUE_0='*' \
         -e IDF_CCACHE_ENABLE=1 \
         -e CCACHE_DIR=/ccache \
         -e CCACHE_BASEDIR=/project \

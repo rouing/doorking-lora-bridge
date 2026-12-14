@@ -24,6 +24,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
+          fetch-tags: true
       - name: Skip CI when commit is tagged for Release
         id: tag
         run: |
