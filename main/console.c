@@ -104,13 +104,14 @@ static void write_bytes_raw(const char *s, size_t len)
     }
 }
 
+static bool s_prev_cr = false;
+
 static bool read_prompt_line(char *buf, size_t buf_size, uint32_t timeout_ms, bool echo_input, bool mask_input)
 {
     if (!buf || buf_size < 2) {
         return false;
     }
     size_t len = 0;
-    bool prev_cr = false;
     int64_t deadline_us = esp_timer_get_time() + (int64_t)timeout_ms * 1000LL;
 
     while (esp_timer_get_time() < deadline_us) {
@@ -121,11 +122,11 @@ static bool read_prompt_line(char *buf, size_t buf_size, uint32_t timeout_ms, bo
             continue;
         }
 
-        if (ch == '\n' && prev_cr) {
-            prev_cr = false;
+        if (ch == '\n' && s_prev_cr) {
+            s_prev_cr = false;
             continue;
         }
-        prev_cr = (ch == '\r');
+        s_prev_cr = (ch == '\r');
 
         if (ch == '\r' || ch == '\n') {
             write_str("\r\n");
@@ -1464,7 +1465,6 @@ static void console_task(void *arg)
     bool seen_nonblank = false;
     bool suppress_echo = false;
     bool overflow = false;
-    bool prev_cr = false;
 
     bool wdt_subscribed = (esp_task_wdt_add(NULL) == ESP_OK);
     (void)wdt_subscribed;
@@ -1481,11 +1481,11 @@ static void console_task(void *arg)
         for (int i = 0; i < n; i++) {
             char c = (char)chunk[i];
 
-            if (c == '\n' && prev_cr) {
-                prev_cr = false;
+            if (c == '\n' && s_prev_cr) {
+                s_prev_cr = false;
                 continue;
             }
-            prev_cr = (c == '\r');
+            s_prev_cr = (c == '\r');
 
             if (c == '\r' || c == '\n') {
                 if (!suppress_echo && seen_nonblank) {

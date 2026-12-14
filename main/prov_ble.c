@@ -389,7 +389,11 @@ static const struct ble_gatt_svc_def s_gatt_svcs[] = {
                 .uuid = &k_chr_ctrl_uuid.u,
                 .access_cb = gatt_ctrl_access_cb,
                 .val_handle = &s_ctrl_val_handle,
-                .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC | BLE_GATT_CHR_F_NOTIFY,
+                /* Do not set BLE_GATT_CHR_F_WRITE_ENC: Windows Chrome Web Bluetooth fails
+                 * unbonded Just-Works OS pairing with "Authentication failed." Post-link
+                 * commands are end-to-end encrypted & authenticated by Protocomm Security 2
+                 * (SRP6a 3072-bit + AES-256-GCM), matching Espressif's protocomm_ble. */
+                .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_NOTIFY,
             },
             { 0 },
         },
