@@ -1,6 +1,6 @@
 # DoorKing RS-232 USB Bridge Wire Protocol (`docs/PROTOCOL.md`)
 
-This document specifies the device-side WebSocket wire contract (**DC-1 through DC-21** and **DC-27**) between the ESP32-P4 bridge firmware (`p4-eth` and `p4-wifi6`) and the DoorKing server (`/api/bridge/v1`), the local **Provisioning Contract (PC-1 through PC-15 and PC-21)**, the **Serial Console Contract (CC-1 through CC-9, CC-13, and CC-14)**, **Radio Command Transactions (RCT) & `RC-9` AT Grammar**, and the **Remote Administration Contract (RC-1 through RC-14)**.
+This document specifies the device-side WebSocket wire contract (**DC-1 through DC-21** and **DC-27**, with **DC-22** reserved) between the ESP32-P4 bridge firmware (`p4-eth` and `p4-wifi6`, `v1.7.0`) and the DoorKing server (`/api/bridge/v1`), the local **Provisioning Contract (PC-1 through PC-15 and PC-21)**, the **Serial Console Contract (CC-1 through CC-9, CC-13, and CC-14**, with **CC-10** reserved), **Radio Command Transactions (RCT) & `RC-9` AT Grammar**, and the **Remote Administration Contract (RC-1 through RC-14**, with **RC-15 through RC-21** reserved). See [`docs/BENCH.md`](BENCH.md) for the hardware verification checklist (`B-1` through `B-39`).
 
 ---
 
@@ -87,7 +87,7 @@ Waits of 30 minutes or longer are saved in `RTC_NOINIT_ATTR` for the current `se
    {
      "type": "hello",
      "protocol": 1,
-     "firmware": "1.3.0",
+     "firmware": "1.7.0",
      "board": "waveshare-esp32-p4-poe-eth",
      "boardVariant": "p4-eth",
      "chipRev": "3.1",
@@ -95,16 +95,17 @@ Waits of 30 minutes or longer are saved in `RTC_NOINIT_ATTR` for the current `se
      "link": "ethernet",
      "serialReady": true,
      "serialBaud": 19200,
+     "linked": false,
+     "localUserGen": 0,
      "claimCodeHash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
-     "features": ["local_setup_page"]
+     "features": ["local_setup_page", "admin"]
    }
    ```
-   *(Wave F10 adds `"linked": <bool>` and `"localUserGen": <uint32>` per `DC-26`.)*
 
 | `hello` Field | Type / Values | Rule (`DC-6`, `DC-27`) |
 |---|---|---|
 | `protocol` | `1` | Wire protocol version |
-| `firmware` | `string` (`<= 64` printable ASCII) | Firmware version from `version.txt` |
+| `firmware` | `string` (`<= 64` printable ASCII) | Firmware version from `version.txt` (`1.7.0`) |
 | `board` | `"waveshare-esp32-p4-poe-eth"` \| `"waveshare-esp32-p4-nano-wifi6-db"` | Hardware board identifier |
 | `boardVariant` | `"p4-eth"` \| `"p4-wifi6"` | Compiled target variant; checked before network OTA (`RC-26`) |
 | `chipRev` | `string` (e.g. `"3.0"`, `"3.1"`) | ESP32-P4 wafer revision `<major>.<minor>` from `esp_chip_info()` |
@@ -112,16 +113,20 @@ Waits of 30 minutes or longer are saved in `RTC_NOINIT_ATTR` for the current `se
 | `link` | `"ethernet"` \| `"wifi"` | Active uplink (`"ethernet"` always on `p4-eth`) |
 | `serialReady` | `boolean` | `true` when the USB LoRa stick (`1A86:55D3`) is enumerated and open |
 | `serialBaud` | `19200` | Fixed RS-232 / USB serial baud rate (`DC-18`, `UD-F4 = A`) |
-| `claimCodeHash` | 64-char lowercase hex (optional) | Included **only while `linked == 0`** (`DC-15`); omitted when `linked == 1` |
+| `linked` | `boolean` | `false` while unlinked; `true` once linked (`DC-26`, Wave F10) |
+| `localUserGen` | `uint32` | Break-glass local user credential generation (`0` while unlinked, `DC-26`, Wave F10) |
+| `claimCodeHash` | 64-char lowercase hex (optional) | Included **only while `linked == false`** (`DC-15`); omitted when `linked == true` |
 | `features` | `string[]` | Active capability flags compiled and wired on this unit |
 
 **Dynamic `features` flags (`DC-6`, `DC-27`):**
-- `"local_setup_page"`: included on all builds from Wave F3 (`GET /` embedded setup page, `PC-21`).
+- `"local_setup_page"`: included on all builds (`GET /` embedded setup page, `PC-21`).
+- `"admin"`: included on all builds (`DC-21`, `RC-1`–`RC-14`).
 - `"wifi"`, `"ble"`: included only when `CONFIG_DKS_ENABLE_WIRELESS=y` (`p4-wifi6`); omitted on `p4-eth`.
 - `"hw_ecdsa"`: included only when `keySource == "ecdsa_efuse"`.
 - `"identify_led"`: included only when `CONFIG_DKS_EXT_LED_GPIO >= 0`.
 - `"boot_button"`: included only when `CONFIG_DKS_EXT_BTN_GPIO >= 0`.
-- Added in subsequent waves: `"admin"` (Wave F6), `"radio_at"` (when `CONFIG_DKS_RADIO_PROFILE_VERIFIED=y`), `"local_auth"` (Wave F10), `"console_auth"` (Wave F11), `"ota"` (Wave F12), and `"stick_update"` (conditional Wave F9).
+- `"radio_at"`: included only when `CONFIG_DKS_RADIO_PROFILE_VERIFIED=y` (after bench check `B-2`).
+- Added in subsequent waves: `"local_auth"` (Wave F10), `"console_auth"` (Wave F11), `"ota"` (Wave F12), and `"stick_update"` (reserved for conditional Wave F9).
 
 **OTA Variant Safety (`DC-27`, `RC-26`, Wave F12):** Release manifests and `ota_start` commands carry `"boardVariant": "p4-eth" | "p4-wifi6"`. A bridge rejects any mismatched variant with `ota_variant_mismatch` before starting an HTTPS download or erasing flash.
 
@@ -210,7 +215,7 @@ ESP-IDF v6.1.1's `transport_ws.c` (`:782-790`) delivers WebSocket payload bytes 
 
 ---
 
-## 4. Telemetry, Errors, Serial Rules, Clock, and Remote Admin (`DC-13`, `DC-14`, `DC-16` – `DC-19`, `DC-21`)
+## 4. Telemetry, Errors, Serial Rules, Clock, and Remote Admin (`DC-13`, `DC-14`, `DC-16` – `DC-19`, `DC-21`, and Reserved `DC-22`)
 
 ### `DC-13` — Status and `RTC_NOINIT_ATTR` Radio State (`UD-F4 = A`, `UD-F6 = B`)
 Sent every `60 s` and on state changes, throttled to at most once every `10 s` (except the immediate status after `usb_disconnected` in `DC-14`):
@@ -224,12 +229,14 @@ Sent every `60 s` and on state changes, throttled to at most once every `10 s` (
   "txBytes": 9216,
   "dropped": 0,
   "serialBaud": 19200,
-  "radio": "ok"
+  "radio": "ok",
+  "linked": false,
+  "localUserGen": 0
 }
 ```
 - `wifiRssi` (integer dBm) is included only on `p4-wifi6` when Wi-Fi is the active link, and omitted on `p4-eth` or when Wi-Fi is inactive.
 - `serialBaud` is always `19200`.
-- *(Wave F10 adds `"linked": <bool>` and `"localUserGen": <uint32>` per `DC-26`.)*
+- `linked` (`boolean`) and `localUserGen` (`uint32`) report the current local-auth link state (`false` and `0` until Wave F10 `DC-26`).
 - **`radio` state (`radio_state.c`, `UD-F6 = B`):**
   - `"ok"`: The LoRa stick is expected to be in transparent stream mode at 19200 8N1.
   - `"busy"`: A Radio Command Transaction (RCT) currently holds the serial port.
@@ -275,6 +282,9 @@ If `+++\r\n` is forwarded during a board session, the bridge reports `radio_comm
 ### `DC-21` — Remote Administration (**Wave F6**, `RC-1` – `RC-14`)
 - **Envelope & pacing (`AD-19`, `AD-28`):** Server-to-device `{"type":"admin","id":<int 1..2147483647>,"op":"<op>",...}` requests and device-to-server `{"type":"admin_result","id":<same>,"ok":<bool>,...}` responses (Section 8, `RC-1`–`RC-14`). Responses pass through `text_pacer.c` at priority tier 3 (`DC-12`), and `"admin"` is advertised in `hello.features` (`DC-6`).
 - **Extensions (`RC-14`):** Extended in Wave F10 (`local_auth_grant`, `local_user_set`, `RC-22`, `RC-23`) and Wave F12 (`ota_start`, `ota_status`, `ota_abort`, `RC-24`–`RC-26`). Builds before those waves answer `unknown_op`.
+
+### `DC-22` — Stick Firmware Update *(Reserved — Conditional Wave F9, Gated on `B-16`)*
+- **Status in `v1.7.0`:** **Reserved (not built in this release).** Updating the Waveshare USB-TO-LoRa stick through the bridge is conditional on listen-only bench check `B-16` ([`docs/BENCH.md`](BENCH.md)) proving that the stick emits the exact ready line `3F 3E 01 0A` (`?>\x01\n`) unprompted upon entering bootloader update mode with zero bytes written (`INV-20`, `UD-F3`). Until `B-16` passes and conditional Wave F9 is built, sticks must be updated on a computer away from the gate, `"stick_update"` is omitted from `hello.features`, and `DC-22` (the `admin` operations `stick_update_info`, `stick_update_begin`, `stick_update_data`, `stick_update_cancel` and the unsolicited device-to-server `{"type":"stick_update",...}` event specified in `RC-15`–`RC-21`) remains reserved.
 
 ---
 
@@ -332,7 +342,7 @@ Request on BLE, UART0, or `POST /api/prov/cmd`: `{"op":"info"}` (or `GET /api/pr
 {
   "ok": true,
   "deviceId": "0123456789abcdef",
-  "firmware": "1.3.0",
+  "firmware": "1.7.0",
   "boardVariant": "p4-eth",
   "chipRev": "3.1",
   "keySource": "nvs_sw",
@@ -342,7 +352,7 @@ Request on BLE, UART0, or `POST /api/prov/cmd`: `{"op":"info"}` (or `GET /api/pr
   "identifying": false,
   "bleReason": null,
   "claimCode": "ABCD-EFGH",
-  "features": ["local_setup_page"],
+  "features": ["local_setup_page", "admin"],
   "network": {
     "link": "ethernet",
     "ipv4Mode": "dhcp",
@@ -805,6 +815,13 @@ Shared by UART0 console `radio at` (`CC-8`) and server `radio_at` (`RC-5`):
 | **USB stick unplugged (`usb_disconnected`)** | `"ok"` (bus-powered stick power-cycles on unplug) | `false` | `false` |
 | **Console `reset-settings` or `factory-reset` (`CC-14`)** | Cleared before reboot -> boots as `"ok"` | `false` | `false` |
 
+### 7.8 Hardware & `KEY` Button Safety Notes (`UD-F4 = A`, `U-30`, `B-2`, `B-16`)
+- **Pre-configure both radios to `19200 8N1` on a PC (`UD-F4 = A`):** The USB LoRa stick ships at `115200 8N1` and the gate DIN unit (`SX1262-LoRa-DTU-HF`) ships at `RS485 9600 8N1`. Both units must be configured on a PC to `19200 8N1` transparent stream mode (`AT+MODE=1`, `AT+COMM="8N1"`, `AT+RSSI=0`) before installation. `9600` baud and raw AT console mode (`radio raw`) are not supported.
+- **Far gate DTU is local-serial only:** The gate DTU never parses AT commands over RF; radio parameter changes require matching updates on the gate DTU on site.
+- **USB LoRa stick `KEY` button:** Press `KEY` on the stick **only within 3 s of power-on** when entering firmware-update mode on a PC. Holding `KEY` **more than 3 s after power-on** factory-resets the stick to `115200 8N1`, losing communication with the `19200 8N1` bridge. If a stick is plugged into the bridge while holding `KEY` (update mode), RCT entry detects `3F 3E`, latches `radio_update_mode`, and refuses all sessions until the stick is unplugged and replugged without holding `KEY`.
+- **Gate DTU `KEY` button at the gate:** After boot, a **short tap** cycles the DTU between `RS485`, `RS232`, and `RS422`, and a **long hold** factory-resets the DTU to `RS485 9600 8N1`. Either action cuts RS-232 communication with the DoorKing gate board until reconfigured on site.
+- **Stick firmware updates:** This release (`1.7.0`) cannot update the stick firmware through the bridge; update the stick on a computer away from the gate (`DC-22` and `RC-15`–`RC-21` are reserved pending `B-16`).
+
 ---
 
 ## 8. Remote Administration Contract (`RC-1` – `RC-14`)
@@ -882,4 +899,14 @@ Passes through the `dks_restart` gate (refused with `session_open` or `busy` per
 
 ### `RC-14` — Extensions
 Local-auth and break-glass ops (`local_auth_grant`, `local_user_set`) are added in Wave F10 (`RC-22`, `RC-23`), and network OTA ops (`ota_start`, `ota_status`, `ota_abort`) in Wave F12 (`RC-24`–`RC-26`). Builds prior to those waves return `unknown_op`.
+
+### `RC-15` – `RC-21` — Stick Firmware Update Contract *(Reserved — Conditional Wave F9, Gated on `B-16`)*
+`RC-15` through `RC-21` (together with `DC-22` and console `CC-10` `stick` / `stick cancel`) are **reserved** and not implemented in this release (`1.7.0`). Conditional Wave F9 is gated on listen-only bench check `B-16` ([`docs/BENCH.md`](BENCH.md)) confirming an unprompted `3F 3E 01 0A` ready line in update mode without writing any probe byte (`INV-20`, `UD-F3`). Until then, update the USB LoRa stick on a computer away from the gate, and any `stick_update_*` op returns `unknown_op`:
+- **`RC-15` (Reserved):** Scope, gating (`CONFIG_DKS_STICK_UPDATE_VERIFIED`), `"stick_update"` capability flag in `hello.features`, and refusal of restarting/radio ops with `stick_update_active` or `stick_replug_needed`.
+- **`RC-16` (Reserved):** Admin operations `stick_update_info`, `stick_update_begin`, `stick_update_data`, and `stick_update_cancel`.
+- **`RC-17` (Reserved):** Unsolicited device-to-server `{"type":"stick_update",...}` progress and completion event.
+- **`RC-18` (Reserved):** Stick update state machine (`idle`, `receiving`, `armed`, `writing`, `release_check`, `replug_needed`) and timeouts.
+- **`RC-19` (Reserved):** Stick update result and error codes (`stick_update_disabled`, `stick_update_active`, `stick_replug_needed`, `stick_update_writing`, `no_ready_line`, `write_timeout`, `bad_ack`, `usb_disconnected`, `cancelled`).
+- **`RC-20` (Reserved):** Compiled-in allow-list table of official Waveshare `.ws` stick firmware images (`USB-TO-LoRa-HF-B-V12`, `USB-TO-LoRa-HF-V12`, `USB-TO-LoRa-LF-B-V12`, `USB-TO-LoRa-LF-V12`) with exact byte sizes and SHA-256 digests.
+- **`RC-21` (Reserved):** Post-update `release_check` replug verification and restoration of the fixed `19200 8N1` stream interface.
 
