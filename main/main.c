@@ -5,6 +5,7 @@
 #include "sdkconfig.h"
 #include "bridge_proto.h"
 #include "config_store.h"
+#include "console.h"
 #include "device_identity.h"
 #include "diag.h"
 #include "dks_nvs_policy.h"
@@ -20,6 +21,7 @@
 #include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "eth_mgr.h"
+#include "ext_led.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "log_ring.h"
@@ -28,7 +30,7 @@
 #include "nvs_flash.h"
 #include "prov_http.h"
 #include "prov_mgr.h"
-#include "prov_serial.h"
+#include "radio_txn.h"
 #include "restart_gate.h"
 #include "usb_serial_host.h"
 #include "wifi_mgr.h"
@@ -84,10 +86,6 @@ static const char *TAG = "main";
 #define PROV_SHORT_MAX_TICKS      20  /* 20 * 100 ms = 2000 ms */
 #define SETTINGS_RESET_HOLD_TICKS 50  /* 50 * 100 ms = 5 s */
 #define FULL_KEY_RESET_HOLD_TICKS 150 /* 150 * 100 ms = 15 s */
-#endif
-
-#if CONFIG_DKS_EXT_LED_GPIO >= 0
-static TaskHandle_t s_led_task = NULL;
 #endif
 
 static dks_nvs_key_err_t map_key_err(esp_err_t err)
@@ -190,46 +188,6 @@ static void dks_nvs_init(void)
         (void)dks_restart(DKS_RESTART_REASON_RESET_SETTINGS, DKS_RESTART_LOCAL_RESET);
     }
 }
-
-#if CONFIG_DKS_EXT_LED_GPIO >= 0
-static void ext_led_status_task(void *arg)
-{
-    (void)arg;
-
-    const gpio_config_t led_cfg = {
-        .pin_bit_mask = (1ULL << CONFIG_DKS_EXT_LED_GPIO),
-        .mode = GPIO_MODE_OUTPUT,
-        .pull_up_en = GPIO_PULLUP_DISABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_DISABLE,
-    };
-    if (gpio_config(&led_cfg) != ESP_OK) {
-        vTaskDelete(NULL);
-        return;
-    }
-
-    bool state = false;
-    while (true) {
-        if (prov_mgr_is_identifying()) {
-            state = !state;
-            gpio_set_level(CONFIG_DKS_EXT_LED_GPIO, state ? 1 : 0);
-            (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100));
-            continue;
-        }
-
-        ws_bridge_status_t ws;
-        ws_bridge_get_status(&ws);
-        if (ws.connected && ws.authenticated) {
-            gpio_set_level(CONFIG_DKS_EXT_LED_GPIO, 1);
-            (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(500));
-        } else {
-            state = !state;
-            gpio_set_level(CONFIG_DKS_EXT_LED_GPIO, state ? 1 : 0);
-            (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(500));
-        }
-    }
-}
-#endif
 
 static void init_mdns(const bridge_config_t *cfg)
 {
@@ -429,29 +387,11 @@ void app_main(void)
     }
     fflush(stdout);
 
-#if CONFIG_DKS_EXT_LED_GPIO >= 0
     if (id_reason == DEVICE_ID_REASON_GENERATED_FIRST_BOOT ||
         id_reason == DEVICE_ID_REASON_REGENERATED_CORRUPT ||
         id_reason == DEVICE_ID_REASON_GENERATED_NVS_ERASED) {
-        const gpio_config_t id_led_cfg = {
-            .pin_bit_mask = (1ULL << CONFIG_DKS_EXT_LED_GPIO),
-            .mode = GPIO_MODE_OUTPUT,
-            .pull_up_en = GPIO_PULLUP_DISABLE,
-            .pull_down_en = GPIO_PULLDOWN_DISABLE,
-            .intr_type = GPIO_INTR_DISABLE,
-        };
-        if (gpio_config(&id_led_cfg) == ESP_OK) {
-            for (int i = 0; i < 3; i++) {
-                gpio_set_level(CONFIG_DKS_EXT_LED_GPIO, 1);
-                vTaskDelay(pdMS_TO_TICKS(100));
-                gpio_set_level(CONFIG_DKS_EXT_LED_GPIO, 0);
-                vTaskDelay(pdMS_TO_TICKS(100));
-            }
-        }
+        ext_led_blink_new_id();
     }
-#else
-    (void)id_reason;
-#endif
 
     ESP_ERROR_CHECK(config_store_load());
 
@@ -487,15 +427,14 @@ void app_main(void)
 #endif
 
     init_mdns(&cfg);
+    radio_txn_init();
     ESP_ERROR_CHECK(usb_serial_host_init(&cfg));
     ESP_ERROR_CHECK(ws_bridge_init(&cfg));
     ESP_ERROR_CHECK(prov_mgr_init());
-    ESP_ERROR_CHECK(prov_serial_init());
+    ESP_ERROR_CHECK(console_init());
     ESP_ERROR_CHECK(prov_http_start());
 
-#if CONFIG_DKS_EXT_LED_GPIO >= 0
-    xTaskCreate(ext_led_status_task, "ext_led", 2048, NULL, 3, &s_led_task);
-#endif
+    ext_led_start();
     xTaskCreate(supervisor_task, "supervisor", 4096, NULL, 4, NULL);
 
     ESP_LOGI(TAG, "DKS RS-232 USB-to-WSS Bridge initialized (%s / %s)",

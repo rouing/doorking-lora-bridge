@@ -5,15 +5,20 @@ set(MAIN_SRCS
     "log_ring.c"
     "eth_mgr.c"
     "usb_serial_host.c"
+    "radio_txn.c"
     "ws_link.c"
     "ws_session.c"
     "ws_msg.c"
     "prov_mgr.c"
-    "prov_serial.c"
+    "console.c"
     "prov_http.c"
     "restart_gate.c"
     "diag.c"
 )
+
+if(CONFIG_DKS_EXT_LED_GPIO GREATER_EQUAL 0)
+    list(APPEND MAIN_SRCS "ext_led.c")
+endif()
 
 if(CONFIG_DKS_ENABLE_WIRELESS)
     list(APPEND MAIN_SRCS

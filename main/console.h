@@ -6,7 +6,7 @@
 extern "C" {
 #endif
 
-esp_err_t prov_serial_init(void);
+esp_err_t console_init(void);
 
 #ifdef __cplusplus
 }

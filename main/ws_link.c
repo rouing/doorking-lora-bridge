@@ -25,6 +25,7 @@
 #include "esp_timer.h"
 #include "eth_mgr.h"
 #include "freertos/task.h"
+#include "radio_txn.h"
 #include "restart_gate.h"
 #include "usb_serial_host.h"
 #include "wifi_mgr.h"
@@ -41,6 +42,7 @@ SemaphoreHandle_t s_conn_done_sem = NULL;
 SemaphoreHandle_t s_kick_sem = NULL;
 SemaphoreHandle_t s_text_pacer_mutex = NULL;
 SemaphoreHandle_t s_text_pacer_sem = NULL;
+SemaphoreHandle_t s_flush_rx_done_sem = NULL;
 
 esp_websocket_client_handle_t s_client = NULL;
 
@@ -50,6 +52,7 @@ bool s_authenticated = false;
 bool s_session_open = false;
 bool s_session_closing = false;
 uint32_t s_session_id = 0;
+uint32_t s_session_token = 0;
 uint32_t s_session_written = 0;
 bool s_clock_synced = false;
 bool s_dns_ok = false;
@@ -162,12 +165,14 @@ static void ws_event_handler(void *handler_args, esp_event_base_t base, int32_t 
         xSemaphoreGive(s_text_pacer_mutex);
 
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        uint32_t stale_tok = s_session_token;
         s_connected = true;
         s_challenge_received = false;
         s_authenticated = false;
         s_session_open = false;
         s_session_closing = false;
         s_session_id = 0;
+        s_session_token = 0;
         s_session_written = 0;
         s_invalid_id_logged = false;
         dks_conn_guard_reset(&s_conn_guard);
@@ -191,6 +196,9 @@ static void ws_event_handler(void *handler_args, esp_event_base_t base, int32_t 
         portENTER_CRITICAL(&s_rtc_spinlock);
         dks_backoff_persist_clear(&s_backoff_rtc);
         portEXIT_CRITICAL(&s_rtc_spinlock);
+        if (stale_tok != 0) {
+            usb_serial_host_release(stale_tok);
+        }
         break;
 
     case WEBSOCKET_EVENT_DATA: {
@@ -298,23 +306,33 @@ static void ws_event_handler(void *handler_args, esp_event_base_t base, int32_t 
 
     case WEBSOCKET_EVENT_DISCONNECTED:
     case WEBSOCKET_EVENT_CLOSED:
-    case WEBSOCKET_EVENT_FINISH:
+    case WEBSOCKET_EVENT_FINISH: {
         tx_rb_clear();
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        uint32_t tok = s_session_token;
+        bool was_active = (s_session_open || s_session_closing || tok != 0);
         s_connected = false;
         s_authenticated = false;
         s_session_open = false;
         s_session_closing = false;
+        s_session_token = 0;
         dks_credit_pacer_on_session_close(&s_credit_pacer);
         dks_close_drain_init(&s_close_drain);
         s_server_state = BRIDGE_SERVER_STATE_UNKNOWN;
         s_ping_sec = BRIDGE_PING_INTERVAL_S;
         s_at_matcher_reset = true;
         xSemaphoreGive(s_state_mutex);
+        if (was_active) {
+            radio_txn_note_cut_session();
+        }
+        if (tok != 0) {
+            usb_serial_host_release(tok);
+        }
         if (s_conn_done_sem) {
             xSemaphoreGive(s_conn_done_sem);
         }
         break;
+    }
 
     default:
         break;
@@ -622,6 +640,7 @@ static void ws_supervisor_task(void *arg)
         bool ever_authenticated = false;
         bool last_serial_ready = false;
         bool last_is_wifi = false;
+        const char *last_radio_state = "ok";
         bool status_dirty = false;
         int64_t auth_at_us = 0;
 
@@ -691,6 +710,7 @@ static void ws_supervisor_task(void *arg)
                 ws_link_get_active_link(&cur_is_wifi, NULL);
                 last_serial_ready = usb.connected;
                 last_is_wifi = cur_is_wifi;
+                last_radio_state = radio_txn_get_state_str();
                 status_dirty = false;
                 auth_at_us = now_us;
             }
@@ -703,7 +723,9 @@ static void ws_supervisor_task(void *arg)
 
             bool serial_changed = (usb.connected != last_serial_ready);
             bool usb_just_disconnected = (last_serial_ready && !usb.connected);
-            bool state_changed = serial_changed || (cur_is_wifi != last_is_wifi);
+            const char *cur_radio_state = radio_txn_get_state_str();
+            bool radio_changed = (strcmp(cur_radio_state, last_radio_state) != 0);
+            bool state_changed = serial_changed || (cur_is_wifi != last_is_wifi) || radio_changed;
 
             if (usb_just_disconnected) {
                 xSemaphoreTake(s_state_mutex, portMAX_DELAY);
@@ -714,6 +736,7 @@ static void ws_supervisor_task(void *arg)
             if (state_changed) {
                 last_serial_ready = usb.connected;
                 last_is_wifi = cur_is_wifi;
+                last_radio_state = cur_radio_state;
                 status_dirty = true;
             }
 
@@ -729,11 +752,14 @@ static void ws_supervisor_task(void *arg)
         }
 
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        uint32_t tok = s_session_token;
+        bool was_active = (s_session_open || s_session_closing || tok != 0);
         s_connected = false;
         s_authenticated = false;
         s_challenge_received = false;
         s_session_open = false;
         s_session_closing = false;
+        s_session_token = 0;
         dks_credit_pacer_on_session_close(&s_credit_pacer);
         dks_close_drain_init(&s_close_drain);
         s_server_state = BRIDGE_SERVER_STATE_UNKNOWN;
@@ -742,6 +768,13 @@ static void ws_supervisor_task(void *arg)
         int http_status = s_last_http_status;
         uint16_t close_code = s_last_close_code;
         xSemaphoreGive(s_state_mutex);
+
+        if (was_active) {
+            radio_txn_note_cut_session();
+        }
+        if (tok != 0) {
+            usb_serial_host_release(tok);
+        }
 
         tx_rb_clear();
 
@@ -788,8 +821,10 @@ esp_err_t ws_bridge_init(const bridge_config_t *cfg)
     s_kick_sem = xSemaphoreCreateBinary();
     s_text_pacer_mutex = xSemaphoreCreateMutex();
     s_text_pacer_sem = xSemaphoreCreateBinary();
+    s_flush_rx_done_sem = xSemaphoreCreateBinary();
     if (!s_state_mutex || !s_ws_send_mutex || !s_rb_mutex || !s_rb_sem ||
-        !s_conn_done_sem || !s_kick_sem || !s_text_pacer_mutex || !s_text_pacer_sem) {
+        !s_conn_done_sem || !s_kick_sem || !s_text_pacer_mutex || !s_text_pacer_sem ||
+        !s_flush_rx_done_sem) {
         return ESP_ERR_NO_MEM;
     }
 

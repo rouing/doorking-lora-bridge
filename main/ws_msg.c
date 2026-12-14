@@ -7,7 +7,9 @@
 #include <sys/time.h>
 #include <time.h>
 #include "bridge_proto.h"
+#include "dks_at_profile.h"
 #include "dks_proto_msg.h"
+#include "dks_session_seq.h"
 #include "dks_url_host.h"
 #include "esp_app_desc.h"
 #include "esp_attr.h"
@@ -22,6 +24,7 @@
 #include "mbedtls/base64.h"
 #include "psa/crypto.h"
 #include "prov_mgr.h"
+#include "radio_txn.h"
 #include "restart_gate.h"
 #include "sdkconfig.h"
 #include "usb_serial_host.h"
@@ -293,6 +296,9 @@ void send_hello_msg(void)
         cJSON *features = cJSON_GetObjectItemCaseSensitive(root, "features");
         if (cJSON_IsArray(features)) {
             cJSON_AddItemToArray(features, cJSON_CreateString("local_setup_page"));
+            if (dks_at_profile_validate(dks_at_profile_default())) {
+                cJSON_AddItemToArray(features, cJSON_CreateString("radio_at"));
+            }
         }
         (void)ws_msg_enqueue_cjson(DKS_TEXT_PRIO_1_AUTH_HELLO_ACK, root);
         cJSON_Delete(root);
@@ -322,7 +328,7 @@ void send_status_msg(bool serial_ready)
         .rx_bytes = rx_bytes,
         .tx_bytes = tx_bytes,
         .dropped = dropped,
-        .radio = "ok",
+        .radio = radio_txn_get_state_str(),
         .linked = false,
         .local_user_gen = 0,
     };
@@ -584,6 +590,101 @@ static void handle_challenge_msg(const cJSON *root)
     cJSON_Delete(auth);
 }
 
+typedef struct {
+    uint32_t req_id;
+    uint32_t token;
+} ws_session_open_ctx_t;
+
+static bool sess_acquire_cb(void *ctx, dks_session_owner_t *owner_out)
+{
+    ws_session_open_ctx_t *c = (ws_session_open_ctx_t *)ctx;
+    if (usb_serial_host_acquire(USB_SERIAL_OWNER_SESSION, &c->token) == ESP_OK && c->token != 0) {
+        if (owner_out) {
+            *owner_out = DKS_SESSION_OWNER_SESSION;
+        }
+        return true;
+    }
+    if (owner_out) {
+        usb_serial_owner_t cur = usb_serial_host_get_owner();
+        if (cur == USB_SERIAL_OWNER_RCT) {
+            *owner_out = DKS_SESSION_OWNER_RCT;
+        } else if (cur == USB_SERIAL_OWNER_SESSION) {
+            *owner_out = DKS_SESSION_OWNER_SESSION;
+        } else {
+            *owner_out = DKS_SESSION_OWNER_NONE;
+        }
+    }
+    return false;
+}
+
+static void sess_discard_rx_cb(void *ctx)
+{
+    (void)ctx;
+    if (s_flush_rx_done_sem != NULL) {
+        (void)xSemaphoreTake(s_flush_rx_done_sem, 0);
+    }
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    s_flush_rx_pending = true;
+    xSemaphoreGive(s_state_mutex);
+    if (s_flush_rx_done_sem != NULL) {
+        (void)xSemaphoreTake(s_flush_rx_done_sem, pdMS_TO_TICKS(100));
+    }
+}
+
+static void sess_discard_tx_cb(void *ctx)
+{
+    (void)ctx;
+    tx_rb_clear();
+    ws_msg_drop_pending_credit();
+}
+
+static bool sess_send_ack_open_cb(void *ctx)
+{
+    ws_session_open_ctx_t *c = (ws_session_open_ctx_t *)ctx;
+    cJSON *ack = dks_proto_build_session_ack(c->req_id, "open");
+    if (!ack) {
+        return false;
+    }
+    char *printed = cJSON_PrintUnformatted(ack);
+    cJSON_Delete(ack);
+    if (!printed) {
+        return false;
+    }
+    bool ok = ws_send_text_locked(printed, strlen(printed));
+    cJSON_free(printed);
+    if (!ok) {
+        return false;
+    }
+
+    int64_t now_us = esp_timer_get_time();
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    s_session_id = c->req_id;
+    s_session_token = c->token;
+    s_session_written = 0;
+    dks_credit_pacer_on_session_open(&s_credit_pacer, c->req_id, now_us);
+    dks_close_drain_init(&s_close_drain);
+    s_flush_rx_pending = false;
+    s_at_matcher_reset = true;
+    s_session_open = true;
+    s_session_closing = false;
+    xSemaphoreGive(s_state_mutex);
+    return true;
+}
+
+static void sess_release_owner_cb(void *ctx)
+{
+    ws_session_open_ctx_t *c = (ws_session_open_ctx_t *)ctx;
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    s_session_open = false;
+    s_session_closing = false;
+    s_session_token = 0;
+    xSemaphoreGive(s_state_mutex);
+    if (c->token != 0) {
+        usb_serial_host_release(c->token);
+        c->token = 0;
+    }
+}
+
 void handle_control_json(const char *json_str)
 {
     cJSON *root = cJSON_Parse(json_str);
@@ -765,40 +866,36 @@ void handle_control_json(const char *json_str)
 
         if (cJSON_IsString(state_item) && state_item->valuestring) {
             if (strcmp(state_item->valuestring, "open") == 0) {
-                int64_t now_us = esp_timer_get_time();
-                xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-                if (dks_restart_gate_is_pending()) {
-                    xSemaphoreGive(s_state_mutex);
+                ws_session_open_ctx_t open_ctx = {
+                    .req_id = req_id,
+                    .token = 0,
+                };
+                const dks_session_open_params_t open_params = {
+                    .ctx = &open_ctx,
+                    .restart_pending = dks_restart_gate_is_pending(),
+                    .update_mode_marked = radio_txn_is_update_mode(),
+                    .acquire_session = sess_acquire_cb,
+                    .discard_rx = sess_discard_rx_cb,
+                    .discard_tx = sess_discard_tx_cb,
+                    .send_ack_open = sess_send_ack_open_cb,
+                    .release_owner = sess_release_owner_cb,
+                };
+                const char *reason = NULL;
+                dks_session_open_status_t st = dks_session_open_exec(&open_params, &reason);
+                if (st == DKS_SESSION_OPEN_OK) {
+                    ESP_LOGI(TAG, "Session opened (id=%" PRIu32 ", buffers flushed)", req_id);
+                } else if (st == DKS_SESSION_OPEN_BUSY) {
                     cJSON *ack = dks_proto_build_session_ack(req_id, "busy");
                     if (ack) {
-                        cJSON_AddStringToObject(ack, "reason", "restarting");
+                        cJSON_AddStringToObject(ack, "reason", reason ? reason : "busy");
                         (void)ws_msg_enqueue_cjson(DKS_TEXT_PRIO_1_AUTH_HELLO_ACK, ack);
                         cJSON_Delete(ack);
                     }
-                    ESP_LOGW(TAG, "Session open refused: restart pending (id=%" PRIu32 ")", req_id);
-                    cJSON_Delete(root);
-                    return;
+                    ESP_LOGW(TAG, "Session open refused: %s (id=%" PRIu32 ")",
+                             reason ? reason : "busy", req_id);
+                } else {
+                    ESP_LOGW(TAG, "Session open ack failed (id=%" PRIu32 ")", req_id);
                 }
-                s_session_id = req_id;
-                s_session_written = 0;
-                dks_credit_pacer_on_session_open(&s_credit_pacer, req_id, now_us);
-                dks_close_drain_init(&s_close_drain);
-                s_flush_rx_pending = true;
-                s_at_matcher_reset = true;
-                s_session_open = true;
-                s_session_closing = false;
-                xSemaphoreGive(s_state_mutex);
-
-                if (usb_serial_host_txn_active()) {
-                    ESP_LOGW(TAG, "Session open received while serial transaction is active");
-                    report_data_loss(ERR_KIND_SERIAL_UNAVAILABLE, 0);
-                }
-
-                tx_rb_clear();
-                ws_msg_drop_pending_credit();
-
-                send_session_ack(req_id, "open");
-                ESP_LOGI(TAG, "Session opened (id=%" PRIu32 ", buffers flushed)", req_id);
             } else if (strcmp(state_item->valuestring, "closed") == 0) {
                 int64_t now_us = esp_timer_get_time();
                 xSemaphoreTake(s_state_mutex, portMAX_DELAY);

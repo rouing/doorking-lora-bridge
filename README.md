@@ -16,12 +16,12 @@ A single repository builds two board variants (`DKS_VARIANT`), sharing the ESP32
 - **External antenna required on `p4-wifi6`:** The `ESP32-C5-MINI-1U` module has no PCB trace antenna. Attach an external dual-band U.FL / IPEX antenna before enabling Wi-Fi or BLE.
 - **No runtime BOOT button or onboard user LED:** `GPIO35` (BOOT) is shared with Ethernet RMII `TXD1` and cannot be polled while Ethernet is active. Local reset actions use USB-C console commands (`reset-settings`, `factory-reset`), and optional external header GPIOs can be configured via `CONFIG_DKS_EXT_BTN_GPIO` and `CONFIG_DKS_EXT_LED_GPIO` (both `-1` by default).
 
-## USB-C Console & DTR/RTS Rule (`PC-3`)
+## On-site console
 
-Both boards expose a dedicated **USB-C CH343P UART0** port (`GPIO37` TX / `GPIO38` RX) at **115200 8N1** for console interaction, NDJSON provisioning (`{...}` lines), and flashing. This port is completely separate from the USB 2.0 High-Speed OTG host port used by the LoRa stick.
+Both boards provide an interactive console and NDJSON provisioning endpoint (`main/console.c`, [`docs/PROTOCOL.md`](docs/PROTOCOL.md) `CC-1`–`CC-9`, `CC-13`, `CC-14`) on the dedicated **USB-C CH343P UART0** port (`GPIO37` TX / `GPIO38` RX) at **115200 8N1**. No external 3.3 V UART header adapter is needed, and this USB-C port is completely separate from the USB 2.0 High-Speed OTG host port used by the LoRa stick.
 
-### Why DTR and RTS Must Stay De-Asserted
-On both Waveshare boards, the CH343P's `DTR` and `RTS` pins drive the auto-download transistor circuit:
+### Direct USB-C CH343P UART0 Connection & DTR/RTS Non-Reset Rule (`CC-1`, `PC-3`)
+On both Waveshare ESP32-P4 boards, the CH343P's `DTR` and `RTS` pins drive the auto-download transistor circuit:
 - **`RTS` drives `EN` (chip reset):** Asserting `RTS` when opening the serial port resets the ESP32-P4 and drops any active gate session.
 - **`DTR` drives `GPIO35` (shared with Ethernet RMII `TXD1`):** Holding `DTR` asserted while `RTS` is released pulls `GPIO35` low and corrupts Ethernet transmit traffic.
 
@@ -36,7 +36,57 @@ stty -F /dev/ttyACM0 115200 cs8 -cstopb -parenb -crtscts -hupcl raw -echo
 ```
 
 - **PuTTY:** Under *Connection -> Serial*, set Speed to `115200`, Data bits `8`, Stop bits `1`, Parity `None`, and **Flow control: `None`** (ensure DTR/RTS are not asserted by your serial profile).
-- **Web Serial clients:** Call `await port.setSignals({ dataTerminalReady: false, requestToSend: false })` immediately after `port.open()`.
+- **Web Serial clients (`web-ui/`):** Call `await port.setSignals({ dataTerminalReady: false, requestToSend: false })` immediately after `await port.open({ baudRate: 115200 })`.
+- **Line discipline & log sharing (`CC-2`, `CC-3`, `AD-37`):**
+  - Human commands (`<= 256` characters) are echoed as typed and display a `dks> ` prompt after each command's output.
+  - **Web Serial NDJSON (`CC-4`):** Any line whose first non-blank character is `{` is dispatched to the provisioning handler (`info`, `identify`, `configure`) with **zero input echo** (so `wifiPass` never echoes on UART0) and returns a single JSON line without a `dks> ` prompt.
+  - **Shared output mutex (`AD-37`):** Console output and `ESP_LOG*` lines share a single-line mutex so lines never interleave. The log hook waits at most `5 ms` before falling back to the 16 KiB RAM `log_ring` buffer and incrementing the held-back counter. `log off` silences live UART0 logs (`log on` restores them), and interactive dialogs (`setup-wifi`, `reset-settings`, `factory-reset`, `radio at` / `radio recover`) hold back UART0 log lines while running and print `(N log lines held)` on completion.
+
+### Commands: `p4-eth` vs. `p4-wifi6` (`CC-6`, `CC-7`, `CC-13`, `CC-14`)
+
+Wireless commands (`wifi`, `wifi off`, `setup-wifi`, `ble start`) are compiled in only on `p4-wifi6` (`CONFIG_DKS_ENABLE_WIRELESS=y`). On `p4-eth`, they are omitted from `help` and rejected as unknown commands (`UD-F21`):
+
+| Command | Board Variant | Description |
+|---|---|---|
+| `help` | Both | Lists commands available on the running board variant |
+| `id` | Both | Prints `Bridge ID: xxxx-xxxx-xxxx-xxxx` |
+| `claim-code` | Both | Prints `Claim Code: XXXX-XXXX` directly to UART0 while unlinked (`linked == 0`, never written to `log_ring`), or reports that the bridge is already linked (`CC-13`) |
+| `status` | Both | Prints firmware, `boardVariant`, `chipRev`, `keySource`, `linked`, uptime, reset reason, identity-init reason, network link/IPv4, `serverUrl`/stage/state, serial ready (`19200`), USB VID:PID, `radio` state, profile verified flag, heap minimums, core-dump crash summary (auto-erased after display), and held-back log line count |
+| `net` | Both | Displays Ethernet mode (`dhcp` or `static`), static IPv4 settings, and `hostname` |
+| `net dhcp` | Both | Switches Ethernet to DHCP, saves, and restarts |
+| `net static <ip> <netmask> [<gateway> [<dns>]]` | Both | Validates and saves static Ethernet IPv4 configuration, then restarts |
+| `net hostname <name>` | Both | Validates (`1..32` chars `[a-z0-9-]`), saves `hostname`, and restarts |
+| `wifi` | `p4-wifi6` only | Shows configured SSID, `password set: yes/no`, and current RSSI (hidden on `p4-eth`) |
+| `wifi off` | `p4-wifi6` only | Clears saved Wi-Fi credentials (`WIFI_STORAGE_RAM` holds no flash copy) and restarts (hidden on `p4-eth`) |
+| `setup-wifi` | `p4-wifi6` only | Interactive 2.4/5 GHz scan, hidden password prompt (`60 s` timeout), `20 s` RAM-only test join while Ethernet stays up, and save + restart (`CC-7`; hidden on `p4-eth`) |
+| `ble start` | `p4-wifi6` only | Starts offline Bluetooth recovery immediately when `linked == 1` and disconnected (Security 2 required, `CC-13`; hidden on `p4-eth`) |
+| `server` | Both | Shows the configured `serverUrl` or `(not set)` |
+| `server set <url>` | Both | Validates `wss://<host>[:443]/api/bridge/v1` (`DC-1`), saves `serverUrl`, and restarts |
+| `server clear` | Both | Restores `serverUrl` to `CONFIG_DKS_DEFAULT_SERVER_URL` (`""` by default) and restarts |
+| `radio` | Both | Shows `radio` state (`ok`, `busy`, `unknown`), fixed serial speed (`19200`), and `profile: verified\|unverified` |
+| `radio at <cmd> [<cmd> ...]` | Both | Runs one Radio Command Transaction (RCT) with `1..8` `RC-9` allow-listed AT commands (`CC-8`) |
+| `radio recover` | Both | Runs one 0-command RCT (`+++\r\n` entry + `AT+EXIT\r\n` exit) to recover the stick to stream mode |
+| `reset-settings` [`--yes`] | Both | Erases `bridge_cfg`, clears `RTC_NOINIT_ATTR` state, rotates to a fresh Local Claim Code, preserves the P-256 identity key, and restarts (`CC-14`) |
+| `factory-reset` [`--yes`] | Both | Erases `bridge_cfg` and `bridge_id`, clears `RTC_NOINIT_ATTR` state, and restarts (`CC-14`) |
+| `restart` | Both | Checks the restart gate (`session_open` / `busy`) and reboots |
+| `log on\|off` | Both | Toggles live log output on UART0 (the 16 KiB `log_ring` always records) |
+
+### Claiming and Local Resets (`claim-code`, `reset-settings`, `factory-reset`)
+Because `GPIO35` (`BOOT`) is shared with Ethernet RMII `TXD1` on both ESP32-P4 boards, claiming and local resets run from the USB-C UART0 console (`CC-13`, `CC-14`):
+- **`claim-code`:** Prints the unlinked 8-character Crockford Base32 Local Claim Code (`XXXX-XXXX`) directly to UART0 without writing it to `log_ring`. Once `linked == 1`, the claim code is zeroized in RAM and `claim-code` reports `Bridge is already linked; claim code cleared. Run 'reset-settings' to unlink.`
+- **`reset-settings` (replaces 5 s BOOT hold):** Refuses if a board session (`session_open`) or RCT (`busy`) is active, then prompts `Type RESET to erase settings (keeps identity key): ` (or accepts `--yes`). Wipes NVS `bridge_cfg` (clearing `configured`, `linked`, local user credentials, clock floor, trial state, and persisted backoff wait, restoring `serverUrl` to `CONFIG_DKS_DEFAULT_SERVER_URL`), clears the `RTC_NOINIT_ATTR` record, generates a fresh Local Claim Code on reboot, and keeps the device's P-256 identity key (`nvs_sw` or `ecdsa_efuse`).
+- **`factory-reset` (replaces 15 s BOOT hold):** Refuses if a board session or RCT is active, then prompts `Type FACTORY-RESET to erase settings and software identity key: ` (or accepts `--yes`). Wipes both `bridge_cfg` and `bridge_id` and clears the `RTC_NOINIT_ATTR` record:
+  - On **unlocked bench units (`keySource == "nvs_sw"`)**, a new P-256 software key pair and `deviceId` are generated on next boot.
+  - On **locked production units (`keySource == "ecdsa_efuse"`)**, the hardware-sealed P-256 private key in eFuse `BLOCK_KEY5` is permanent and cannot be erased; the console prints `Warning: hardware ECDSA eFuse key in BLOCK_KEY5 is immutable; NVS settings erased, hardware identity unchanged. Restarting.`
+
+### Fixed 19200 8N1 Serial Setup & `RC-9` AT Control (`UD-F4 = A`, `AD-17`)
+- **Pre-set both radios to 19200 8N1 before installation:** The bridge communicates with the Waveshare USB-TO-LoRa stick (`1A86:55D3`) exclusively at **19200 8N1** (`DC-18`). Because the stick ships from the factory at `115200` baud, set both the USB stick and the gate's DIN-rail LoRa unit (DTU) to **19200 8N1 transparent stream mode** (`MODE=1`, `COMM="8N1"`, `RSSI=0`) on a PC with Waveshare's configuration tool before installing them. (`9600` baud and dynamic speed-change commands are not supported.)
+- **Far gate radio is local-serial only:** The gate DTU only parses AT commands on its local RS-232 port (never over RF). Changing channel, spreading factor, bandwidth, network ID, address, or key on the bridge's USB stick requires matching changes on the gate DTU on site.
+- **Guarded Radio Command Transactions (RCT) & `RC-9` allow-list:** `radio at` and `radio recover` acquire the exclusive `RCT` serial owner token (`NONE` / `SESSION` / `RCT`), enforce a `20,000 ms` total budget, verify a quiet serial line (`10 s` idle, `60 s` after any cut session, `60 s` since USB stick open), require the exact entry reply to `+++\r\n` followed by `300 ms` of silence before sending any `AT+...` command, latch `radio_update_mode` if `3F 3E` bootloader bytes appear, and never send `AT+EXIT\r\n` after a silent command timeout (`INV-12`). The `RC-9` grammar allow-lists `SF`, `BW`, `CR`, `PWR`, `NETID`, `LBT`, `MODE=1`, `TXCH`, `RXCH`, `RSSI=0`, `ADDR`, `KEY`, `COMM="8N1"`, bare `AT+VER` / `AT+HELP`, and query-only `AT+BAUD?`, while refusing `AT+BAUD=`, `EXIT`, `+++`, `ATE`, `ALLP`, and `RESTORE`.
+- **Disabled by default until bench check `B-2` (`CONFIG_DKS_RADIO_PROFILE_VERIFIED=n`):** Until bench check `B-2` verifies the stick's exact AT replies at 19200 8N1 and populates `components/dks_core/src/at_profile.c`, `"radio_at"` is omitted from `hello.features` and every `radio at` / `radio recover` call fails closed before writing any byte:
+  ```text
+  error: radio_profile_unverified: AT control is disabled until the radio's replies are verified on the bench.
+  ```
 
 ## Setting it up
 
@@ -85,7 +135,7 @@ The local surface is strictly for provisioning:
 
 ## How It Talks to the Server
 
-Full wire specification, message schemas, and state machines are documented in [`docs/PROTOCOL.md`](docs/PROTOCOL.md) (`DC-1` through `DC-21`, `DC-27`, `PC-1` through `PC-15`, and `PC-21`).
+Full wire specification, message schemas, and state machines are documented in [`docs/PROTOCOL.md`](docs/PROTOCOL.md) (`DC-1` through `DC-21`, `DC-27`, `PC-1` through `PC-15`, `PC-21`, `CC-1` through `CC-9`, `CC-13`, `CC-14`, `RC-9`, and RCT).
 
 - **Outbound TLS WebSocket (`DC-1`, `DC-4`, `DC-20`):** Dials `wss://<host>/api/bridge/v1` on port `443` (any valid hostname, no compiled-in allow-list) with CA-bundle TLS verification, `Authorization: DKS-Bridge <deviceId>`, and `User-Agent: dks-bridge/<version>`. Built on ESP-IDF v6.1.1, which delivers WebSocket frames coalesced into the same TLS record as the HTTP `101 Switching Protocols` response.
 - **ECDSA P-256 Challenge / Auth (`DC-2`, `DC-3`, `DC-5`):** On connect, the server sends a `challenge` nonce; within 10 s the bridge signs `dks-bridge-auth-v1\n<host>\n<deviceId>\n<nonce>` (`<host>` lowercase without `:443`) using its hardware eFuse key (`ecdsa_efuse` in `BLOCK_KEY5`) or bench NVS key (`nvs_sw`) and replies with `auth` carrying its 91-byte SPKI DER public key and ASN.1 DER ECDSA-SHA256 signature.
@@ -95,11 +145,11 @@ Full wire specification, message schemas, and state machines are documented in [
 
 ## Reliability and recovery
 
-- **RISC-V task stack budgets & 32 MB HEX PSRAM ring buffer (`D-2`, `D-12`):** Task stacks are sized for ESP32-P4 RISC-V (`riscv32-esp-elf-gcc` 15.2, Picolibc, Mbed TLS 4.1.1 / PSA Crypto, and USB 2.0 HS OTG host): `main`, WebSocket client, UART0 console (`prov_serial`, using static line buffers), `httpd`, and (on `p4-wifi6`) `nimble_host` run with 8,192-byte stacks; `ws_supervisor` uses 6,144 bytes; `supervisor`, `ws_serial_writer`, `ws_serial_reader`, `ws_text_tx`, and `sys_evt` (`CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=4096`) use 4,096 bytes. Runtime diagnostics (`diag.c`) track stack high-water marks across application and system tasks (`sys_evt`, `esp_timer`, `tcpip`, `emac_rx`, USB host, `httpd`, and `nimble_host` / `esp_hosted` on `p4-wifi6`) along with minimum free internal SRAM. Both boards provide 32 MB of 200 MHz HEX PSRAM (`CONFIG_SPIRAM_MODE_HEX=y`); the 512 KiB server-to-serial ring buffer is allocated strictly in PSRAM with no silent 32 KiB internal-SRAM fallback (`WS_FALLBACK_RINGBUF_BYTES` is removed, and a PSRAM allocation failure is treated as a fatal hardware fault).
-- **30 s Task Watchdog & 5 s sliced waits (`D-7`):** `esp_task_wdt` is configured with a 30 s panic timeout (`CONFIG_ESP_TASK_WDT_TIMEOUT_S=30`, `CONFIG_ESP_TASK_WDT_PANIC=y`). The system supervisor, WebSocket link supervisor (`ws_supervisor`), serial reader (`ws_serial_reader`), serial writer (`ws_serial_writer`), outgoing text pacer (`ws_text_tx`), and UART0 console (`prov_serial`) all subscribe to the Task Watchdog and slice blocking waits into at most 5 s intervals (`<= 5 s` per wait slice, no single blocking call `> 10 s`) with `esp_task_wdt_reset()` between slices. Blocking WebSocket client teardown (`esp_websocket_client_stop` / `esp_websocket_client_destroy`) runs in a dedicated unsubscribed helper task while `ws_supervisor` waits in 5 s slices up to 60 s before triggering a gated recovery restart (`AD-38`).
+- **RISC-V task stack budgets & 32 MB HEX PSRAM ring buffer (`D-2`, `D-12`):** Task stacks are sized for ESP32-P4 RISC-V (`riscv32-esp-elf-gcc` 15.2, Picolibc, Mbed TLS 4.1.1 / PSA Crypto, and USB 2.0 HS OTG host): `main`, WebSocket client, UART0 console (`console`, using static line buffers), `httpd`, and (on `p4-wifi6`) `nimble_host` run with 8,192-byte stacks; `ws_supervisor` uses 6,144 bytes; `supervisor`, `ws_serial_writer`, `ws_serial_reader`, `ws_text_tx`, and `sys_evt` (`CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=4096`) use 4,096 bytes. Runtime diagnostics (`diag.c`) track stack high-water marks across application and system tasks (`sys_evt`, `esp_timer`, `tcpip`, `emac_rx`, USB host, `httpd`, and `nimble_host` / `esp_hosted` on `p4-wifi6`) along with minimum free internal SRAM. Both boards provide 32 MB of 200 MHz HEX PSRAM (`CONFIG_SPIRAM_MODE_HEX=y`); the 512 KiB server-to-serial ring buffer is allocated strictly in PSRAM with no silent 32 KiB internal-SRAM fallback (`WS_FALLBACK_RINGBUF_BYTES` is removed, and a PSRAM allocation failure is treated as a fatal hardware fault).
+- **30 s Task Watchdog & 5 s sliced waits (`D-7`):** `esp_task_wdt` is configured with a 30 s panic timeout (`CONFIG_ESP_TASK_WDT_TIMEOUT_S=30`, `CONFIG_ESP_TASK_WDT_PANIC=y`). The system supervisor, WebSocket link supervisor (`ws_supervisor`), serial reader (`ws_serial_reader`), serial writer (`ws_serial_writer`), outgoing text pacer (`ws_text_tx`), and UART0 console (`console`) all subscribe to the Task Watchdog and slice blocking waits into at most 5 s intervals (`<= 5 s` per wait slice, no single blocking call `> 10 s`) with `esp_task_wdt_reset()` between slices. Blocking WebSocket client teardown (`esp_websocket_client_stop` / `esp_websocket_client_destroy`) runs in a dedicated unsubscribed helper task while `ws_supervisor` waits in 5 s slices up to 60 s before triggering a gated recovery restart (`AD-38`).
 - **OTA rollback protection (`D-5`, `AD-26`, `AD-42`):** Bootloader rollback is enabled (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`). A newly booted OTA image is not marked valid in `app_main`; instead, `esp_ota_mark_app_valid_cancel_rollback()` is called only once the bridge completes its first authenticated server handshake and receives `welcome`. If a new image crashes, triggers the Task Watchdog, or resets before reaching `welcome`, the bootloader automatically rolls back to the previous working 4 MiB OTA slot (`ota_0` / `ota_1`) (30-minute self-rollback arrives in Wave F12).
-- **Flash ELF core dump & auto-erase (`AD-26`):** Panic core dumps are written in ELF format with SHA-256 integrity checks (`CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y`) to the dedicated `coredump` flash partition (`AD-26`, 64 KiB budget in `0x40000` partition at `0x830000`, marked `encrypted` so dumps are XTS-AES-256 encrypted under Flash Encryption on locked production units and stored in plain flash on unlocked bench units). At boot, `diag_init()` caches the ELF summary into RAM via `esp_core_dump_get_summary()`; `diag_get_crash_summary()` serves it and schedules `diag_poll_pending_erase()` to erase the flash partition outside the mutex when no session is active. Console `status` and server `status_get` display/auto-erase wire up in Waves F5/F6.
-- **Identity diagnostics (`D-6`, `UD-F22`, `UD-F23`):** `device_identity_init()` reports both `keySource` (`"ecdsa_efuse"` when using the hardware-sealed ECDSA P-256 key in eFuse `BLOCK_KEY5` on locked production units vs. `"nvs_sw"` when using the PSA Crypto P-256 key in NVS `bridge_id` on unlocked bench units) and the boot initialization/regeneration reason (`loaded`, `generated_first_boot`, `regenerated_corrupt`, `generated_nvs_erased`, or `efuse_hardware`). Both `keySource` and the init/regeneration reason are logged at boot and will be exposed in console `status` and server `status_get` in Waves F5/F6 (and are indicated on the optional external LED when `CONFIG_DKS_EXT_LED_GPIO >= 0`).
+- **Flash ELF core dump & auto-erase (`AD-26`):** Panic core dumps are written in ELF format with SHA-256 integrity checks (`CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y`) to the dedicated `coredump` flash partition (`AD-26`, 64 KiB budget in `0x40000` partition at `0x830000`, marked `encrypted` so dumps are XTS-AES-256 encrypted under Flash Encryption on locked production units and stored in plain flash on unlocked bench units). At boot, `diag_init()` caches the ELF summary into RAM via `esp_core_dump_get_summary()`; `diag_get_crash_summary()` serves it to console `status` (and server `status_get` in Wave F6) and schedules `diag_poll_pending_erase()` to erase the flash partition outside the mutex when no session is active.
+- **Identity diagnostics (`D-6`, `UD-F22`, `UD-F23`):** `device_identity_init()` reports both `keySource` (`"ecdsa_efuse"` when using the hardware-sealed ECDSA P-256 key in eFuse `BLOCK_KEY5` on locked production units vs. `"nvs_sw"` when using the PSA Crypto P-256 key in NVS `bridge_id` on unlocked bench units) and the boot initialization/regeneration reason (`loaded`, `generated_first_boot`, `regenerated_corrupt`, `generated_nvs_erased`, or `efuse_hardware`). Both `keySource` and the init/regeneration reason are logged at boot, displayed in console `status` (and server `status_get` in Wave F6), and indicated on the optional external LED when `CONFIG_DKS_EXT_LED_GPIO >= 0`.
 
 ## Build, Test, and Release (ESP-IDF v6.1.1 in Docker)
 

@@ -6,6 +6,9 @@
 #include "sdkconfig.h"
 #include "esp_err.h"
 #include "config_store.h"
+#ifdef CONFIG_DKS_ENABLE_WIRELESS
+#include "esp_wifi_types.h"
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -29,6 +32,9 @@ typedef struct {
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
 esp_err_t wifi_mgr_init(const bridge_config_t *cfg);
 void wifi_mgr_get_status(wifi_status_t *out);
+esp_err_t wifi_mgr_scan(wifi_ap_record_t *records, uint16_t max_records, uint16_t *found_out);
+esp_err_t wifi_mgr_try_join(const char *ssid, const char *pass, uint32_t timeout_ms, const char **reason_out);
+void wifi_mgr_restore_from_config(const bridge_config_t *cfg);
 #else
 static inline esp_err_t wifi_mgr_init(const bridge_config_t *cfg)
 {

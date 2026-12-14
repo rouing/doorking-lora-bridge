@@ -8,27 +8,30 @@
 #include "freertos/semphr.h"
 #include "freertos/stream_buffer.h"
 #include "freertos/task.h"
+#include "radio_txn.h"
 #include "usb/cdc_acm_host.h"
 #include "usb/usb_host.h"
 
 static const char *TAG = "usb_serial_host";
 
 #define USB_RX_STREAM_SIZE   4096
+#define USB_RCT_STREAM_SIZE  2048
 #define USB_CDC_BUF_SIZE     512
 #define USB_OPEN_TIMEOUT_MS  1000
 
 static SemaphoreHandle_t s_dev_mutex = NULL;
 static SemaphoreHandle_t s_disconn_sem = NULL;
-static SemaphoreHandle_t s_at_mutex = NULL;
-static SemaphoreHandle_t s_at_rx_sem = NULL;
 static StreamBufferHandle_t s_rx_stream = NULL;
+static StreamBufferHandle_t s_rct_stream = NULL;
 static portMUX_TYPE s_stats_lock = portMUX_INITIALIZER_UNLOCKED;
 
-static bool s_at_mode = false;
-static uint8_t *s_at_buf = NULL;
-static size_t s_at_buf_cap = 0;
-static size_t s_at_buf_len = 0;
-static int64_t s_at_last_rx_us = 0;
+static usb_serial_owner_t s_owner = USB_SERIAL_OWNER_NONE;
+static uint32_t s_owner_token = 0;
+static uint32_t s_next_token = 0;
+static bool s_write_in_flight = false;
+static bool s_release_pending = false;
+static uint32_t s_conn_epoch = 0;
+static uint32_t s_owner_epoch = 0;
 
 static cdc_acm_dev_hdl_t s_cdc_dev = NULL;
 static bool s_connected = false;
@@ -42,6 +45,10 @@ static const uint8_t s_stop_bits = CONFIG_DEFAULT_STOP_BITS;
 
 static uint64_t s_rx_bytes = 0;
 static uint64_t s_tx_bytes = 0;
+static uint32_t s_rx_overflow_drops = 0;
+static int64_t s_last_rx_ms = 0;
+static int64_t s_last_tx_ms = 0;
+static int64_t s_open_ms = 0;
 
 static void new_dev_cb(usb_device_handle_t usb_dev)
 {
@@ -59,6 +66,10 @@ static void new_dev_cb(usb_device_handle_t usb_dev)
     }
 }
 
+/*
+ * AD-16: handle_rx reads owner under s_stats_lock ONLY, copies without waiting,
+ * takes NO mutex, and writes NO log line.
+ */
 static bool handle_rx(const uint8_t *data, size_t data_len, void *user_arg)
 {
     (void)user_arg;
@@ -66,32 +77,30 @@ static bool handle_rx(const uint8_t *data, size_t data_len, void *user_arg)
         return true;
     }
 
-    bool captured = false;
+    int64_t now_ms = esp_timer_get_time() / 1000LL;
     portENTER_CRITICAL(&s_stats_lock);
     s_rx_bytes += data_len;
-    if (s_at_mode) {
-        captured = true;
-        if (s_at_buf != NULL && s_at_buf_len < s_at_buf_cap) {
-            size_t avail = s_at_buf_cap - s_at_buf_len;
-            size_t to_copy = data_len < avail ? data_len : avail;
-            memcpy(s_at_buf + s_at_buf_len, data, to_copy);
-            s_at_buf_len += to_copy;
-        }
-        s_at_last_rx_us = esp_timer_get_time();
-    }
+    s_last_rx_ms = now_ms;
+    usb_serial_owner_t owner = s_owner;
     portEXIT_CRITICAL(&s_stats_lock);
 
-    if (captured) {
-        if (s_at_rx_sem) {
-            xSemaphoreGive(s_at_rx_sem);
+    if (owner == USB_SERIAL_OWNER_SESSION && s_rx_stream != NULL) {
+        size_t sent = xStreamBufferSend(s_rx_stream, data, data_len, 0);
+        if (sent < data_len) {
+            portENTER_CRITICAL(&s_stats_lock);
+            s_rx_overflow_drops += (uint32_t)(data_len - sent);
+            portEXIT_CRITICAL(&s_stats_lock);
         }
-        return true;
+    } else if (owner == USB_SERIAL_OWNER_RCT && s_rct_stream != NULL) {
+        size_t sent = xStreamBufferSend(s_rct_stream, data, data_len, 0);
+        if (sent < data_len) {
+            portENTER_CRITICAL(&s_stats_lock);
+            s_rx_overflow_drops += (uint32_t)(data_len - sent);
+            portEXIT_CRITICAL(&s_stats_lock);
+        }
     }
+    /* When owner == USB_SERIAL_OWNER_NONE, discard RX bytes. */
 
-    size_t sent = xStreamBufferSend(s_rx_stream, data, data_len, 0);
-    if (sent < data_len) {
-        ESP_LOGW(TAG, "USB RX stream overflow: dropped %u bytes", (unsigned)(data_len - sent));
-    }
     return true;
 }
 
@@ -160,10 +169,13 @@ static void usb_device_task(void *arg)
 
         xSemaphoreTake(s_dev_mutex, portMAX_DELAY);
         s_cdc_dev = dev;
+
         portENTER_CRITICAL(&s_stats_lock);
+        s_conn_epoch++;
         s_connected = true;
         s_active_vid = CONFIG_DKS_USB_VID;
         s_active_pid = CONFIG_DKS_USB_PID;
+        s_open_ms = esp_timer_get_time() / 1000LL;
         portEXIT_CRITICAL(&s_stats_lock);
 
         cdc_acm_line_coding_t lc = {
@@ -200,11 +212,15 @@ static void usb_device_task(void *arg)
             s_cdc_dev = NULL;
         }
         portENTER_CRITICAL(&s_stats_lock);
+        s_conn_epoch++;
         s_connected = false;
         s_active_vid = 0;
         s_active_pid = 0;
+        s_open_ms = 0;
         portEXIT_CRITICAL(&s_stats_lock);
         xSemaphoreGive(s_dev_mutex);
+
+        radio_txn_on_usb_disconnect();
 
         ESP_LOGI(TAG, "CDC-ACM closed; waiting for replug...");
         vTaskDelay(pdMS_TO_TICKS(250));
@@ -219,10 +235,9 @@ esp_err_t usb_serial_host_init(const bridge_config_t *cfg)
 
     s_dev_mutex = xSemaphoreCreateMutex();
     s_disconn_sem = xSemaphoreCreateBinary();
-    s_at_mutex = xSemaphoreCreateMutex();
-    s_at_rx_sem = xSemaphoreCreateBinary();
     s_rx_stream = xStreamBufferCreate(USB_RX_STREAM_SIZE, 1);
-    if (!s_dev_mutex || !s_disconn_sem || !s_at_mutex || !s_at_rx_sem || !s_rx_stream) {
+    s_rct_stream = xStreamBufferCreate(USB_RCT_STREAM_SIZE, 1);
+    if (!s_dev_mutex || !s_disconn_sem || !s_rx_stream || !s_rct_stream) {
         return ESP_ERR_NO_MEM;
     }
 
@@ -259,6 +274,174 @@ esp_err_t usb_serial_host_init(const bridge_config_t *cfg)
     return ESP_OK;
 }
 
+esp_err_t usb_serial_host_acquire(usb_serial_owner_t owner, uint32_t *token_out)
+{
+    if ((owner != USB_SERIAL_OWNER_SESSION && owner != USB_SERIAL_OWNER_RCT) || token_out == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    *token_out = 0;
+
+    if (!s_dev_mutex) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    /* AD-16: zero-wait take of s_dev_mutex */
+    if (xSemaphoreTake(s_dev_mutex, 0) != pdTRUE) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    esp_err_t res = ESP_ERR_INVALID_STATE;
+    portENTER_CRITICAL(&s_stats_lock);
+    if (s_owner == USB_SERIAL_OWNER_NONE && !s_write_in_flight && !s_release_pending) {
+        s_next_token++;
+        if (s_next_token == 0) {
+            s_next_token = 1;
+        }
+        s_owner = owner;
+        s_owner_token = s_next_token;
+        s_owner_epoch = s_conn_epoch;
+        *token_out = s_owner_token;
+        res = ESP_OK;
+    }
+    portEXIT_CRITICAL(&s_stats_lock);
+
+    xSemaphoreGive(s_dev_mutex);
+    return res;
+}
+
+void usb_serial_host_release(uint32_t token)
+{
+    if (token == 0) {
+        return;
+    }
+
+    portENTER_CRITICAL(&s_stats_lock);
+    if (s_owner != USB_SERIAL_OWNER_NONE && s_owner_token == token) {
+        s_owner_token = 0;
+        if (s_write_in_flight) {
+            s_release_pending = true;
+        } else {
+            s_owner = USB_SERIAL_OWNER_NONE;
+            s_owner_epoch = 0;
+            s_release_pending = false;
+        }
+    }
+    portEXIT_CRITICAL(&s_stats_lock);
+}
+
+esp_err_t usb_serial_host_write(uint32_t token, const uint8_t *data, size_t len, uint32_t timeout_ms)
+{
+    if (!data || len == 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!s_dev_mutex || token == 0) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    bool valid = false;
+    portENTER_CRITICAL(&s_stats_lock);
+    if (s_owner != USB_SERIAL_OWNER_NONE && s_owner_token == token &&
+        !s_release_pending && s_owner_epoch == s_conn_epoch && s_connected) {
+        s_write_in_flight = true;
+        valid = true;
+    }
+    portEXIT_CRITICAL(&s_stats_lock);
+
+    if (!valid) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    if (xSemaphoreTake(s_dev_mutex, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) {
+        portENTER_CRITICAL(&s_stats_lock);
+        s_write_in_flight = false;
+        if (s_release_pending) {
+            s_release_pending = false;
+            s_owner = USB_SERIAL_OWNER_NONE;
+            s_owner_token = 0;
+            s_owner_epoch = 0;
+        }
+        portEXIT_CRITICAL(&s_stats_lock);
+        return ESP_ERR_TIMEOUT;
+    }
+
+    portENTER_CRITICAL(&s_stats_lock);
+    bool still_valid = (s_owner != USB_SERIAL_OWNER_NONE && s_owner_token == token &&
+                        !s_release_pending && s_owner_epoch == s_conn_epoch && s_connected);
+    portEXIT_CRITICAL(&s_stats_lock);
+
+    if (!still_valid || s_cdc_dev == NULL) {
+        xSemaphoreGive(s_dev_mutex);
+        portENTER_CRITICAL(&s_stats_lock);
+        s_write_in_flight = false;
+        if (s_release_pending) {
+            s_release_pending = false;
+            s_owner = USB_SERIAL_OWNER_NONE;
+            s_owner_token = 0;
+            s_owner_epoch = 0;
+        }
+        portEXIT_CRITICAL(&s_stats_lock);
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    esp_err_t err = ESP_OK;
+    size_t offset = 0;
+    while (offset < len) {
+        size_t chunk = len - offset;
+        if (chunk > USB_CDC_BUF_SIZE) {
+            chunk = USB_CDC_BUF_SIZE;
+        }
+        err = cdc_acm_host_data_tx_blocking(s_cdc_dev, data + offset, chunk, timeout_ms);
+        if (err != ESP_OK) {
+            break;
+        }
+        offset += chunk;
+    }
+
+    xSemaphoreGive(s_dev_mutex);
+
+    int64_t now_ms = esp_timer_get_time() / 1000LL;
+    portENTER_CRITICAL(&s_stats_lock);
+    if (offset > 0) {
+        s_tx_bytes += offset;
+        s_last_tx_ms = now_ms;
+    }
+    s_write_in_flight = false;
+    if (s_release_pending) {
+        s_release_pending = false;
+        s_owner = USB_SERIAL_OWNER_NONE;
+        s_owner_token = 0;
+        s_owner_epoch = 0;
+    }
+    portEXIT_CRITICAL(&s_stats_lock);
+
+    return err;
+}
+
+usb_serial_owner_t usb_serial_host_get_owner(void)
+{
+    portENTER_CRITICAL(&s_stats_lock);
+    usb_serial_owner_t owner = s_owner;
+    portEXIT_CRITICAL(&s_stats_lock);
+    return owner;
+}
+
+bool usb_serial_host_txn_active(void)
+{
+    return usb_serial_host_get_owner() == USB_SERIAL_OWNER_RCT;
+}
+
+bool usb_serial_host_is_token_connected(uint32_t token)
+{
+    if (token == 0) {
+        return false;
+    }
+    portENTER_CRITICAL(&s_stats_lock);
+    bool ok = (s_owner != USB_SERIAL_OWNER_NONE && s_owner_token == token &&
+               !s_release_pending && s_owner_epoch == s_conn_epoch && s_connected);
+    portEXIT_CRITICAL(&s_stats_lock);
+    return ok;
+}
+
 StreamBufferHandle_t usb_serial_host_get_rx_stream(void)
 {
     return s_rx_stream;
@@ -283,165 +466,53 @@ void usb_serial_host_flush_rx(void)
     }
 }
 
-esp_err_t usb_serial_host_write(const uint8_t *data, size_t len, uint32_t timeout_ms)
+size_t usb_serial_host_rct_read(uint32_t token, uint8_t *out, size_t max_len, uint32_t timeout_ms)
 {
-    if (!data || len == 0) {
-        return ESP_ERR_INVALID_ARG;
+    if (!out || max_len == 0 || !s_rct_stream || token == 0) {
+        return 0;
     }
-    if (!s_dev_mutex) {
-        return ESP_ERR_INVALID_STATE;
+    bool valid = false;
+    portENTER_CRITICAL(&s_stats_lock);
+    valid = (s_owner == USB_SERIAL_OWNER_RCT && s_owner_token == token &&
+             !s_release_pending && s_owner_epoch == s_conn_epoch && s_connected);
+    portEXIT_CRITICAL(&s_stats_lock);
+    if (!valid) {
+        return 0;
     }
-
-    if (xSemaphoreTake(s_dev_mutex, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) {
-        return ESP_ERR_TIMEOUT;
-    }
-
-    if (s_cdc_dev == NULL) {
-        xSemaphoreGive(s_dev_mutex);
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    esp_err_t err = ESP_OK;
-    size_t offset = 0;
-    while (offset < len) {
-        size_t chunk = len - offset;
-        if (chunk > USB_CDC_BUF_SIZE) {
-            chunk = USB_CDC_BUF_SIZE;
-        }
-        err = cdc_acm_host_data_tx_blocking(s_cdc_dev, data + offset, chunk, timeout_ms);
-        if (err != ESP_OK) {
-            break;
-        }
-        offset += chunk;
-    }
-
-    xSemaphoreGive(s_dev_mutex);
-
-    if (offset > 0) {
-        portENTER_CRITICAL(&s_stats_lock);
-        s_tx_bytes += offset;
-        portEXIT_CRITICAL(&s_stats_lock);
-    }
-
-    return err;
+    return xStreamBufferReceive(s_rct_stream, out, max_len, pdMS_TO_TICKS(timeout_ms));
 }
 
-esp_err_t usb_serial_host_at_transact(const uint8_t *tx, size_t tx_len,
-                                      uint8_t *rx_buf, size_t rx_buf_size,
-                                      size_t *rx_len_out, uint32_t wait_ms)
+void usb_serial_host_rct_flush(uint32_t token)
 {
-    if (!tx || tx_len == 0 || !rx_buf || rx_buf_size == 0 || !rx_len_out) {
-        return ESP_ERR_INVALID_ARG;
+    if (!s_rct_stream || token == 0) {
+        return;
     }
-    *rx_len_out = 0;
-
-    if (!s_at_mutex || !s_at_rx_sem || !s_dev_mutex) {
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    if (wait_ms == 0) {
-        wait_ms = 400;
-    } else if (wait_ms > 2000) {
-        wait_ms = 2000;
-    }
-
-    if (xSemaphoreTake(s_at_mutex, pdMS_TO_TICKS(3000)) != pdTRUE) {
-        return ESP_ERR_TIMEOUT;
-    }
-
-    xSemaphoreTake(s_dev_mutex, portMAX_DELAY);
-    bool connected = (s_connected && s_cdc_dev != NULL);
-    xSemaphoreGive(s_dev_mutex);
-    if (!connected) {
-        xSemaphoreGive(s_at_mutex);
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    /* Enter exclusive AT-capture mode and drain any stale bytes before TX */
-    (void)xSemaphoreTake(s_at_rx_sem, 0);
+    bool valid = false;
     portENTER_CRITICAL(&s_stats_lock);
-    s_at_buf = rx_buf;
-    s_at_buf_cap = rx_buf_size;
-    s_at_buf_len = 0;
-    s_at_last_rx_us = 0;
-    s_at_mode = true;
+    valid = (s_owner == USB_SERIAL_OWNER_RCT && s_owner_token == token);
     portEXIT_CRITICAL(&s_stats_lock);
-
-    usb_serial_host_flush_rx();
-
-    portENTER_CRITICAL(&s_stats_lock);
-    s_at_buf_len = 0;
-    s_at_last_rx_us = 0;
-    portEXIT_CRITICAL(&s_stats_lock);
-    (void)xSemaphoreTake(s_at_rx_sem, 0);
-
-    esp_err_t err = usb_serial_host_write(tx, tx_len, 1000);
-    if (err != ESP_OK) {
-        portENTER_CRITICAL(&s_stats_lock);
-        s_at_mode = false;
-        s_at_buf = NULL;
-        s_at_buf_cap = 0;
-        s_at_buf_len = 0;
-        portEXIT_CRITICAL(&s_stats_lock);
-        xSemaphoreGive(s_at_mutex);
-        return err;
+    if (!valid) {
+        return;
     }
-
-    const int64_t deadline_us = esp_timer_get_time() + (int64_t)wait_ms * 1000LL;
-    const int64_t idle_gap_us = 120LL * 1000LL;
-
-    while (true) {
-        int64_t now_us = esp_timer_get_time();
-        if (now_us >= deadline_us) {
-            break;
-        }
-
-        portENTER_CRITICAL(&s_stats_lock);
-        size_t cur_len = s_at_buf_len;
-        int64_t last_rx = s_at_last_rx_us;
-        portEXIT_CRITICAL(&s_stats_lock);
-
-        if (cur_len >= rx_buf_size) {
-            break;
-        }
-        if (cur_len > 0 && last_rx > 0 && (now_us - last_rx) >= idle_gap_us) {
-            break;
-        }
-
-        int64_t rem_us = deadline_us - now_us;
-        if (cur_len > 0 && last_rx > 0) {
-            int64_t idle_rem_us = (last_rx + idle_gap_us) - now_us;
-            if (idle_rem_us < rem_us) {
-                rem_us = idle_rem_us;
-            }
-        }
-        uint32_t sleep_ms = (uint32_t)((rem_us + 999) / 1000);
-        if (sleep_ms == 0) {
-            sleep_ms = 1;
-        } else if (sleep_ms > 50) {
-            sleep_ms = 50;
-        }
-        (void)xSemaphoreTake(s_at_rx_sem, pdMS_TO_TICKS(sleep_ms));
+    uint8_t drain[128];
+    while (xStreamBufferReceive(s_rct_stream, drain, sizeof(drain), 0) > 0) {
+        /* discard */
     }
-
-    portENTER_CRITICAL(&s_stats_lock);
-    *rx_len_out = s_at_buf_len;
-    s_at_mode = false;
-    s_at_buf = NULL;
-    s_at_buf_cap = 0;
-    s_at_buf_len = 0;
-    portEXIT_CRITICAL(&s_stats_lock);
-
-    xSemaphoreGive(s_at_mutex);
-    return ESP_OK;
 }
 
-bool usb_serial_host_txn_active(void)
+void usb_serial_host_get_timings(int64_t *last_rx_ms, int64_t *last_tx_ms, int64_t *open_ms)
 {
     portENTER_CRITICAL(&s_stats_lock);
-    bool active = s_at_mode;
+    if (last_rx_ms) {
+        *last_rx_ms = s_last_rx_ms;
+    }
+    if (last_tx_ms) {
+        *last_tx_ms = s_last_tx_ms;
+    }
+    if (open_ms) {
+        *open_ms = s_open_ms;
+    }
     portEXIT_CRITICAL(&s_stats_lock);
-    return active;
 }
 
 void usb_serial_host_get_status(usb_host_status_t *out)
@@ -461,5 +532,6 @@ void usb_serial_host_get_status(usb_host_status_t *out)
     out->stop_bits = s_stop_bits;
     out->rx_bytes = s_rx_bytes;
     out->tx_bytes = s_tx_bytes;
+    out->rx_overflow_drops = s_rx_overflow_drops;
     portEXIT_CRITICAL(&s_stats_lock);
 }

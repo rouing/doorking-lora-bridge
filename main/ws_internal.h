@@ -50,6 +50,7 @@ extern SemaphoreHandle_t s_conn_done_sem;
 extern SemaphoreHandle_t s_kick_sem;
 extern SemaphoreHandle_t s_text_pacer_mutex;
 extern SemaphoreHandle_t s_text_pacer_sem;
+extern SemaphoreHandle_t s_flush_rx_done_sem;
 extern esp_websocket_client_handle_t s_client;
 
 /* Shared connection / session / metrics state (protected by s_state_mutex) */
@@ -59,6 +60,7 @@ extern bool s_authenticated;
 extern bool s_session_open;
 extern bool s_session_closing;
 extern uint32_t s_session_id;
+extern uint32_t s_session_token;
 extern uint32_t s_session_written;
 extern bool s_clock_synced;
 extern bool s_dns_ok;

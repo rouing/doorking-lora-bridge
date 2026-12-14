@@ -1,0 +1,1094 @@
+#include "console.h"
+
+#include <ctype.h>
+#include <inttypes.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "sdkconfig.h"
+#include "bridge_proto.h"
+#include "config_store.h"
+#include "device_identity.h"
+#include "diag.h"
+#include "dks_at_profile.h"
+#include "dks_cfg_validate.h"
+#include "dks_console_parse.h"
+#include "driver/uart.h"
+#include "esp_app_desc.h"
+#include "esp_chip_info.h"
+#include "esp_log.h"
+#include "esp_task_wdt.h"
+#include "esp_timer.h"
+#include "eth_mgr.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "log_ring.h"
+#include "mbedtls/platform_util.h"
+#include "prov_mgr.h"
+#include "radio_txn.h"
+#include "restart_gate.h"
+#include "usb_serial_host.h"
+#include "ws_bridge.h"
+
+#ifdef CONFIG_DKS_ENABLE_WIRELESS
+#include "prov_ble.h"
+#include "wifi_mgr.h"
+#endif
+
+static const char *TAG = "console";
+
+#define CONSOLE_UART        UART_NUM_0
+#define CONSOLE_NDJSON_MAX  2048
+#define CONSOLE_RESP_BUF    1024
+#define CONSOLE_OUT_BUF     2048
+#define CONSOLE_PROMPT_MS   60000U
+
+static char s_line_buf[CONSOLE_NDJSON_MAX + 1];
+static char s_resp_buf[CONSOLE_RESP_BUF];
+static char s_out_buf[CONSOLE_OUT_BUF];
+static char s_prompt_buf[128];
+
+static void write_str(const char *s)
+{
+    log_ring_write_console(s);
+}
+
+static void write_bytes_raw(const char *s, size_t len)
+{
+    if (uart_is_driver_installed(CONSOLE_UART)) {
+        (void)uart_write_bytes(CONSOLE_UART, s, len);
+    } else {
+        fwrite(s, 1, len, stdout);
+        fflush(stdout);
+    }
+}
+
+static bool read_prompt_line(char *buf, size_t buf_size, uint32_t timeout_ms, bool echo_input, bool mask_input)
+{
+    if (!buf || buf_size < 2) {
+        return false;
+    }
+    size_t len = 0;
+    bool prev_cr = false;
+    int64_t deadline_us = esp_timer_get_time() + (int64_t)timeout_ms * 1000LL;
+
+    while (esp_timer_get_time() < deadline_us) {
+        (void)esp_task_wdt_reset();
+        uint8_t ch = 0;
+        int n = uart_read_bytes(CONSOLE_UART, &ch, 1, pdMS_TO_TICKS(200));
+        if (n <= 0) {
+            continue;
+        }
+
+        if (ch == '\n' && prev_cr) {
+            prev_cr = false;
+            continue;
+        }
+        prev_cr = (ch == '\r');
+
+        if (ch == '\r' || ch == '\n') {
+            write_str("\r\n");
+            buf[len] = '\0';
+            return true;
+        }
+
+        if (ch == 0x08 || ch == 0x7F) {
+            if (len > 0) {
+                len--;
+                if (echo_input || mask_input) {
+                    write_bytes_raw("\b \b", 3);
+                }
+            }
+            continue;
+        }
+
+        if (ch >= 0x20 && ch < 0x7F) {
+            if (len + 1 < buf_size) {
+                buf[len++] = (char)ch;
+                if (mask_input) {
+                    write_bytes_raw("*", 1);
+                } else if (echo_input) {
+                    write_bytes_raw((const char *)&ch, 1);
+                }
+            }
+        }
+    }
+
+    write_str("\r\nerror: prompt_timeout\r\n");
+    buf[0] = '\0';
+    return false;
+}
+
+static void console_reset_settings_hook(void)
+{
+    (void)config_store_reset();
+    ws_bridge_zeroize_claim_code();
+    ws_bridge_clear_rtc_backoff();
+    radio_txn_clear_rtc();
+}
+
+static void console_factory_reset_hook(void)
+{
+    (void)config_store_reset();
+    (void)device_identity_wipe_for_factory_key_reset();
+    ws_bridge_zeroize_claim_code();
+    ws_bridge_clear_rtc_backoff();
+    radio_txn_clear_rtc();
+}
+
+static void cmd_help(void)
+{
+    write_str(
+        "Commands:\r\n"
+        "  help                               Show this help\r\n"
+        "  id                                 Show bridge ID, key source, and claim code\r\n"
+        "  claim-code                         Show RAM claim code (if unlinked)\r\n"
+        "  status                             Show system, network, serial, and radio status\r\n"
+        "  net                                Show Ethernet configuration and link\r\n"
+        "  net dhcp                           Set Ethernet to DHCP\r\n"
+        "  net static <ip> <mask> [gw] [dns]  Set static Ethernet IPv4\r\n"
+        "  net hostname <name>                Set mDNS/DHCP hostname\r\n"
+#ifdef CONFIG_DKS_ENABLE_WIRELESS
+        "  wifi                               Show Wi-Fi status\r\n"
+        "  wifi off                           Clear saved Wi-Fi credentials\r\n"
+        "  setup-wifi                         Interactive Wi-Fi scan and test join\r\n"
+        "  ble start                          Start offline BLE provisioning\r\n"
+#endif
+        "  server                             Show server URL and state\r\n"
+        "  server set <wss://...>             Set server URL\r\n"
+        "  server clear                       Clear server URL\r\n"
+        "  radio                              Show radio state and USB stick info\r\n"
+        "  radio at <cmd1> [cmd2 ...]         Run AT command transaction (RCT)\r\n"
+        "  radio recover                      Probe/recover radio AT mode\r\n"
+        "  restart                            Restart bridge (gated by active session/RCT)\r\n"
+        "  reset-settings [--yes]             Wipe NVS settings (keeps identity key)\r\n"
+        "  factory-reset [--yes]              Wipe all NVS data (preserves eFuse key)\r\n"
+        "  log on|off                         Enable/disable live log output on UART0\r\n"
+    );
+}
+
+static void cmd_id(void)
+{
+    bridge_config_t cfg;
+    config_store_get(&cfg);
+
+    const char *id = device_identity_get_id();
+    char fmt_id[24];
+    if (strlen(id) == DEVICE_ID_HEX_LEN) {
+        snprintf(fmt_id, sizeof(fmt_id), "%.4s-%.4s-%.4s-%.4s", id, id + 4, id + 8, id + 12);
+    } else {
+        snprintf(fmt_id, sizeof(fmt_id), "%s", id);
+    }
+
+    char claim_line[48] = "Linked: yes";
+    if (!cfg.linked) {
+        char code[10];
+        if (ws_bridge_get_claim_code(code)) {
+            snprintf(claim_line, sizeof(claim_line), "Claim Code: %s", code);
+        } else {
+            snprintf(claim_line, sizeof(claim_line), "Claim Code: (unavailable)");
+        }
+    }
+
+    snprintf(s_out_buf, sizeof(s_out_buf),
+             "Bridge ID: %s (%s)\r\n"
+             "Variant:   %s\r\n"
+             "Key Src:   %s\r\n"
+             "%s\r\n",
+             fmt_id, id,
+             CONFIG_DKS_BOARD_VARIANT,
+             device_identity_get_key_source(),
+             claim_line);
+    write_str(s_out_buf);
+}
+
+static void cmd_claim_code(void)
+{
+    bridge_config_t cfg;
+    config_store_get(&cfg);
+
+    if (cfg.linked) {
+        write_str("Device is already linked.\r\n");
+        return;
+    }
+
+    char code[10];
+    if (!ws_bridge_get_claim_code(code)) {
+        write_str("Claim Code: (unavailable)\r\n");
+        return;
+    }
+
+    snprintf(s_out_buf, sizeof(s_out_buf), "Claim Code: %s\r\n", code);
+    write_str(s_out_buf);
+}
+
+static void cmd_status(void)
+{
+    bridge_config_t cfg;
+    eth_status_t eth;
+    ws_bridge_status_t ws;
+    usb_host_status_t usb;
+    diag_heap_info_t heap;
+    diag_crash_summary_t crash;
+
+    config_store_get(&cfg);
+    eth_mgr_get_status(&eth);
+    ws_bridge_get_status(&ws);
+    usb_serial_host_get_status(&usb);
+    diag_heap(&heap);
+    bool has_crash = diag_get_crash_summary(&crash, true);
+
+    esp_chip_info_t chip_info;
+    esp_chip_info(&chip_info);
+    unsigned chip_major = (unsigned)(chip_info.revision / 100U);
+    unsigned chip_minor = (unsigned)(chip_info.revision % 100U);
+    uint64_t uptime_s = (uint64_t)(esp_timer_get_time() / 1000000ULL);
+
+    const char *prof_ver = dks_at_profile_validate(dks_at_profile_default()) ? "verified" : "unverified";
+
+    int pos = snprintf(
+        s_out_buf, sizeof(s_out_buf),
+        "Firmware:   %s (%s, chipRev=%u.%u)\r\n"
+        "Key Source: %s (init=%s)\r\n"
+        "Linked:     %s\r\n"
+        "Uptime:     %" PRIu64 " s\r\n"
+        "Reset:      %s\r\n"
+        "Ethernet:   %s (IP=%s, MAC=%s)\r\n",
+        esp_app_get_description()->version,
+        CONFIG_DKS_BOARD_VARIANT,
+        chip_major, chip_minor,
+        device_identity_get_key_source(),
+        device_identity_get_init_reason_str(),
+        cfg.linked ? "yes" : "no",
+        uptime_s,
+        diag_reset_reason(),
+        eth.link_up ? "up" : "down",
+        eth.has_ip ? eth.ip_str : "-",
+        eth.mac_str[0] ? eth.mac_str : "-");
+
+#ifdef CONFIG_DKS_ENABLE_WIRELESS
+    wifi_status_t wifi;
+    wifi_mgr_get_status(&wifi);
+    if (pos > 0 && (size_t)pos < sizeof(s_out_buf)) {
+        pos += snprintf(s_out_buf + pos, sizeof(s_out_buf) - (size_t)pos,
+                        "Wi-Fi:      %s (SSID=%s, IP=%s, RSSI=%d)\r\n",
+                        wifi.connected ? "connected" : "disconnected",
+                        wifi.sta_ssid[0] ? wifi.sta_ssid : "-",
+                        wifi.ip_str[0] ? wifi.ip_str : "-",
+                        (int)wifi.rssi);
+    }
+#endif
+
+    if (pos > 0 && (size_t)pos < sizeof(s_out_buf)) {
+        pos += snprintf(
+            s_out_buf + pos, sizeof(s_out_buf) - (size_t)pos,
+            "Server:     %s (stage=%s, state=%s)\r\n"
+            "Serial:     %s (%" PRIu32 " 8N1, VID:PID=%04X:%04X)\r\n"
+            "Radio:      %s (profile: %s, update_mode=%s)\r\n"
+            "Heap:       internal free=%u B, min=%u B\r\n"
+            "Log Drops:  %" PRIu32 "\r\n",
+            cfg.server_url[0] ? cfg.server_url : "(not set)",
+            ws_bridge_get_server_stage(),
+            ws_bridge_get_server_state(),
+            usb.connected ? "ready" : "disconnected",
+            usb.baud_rate,
+            (unsigned)usb.vid,
+            (unsigned)usb.pid,
+            radio_txn_get_state_str(),
+            prof_ver,
+            radio_txn_is_update_mode() ? "yes" : "no",
+            (unsigned)heap.internal_free_bytes,
+            (unsigned)heap.internal_min_free_bytes,
+            log_ring_get_dropped_count());
+    }
+
+    if (has_crash && crash.has_crash && pos > 0 && (size_t)pos < sizeof(s_out_buf)) {
+        snprintf(s_out_buf + pos, sizeof(s_out_buf) - (size_t)pos,
+                 "Last Crash: task=%s pc=0x%08" PRIX32 " cause=0x%08" PRIX32 " elf=%s\r\n",
+                 crash.exc_task, crash.exc_pc, crash.ex_cause, crash.app_elf_sha256);
+    }
+
+    write_str(s_out_buf);
+}
+
+static void cmd_net_show(void)
+{
+    bridge_config_t cfg;
+    eth_status_t eth;
+    config_store_get(&cfg);
+    eth_mgr_get_status(&eth);
+
+    snprintf(s_out_buf, sizeof(s_out_buf),
+             "Hostname: %s\r\n"
+             "Mode:     %s\r\n"
+             "Link:     %s (%u Mbps %s)\r\n"
+             "IP:       %s\r\n"
+             "MAC:      %s\r\n"
+             "Static:   ip=%s mask=%s gw=%s dns=%s\r\n",
+             cfg.hostname,
+             cfg.eth_use_static ? "static" : "dhcp",
+             eth.link_up ? "up" : "down",
+             (unsigned)eth.speed_mbps,
+             eth.full_duplex ? "FD" : "HD",
+             eth.has_ip ? eth.ip_str : "-",
+             eth.mac_str[0] ? eth.mac_str : "-",
+             cfg.eth_ip[0] ? cfg.eth_ip : "-",
+             cfg.eth_netmask[0] ? cfg.eth_netmask : "-",
+             cfg.eth_gateway[0] ? cfg.eth_gateway : "-",
+             cfg.eth_dns[0] ? cfg.eth_dns : "-");
+    write_str(s_out_buf);
+}
+
+typedef struct {
+    const dks_console_cmd_t *cmd;
+} cfg_mut_ctx_t;
+
+static esp_err_t mut_net_dhcp(bridge_config_t *cfg, void *ctx)
+{
+    (void)ctx;
+    cfg->eth_use_static = false;
+    cfg->configured = true;
+    return ESP_OK;
+}
+
+static esp_err_t mut_net_static(bridge_config_t *cfg, void *ctx)
+{
+    const dks_console_cmd_t *cmd = ((cfg_mut_ctx_t *)ctx)->cmd;
+    if (strlen(cmd->args.net_static.ip) >= sizeof(cfg->eth_ip) ||
+        strlen(cmd->args.net_static.mask) >= sizeof(cfg->eth_netmask) ||
+        (cmd->args.net_static.has_gw && strlen(cmd->args.net_static.gw) >= sizeof(cfg->eth_gateway)) ||
+        (cmd->args.net_static.has_dns && strlen(cmd->args.net_static.dns) >= sizeof(cfg->eth_dns))) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    cfg->eth_use_static = true;
+    strlcpy(cfg->eth_ip, cmd->args.net_static.ip, sizeof(cfg->eth_ip));
+    strlcpy(cfg->eth_netmask, cmd->args.net_static.mask, sizeof(cfg->eth_netmask));
+    if (cmd->args.net_static.has_gw) {
+        strlcpy(cfg->eth_gateway, cmd->args.net_static.gw, sizeof(cfg->eth_gateway));
+    } else {
+        cfg->eth_gateway[0] = '\0';
+    }
+    if (cmd->args.net_static.has_dns) {
+        strlcpy(cfg->eth_dns, cmd->args.net_static.dns, sizeof(cfg->eth_dns));
+    } else {
+        cfg->eth_dns[0] = '\0';
+    }
+    cfg->configured = true;
+    return ESP_OK;
+}
+
+static esp_err_t mut_net_hostname(bridge_config_t *cfg, void *ctx)
+{
+    const dks_console_cmd_t *cmd = ((cfg_mut_ctx_t *)ctx)->cmd;
+    if (strlen(cmd->args.net_hostname.hostname) >= sizeof(cfg->hostname)) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    strlcpy(cfg->hostname, cmd->args.net_hostname.hostname, sizeof(cfg->hostname));
+    cfg->configured = true;
+    return ESP_OK;
+}
+
+static esp_err_t mut_server_set(bridge_config_t *cfg, void *ctx)
+{
+    const dks_console_cmd_t *cmd = ((cfg_mut_ctx_t *)ctx)->cmd;
+    if (strlen(cmd->args.server_set.url) >= sizeof(cfg->server_url)) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    strlcpy(cfg->server_url, cmd->args.server_set.url, sizeof(cfg->server_url));
+    cfg->configured = true;
+    return ESP_OK;
+}
+
+static esp_err_t mut_server_clear(bridge_config_t *cfg, void *ctx)
+{
+    (void)ctx;
+    strlcpy(cfg->server_url, CONFIG_DKS_DEFAULT_SERVER_URL, sizeof(cfg->server_url));
+    return ESP_OK;
+}
+
+static void print_restart_refusal(dks_restart_action_t act)
+{
+    if (act == DKS_RESTART_REFUSE_SESSION_OPEN) {
+        write_str("error: session_open: A board session is open; try again when it ends.\r\n");
+    } else {
+        write_str("error: busy: A radio command is running; try again in a few seconds.\r\n");
+    }
+}
+
+static void apply_config_update_with_restart(config_store_mutator_t mut,
+                                             void *ctx,
+                                             const char *err_code,
+                                             const char *err_msg)
+{
+    dks_restart_action_t act = dks_restart_gate_reserve(DKS_RESTART_COMMAND);
+    if (act != DKS_RESTART_PROCEED) {
+        print_restart_refusal(act);
+        return;
+    }
+
+    if (config_store_update(mut, ctx) != ESP_OK) {
+        dks_restart_gate_release();
+        snprintf(s_out_buf, sizeof(s_out_buf), "error: %s: %s\r\n", err_code, err_msg);
+        write_str(s_out_buf);
+        return;
+    }
+
+    write_str("Saved. Restarting in 2 s.\r\n");
+    (void)dks_restart_gate_commit_ms(DKS_RESTART_REASON_CONSOLE_CMD, 2000);
+}
+
+#ifdef CONFIG_DKS_ENABLE_WIRELESS
+static esp_err_t mut_wifi_off(bridge_config_t *cfg, void *ctx)
+{
+    (void)ctx;
+    cfg->wifi_ssid[0] = '\0';
+    cfg->wifi_pass[0] = '\0';
+    return ESP_OK;
+}
+
+typedef struct {
+    const char *ssid;
+    const char *pass;
+} wifi_save_ctx_t;
+
+static esp_err_t mut_wifi_save(bridge_config_t *cfg, void *ctx)
+{
+    const wifi_save_ctx_t *w = (const wifi_save_ctx_t *)ctx;
+    if (strlen(w->ssid) >= sizeof(cfg->wifi_ssid) || strlen(w->pass) >= sizeof(cfg->wifi_pass)) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    strlcpy(cfg->wifi_ssid, w->ssid, sizeof(cfg->wifi_ssid));
+    strlcpy(cfg->wifi_pass, w->pass, sizeof(cfg->wifi_pass));
+    cfg->configured = true;
+    return ESP_OK;
+}
+
+static void cmd_wifi_show(void)
+{
+    bridge_config_t cfg;
+    wifi_status_t wifi;
+    config_store_get(&cfg);
+    wifi_mgr_get_status(&wifi);
+
+    snprintf(s_out_buf, sizeof(s_out_buf),
+             "Wi-Fi Mode:       %d\r\n"
+             "Connected:        %s\r\n"
+             "Configured SSID:  %s\r\n"
+             "Active IP:        %s\r\n"
+             "RSSI:             %d dBm\r\n",
+             (int)wifi.mode,
+             wifi.connected ? "yes" : "no",
+             cfg.wifi_ssid[0] ? cfg.wifi_ssid : "(none)",
+             wifi.ip_str[0] ? wifi.ip_str : "-",
+             (int)wifi.rssi);
+    write_str(s_out_buf);
+}
+
+static bool is_valid_wifi_pass(const char *pass)
+{
+    if (!pass) {
+        return false;
+    }
+    size_t len = strlen(pass);
+    if (len == 0U) {
+        return true;
+    }
+    if (len >= 8U && len <= 63U) {
+        return true;
+    }
+    if (len == 64U) {
+        for (size_t i = 0; i < 64U; i++) {
+            if (!isxdigit((unsigned char)pass[i])) {
+                return false;
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+static void cmd_setup_wifi(void)
+{
+    (void)log_ring_set_dialog_active(true);
+
+    static char chosen_ssid[33];
+    static char chosen_pass[65];
+    chosen_ssid[0] = '\0';
+    chosen_pass[0] = '\0';
+
+    write_str("Scanning Wi-Fi networks (2.4/5 GHz)...\r\n");
+    static wifi_ap_record_t records[20];
+    uint16_t found = 0;
+    esp_err_t err = wifi_mgr_scan(records, 20, &found);
+    if (err != ESP_OK) {
+        snprintf(s_out_buf, sizeof(s_out_buf), "Scan failed: %s\r\n", esp_err_to_name(err));
+        write_str(s_out_buf);
+    } else if (found == 0) {
+        write_str("No networks found.\r\n");
+    } else {
+        for (uint16_t i = 0; i < found; i++) {
+            snprintf(s_out_buf, sizeof(s_out_buf),
+                     "  %2u) %-32s  %4d dBm  ch=%u\r\n",
+                     (unsigned)(i + 1U),
+                     (const char *)records[i].ssid,
+                     (int)records[i].rssi,
+                     (unsigned)records[i].primary);
+            write_str(s_out_buf);
+        }
+    }
+
+    write_str("Enter SSID (or number from list, blank to cancel): ");
+    if (!read_prompt_line(s_prompt_buf, sizeof(s_prompt_buf), CONSOLE_PROMPT_MS, true, false) ||
+        s_prompt_buf[0] == '\0') {
+        write_str("Cancelled.\r\n");
+        goto done;
+    }
+
+    bool is_num = true;
+    unsigned idx = 0;
+    for (size_t i = 0; s_prompt_buf[i] != '\0'; i++) {
+        if (s_prompt_buf[i] < '0' || s_prompt_buf[i] > '9') {
+            is_num = false;
+            break;
+        }
+        idx = idx * 10U + (unsigned)(s_prompt_buf[i] - '0');
+    }
+    if (is_num && idx >= 1U && idx <= found) {
+        strlcpy(chosen_ssid, (const char *)records[idx - 1U].ssid, sizeof(chosen_ssid));
+    } else {
+        if (strlen(s_prompt_buf) >= sizeof(chosen_ssid)) {
+            write_str("error: invalid_wifi: SSID must be 1-32 bytes.\r\n");
+            goto done;
+        }
+        strlcpy(chosen_ssid, s_prompt_buf, sizeof(chosen_ssid));
+    }
+
+    write_str("Enter Wi-Fi password (blank for open): ");
+    if (!read_prompt_line(chosen_pass, sizeof(chosen_pass), CONSOLE_PROMPT_MS, false, true)) {
+        write_str("Cancelled.\r\n");
+        goto done;
+    }
+    if (!is_valid_wifi_pass(chosen_pass)) {
+        write_str("error: invalid_wifi: Password must be empty, 8-63 characters, or 64 hex characters.\r\n");
+        goto done;
+    }
+
+    snprintf(s_out_buf, sizeof(s_out_buf), "Testing connection to '%s' (up to 20s)...\r\n", chosen_ssid);
+    write_str(s_out_buf);
+
+    const char *reason = NULL;
+    err = wifi_mgr_try_join(chosen_ssid, chosen_pass, 20000, &reason);
+    bool join_ok = (err == ESP_OK);
+    if (!join_ok) {
+        snprintf(s_out_buf, sizeof(s_out_buf),
+                 "Could not join: %s. Save anyway? [y/N]: ",
+                 reason ? reason : "error");
+        write_str(s_out_buf);
+    } else {
+        wifi_status_t wifi;
+        wifi_mgr_get_status(&wifi);
+        snprintf(s_out_buf, sizeof(s_out_buf),
+                 "Connected! IP=%s\r\nSave credentials to NVS? [y/N]: ",
+                 wifi.ip_str[0] ? wifi.ip_str : "-");
+        write_str(s_out_buf);
+    }
+
+    if (read_prompt_line(s_prompt_buf, sizeof(s_prompt_buf), CONSOLE_PROMPT_MS, true, false) &&
+        (s_prompt_buf[0] == 'y' || s_prompt_buf[0] == 'Y')) {
+        dks_restart_action_t act = dks_restart_gate_reserve(DKS_RESTART_COMMAND);
+        if (act != DKS_RESTART_PROCEED) {
+            if (join_ok) {
+                bridge_config_t prev_cfg;
+                config_store_get(&prev_cfg);
+                wifi_mgr_restore_from_config(&prev_cfg);
+                mbedtls_platform_zeroize(&prev_cfg, sizeof(prev_cfg));
+            }
+            print_restart_refusal(act);
+            goto done;
+        }
+        wifi_save_ctx_t wctx = { .ssid = chosen_ssid, .pass = chosen_pass };
+        if (config_store_update(mut_wifi_save, &wctx) == ESP_OK) {
+            snprintf(s_out_buf, sizeof(s_out_buf),
+                     "Saved WiFi \"%s\". Restarting in 2 s.\r\n",
+                     chosen_ssid);
+            write_str(s_out_buf);
+            (void)dks_restart_gate_commit_ms(DKS_RESTART_REASON_CONSOLE_CMD, 2000);
+        } else {
+            dks_restart_gate_release();
+            if (join_ok) {
+                bridge_config_t prev_cfg;
+                config_store_get(&prev_cfg);
+                wifi_mgr_restore_from_config(&prev_cfg);
+                mbedtls_platform_zeroize(&prev_cfg, sizeof(prev_cfg));
+            }
+            write_str("error: config_save_failed: Failed to save Wi-Fi credentials.\r\n");
+        }
+    } else {
+        if (join_ok) {
+            bridge_config_t prev_cfg;
+            config_store_get(&prev_cfg);
+            wifi_mgr_restore_from_config(&prev_cfg);
+            mbedtls_platform_zeroize(&prev_cfg, sizeof(prev_cfg));
+        }
+        write_str("Not saved.\r\n");
+    }
+
+done:
+    mbedtls_platform_zeroize(chosen_pass, sizeof(chosen_pass));
+    mbedtls_platform_zeroize(s_prompt_buf, sizeof(s_prompt_buf));
+    {
+        uint32_t held = log_ring_set_dialog_active(false);
+        if (held > 0) {
+            snprintf(s_out_buf, sizeof(s_out_buf), "(%" PRIu32 " log lines held)\r\n", held);
+            write_str(s_out_buf);
+        }
+    }
+}
+#endif
+
+static void cmd_radio_show(void)
+{
+    usb_host_status_t usb;
+    usb_serial_host_get_status(&usb);
+
+    const char *prof_ver = dks_at_profile_validate(dks_at_profile_default()) ? "verified" : "unverified";
+
+    snprintf(s_out_buf, sizeof(s_out_buf),
+             "Radio State:      %s\r\n"
+             "Update Mode:      %s\r\n"
+             "Profile:          %s\r\n"
+             "USB Connected:    %s (VID:PID=%04X:%04X)\r\n"
+             "Line Rate:        %" PRIu32 " 8N1\r\n",
+             radio_txn_get_state_str(),
+             radio_txn_is_update_mode() ? "yes" : "no",
+             prof_ver,
+             usb.connected ? "yes" : "no",
+             (unsigned)usb.vid,
+             (unsigned)usb.pid,
+             usb.baud_rate);
+    write_str(s_out_buf);
+}
+
+static const char *rct_err_sentence(dks_rct_err_t err)
+{
+    switch (err) {
+    case DKS_RCT_ERR_PROFILE_UNVERIFIED:
+        return "Radio AT profile is not verified on this firmware.";
+    case DKS_RCT_ERR_SERIAL_UNAVAILABLE:
+        return "USB radio stick is not connected.";
+    case DKS_RCT_ERR_COMMAND_REJECTED:
+        return "AT command rejected by grammar or time budget.";
+    case DKS_RCT_ERR_UPDATE_MODE:
+        return "Radio stick is in firmware update mode; power-cycle the stick.";
+    case DKS_RCT_ERR_LINE_BUSY:
+        return "Serial line was active recently; wait 10-60 s and retry.";
+    case DKS_RCT_ERR_SESSION_OPEN:
+        return "A board session is open; try again when it ends.";
+    case DKS_RCT_ERR_BUSY:
+        return "Radio or restart is busy; try again in a few seconds.";
+    case DKS_RCT_ERR_NO_ENTRY_REPLY:
+        return "Radio stick did not confirm AT mode entry.";
+    case DKS_RCT_ERR_NO_REPLY:
+        return "Radio stick did not reply to command.";
+    case DKS_RCT_ERR_BAD_REPLY:
+        return "Radio stick returned an unrecognized reply.";
+    case DKS_RCT_ERR_USB_DISCONNECTED:
+        return "USB radio stick disconnected during transaction.";
+    case DKS_RCT_ERR_INVALID_ARG:
+        return "Invalid radio transaction arguments.";
+    default:
+        return "Internal radio transaction error.";
+    }
+}
+
+static void print_rct_results(const dks_at_txn_result_t *res)
+{
+    for (size_t i = 0; i < res->results_count; i++) {
+        snprintf(s_out_buf, sizeof(s_out_buf),
+                 "[%s] %s%s\r\n%s\r\n",
+                 res->results[i].cmd,
+                 res->results[i].ok ? "OK" : "ERR",
+                 res->results[i].truncated ? " (truncated)" : "",
+                 res->results[i].reply);
+        write_str(s_out_buf);
+    }
+}
+
+static void cmd_radio_txn(const char *const *cmds, size_t count)
+{
+    static dks_at_txn_result_t s_rct_res;
+    (void)log_ring_set_dialog_active(true);
+
+    dks_rct_err_t err = radio_txn_run(cmds, count, true, &s_rct_res);
+
+    if (err != DKS_RCT_OK) {
+        if ((err == DKS_RCT_ERR_NO_REPLY || err == DKS_RCT_ERR_BAD_REPLY) &&
+            s_rct_res.results_count > 0U) {
+            print_rct_results(&s_rct_res);
+        }
+        if (err == DKS_RCT_ERR_COMMAND_REJECTED) {
+            snprintf(s_out_buf, sizeof(s_out_buf),
+                     "error: %s: %s (index=%u)\r\n",
+                     dks_rct_err_code(err), rct_err_sentence(err),
+                     (unsigned)s_rct_res.bad_index);
+        } else {
+            snprintf(s_out_buf, sizeof(s_out_buf),
+                     "error: %s: %s (radio=%s)\r\n",
+                     dks_rct_err_code(err), rct_err_sentence(err),
+                     dks_radio_state_str(s_rct_res.radio_state));
+        }
+        write_str(s_out_buf);
+    } else {
+        print_rct_results(&s_rct_res);
+        snprintf(s_out_buf, sizeof(s_out_buf), "Radio State: %s\r\n",
+                 dks_radio_state_str(s_rct_res.radio_state));
+        write_str(s_out_buf);
+    }
+
+    uint32_t held = log_ring_set_dialog_active(false);
+    if (held > 0U) {
+        snprintf(s_out_buf, sizeof(s_out_buf), "(%" PRIu32 " log lines held)\r\n", held);
+        write_str(s_out_buf);
+    }
+}
+
+static void handle_human_command(const dks_console_cmd_t *cmd)
+{
+    switch (cmd->kind) {
+    case DKS_CMD_HELP:
+        cmd_help();
+        break;
+    case DKS_CMD_ID:
+        cmd_id();
+        break;
+    case DKS_CMD_CLAIM_CODE:
+        cmd_claim_code();
+        break;
+    case DKS_CMD_STATUS:
+        cmd_status();
+        break;
+    case DKS_CMD_NET_SHOW:
+        cmd_net_show();
+        break;
+    case DKS_CMD_NET_DHCP:
+        apply_config_update_with_restart(mut_net_dhcp, NULL, "config_save_failed",
+                                         "Failed to save DHCP configuration.");
+        break;
+    case DKS_CMD_NET_STATIC: {
+        cfg_mut_ctx_t ctx = { .cmd = cmd };
+        apply_config_update_with_restart(mut_net_static, &ctx, "invalid_config",
+                                         "Invalid static IPv4 configuration.");
+        break;
+    }
+    case DKS_CMD_NET_HOSTNAME: {
+        cfg_mut_ctx_t ctx = { .cmd = cmd };
+        apply_config_update_with_restart(mut_net_hostname, &ctx, "invalid_hostname",
+                                         "Invalid hostname.");
+        break;
+    }
+#ifdef CONFIG_DKS_ENABLE_WIRELESS
+    case DKS_CMD_WIFI_SHOW:
+        cmd_wifi_show();
+        break;
+    case DKS_CMD_WIFI_OFF:
+        apply_config_update_with_restart(mut_wifi_off, NULL, "config_save_failed",
+                                         "Failed to clear Wi-Fi credentials.");
+        break;
+    case DKS_CMD_SETUP_WIFI:
+        cmd_setup_wifi();
+        break;
+    case DKS_CMD_BLE_START:
+        if (prov_ble_start() == ESP_OK) {
+            write_str("BLE provisioning started.\r\n");
+        } else {
+            write_str("BLE provisioning unavailable.\r\n");
+        }
+        break;
+#endif
+    case DKS_CMD_SERVER_SHOW: {
+        bridge_config_t cfg;
+        config_store_get(&cfg);
+        snprintf(s_out_buf, sizeof(s_out_buf),
+                 "Server URL: %s\r\nStage:      %s\r\nState:      %s\r\n",
+                 cfg.server_url[0] ? cfg.server_url : "(not set)",
+                 ws_bridge_get_server_stage(),
+                 ws_bridge_get_server_state());
+        write_str(s_out_buf);
+        break;
+    }
+    case DKS_CMD_SERVER_SET: {
+        cfg_mut_ctx_t ctx = { .cmd = cmd };
+        apply_config_update_with_restart(mut_server_set, &ctx, "invalid_server_url",
+                                         "Invalid or disallowed server URL.");
+        break;
+    }
+    case DKS_CMD_SERVER_CLEAR:
+        apply_config_update_with_restart(mut_server_clear, NULL, "config_save_failed",
+                                         "Failed to clear server URL.");
+        break;
+    case DKS_CMD_RADIO_SHOW:
+        cmd_radio_show();
+        break;
+    case DKS_CMD_RADIO_AT: {
+        const char *ptrs[DKS_AT_MAX_CMDS] = { NULL };
+        for (size_t i = 0; i < cmd->args.radio_at.count && i < DKS_AT_MAX_CMDS; i++) {
+            ptrs[i] = cmd->args.radio_at.cmds[i];
+        }
+        cmd_radio_txn(ptrs, cmd->args.radio_at.count);
+        break;
+    }
+    case DKS_CMD_RADIO_RECOVER:
+        cmd_radio_txn(NULL, 0);
+        break;
+    case DKS_CMD_RESTART: {
+        dks_restart_action_t act = dks_restart_gate_check(DKS_RESTART_COMMAND);
+        if (act != DKS_RESTART_PROCEED) {
+            print_restart_refusal(act);
+            break;
+        }
+        write_str("Restarting.\r\n");
+        (void)dks_restart(DKS_RESTART_REASON_CONSOLE_CMD, DKS_RESTART_COMMAND);
+        break;
+    }
+    case DKS_CMD_RESET_SETTINGS: {
+        dks_restart_action_t act = dks_restart_gate_check(DKS_RESTART_LOCAL_RESET);
+        if (act == DKS_RESTART_REFUSE_SESSION_OPEN || act == DKS_RESTART_REFUSE_BUSY) {
+            print_restart_refusal(act);
+            break;
+        }
+        if (!cmd->args.reset.yes) {
+            (void)log_ring_set_dialog_active(true);
+            write_str("Type RESET within 60s to wipe settings: ");
+            bool ok = read_prompt_line(s_prompt_buf, sizeof(s_prompt_buf), CONSOLE_PROMPT_MS, true, false);
+            uint32_t held = log_ring_set_dialog_active(false);
+            if (held > 0) {
+                snprintf(s_out_buf, sizeof(s_out_buf), "(%" PRIu32 " log lines held)\r\n", held);
+                write_str(s_out_buf);
+            }
+            if (!ok || strcmp(s_prompt_buf, "RESET") != 0) {
+                mbedtls_platform_zeroize(s_prompt_buf, sizeof(s_prompt_buf));
+                write_str("Cancelled.\r\n");
+                break;
+            }
+            mbedtls_platform_zeroize(s_prompt_buf, sizeof(s_prompt_buf));
+        }
+        act = dks_restart_gate_check(DKS_RESTART_LOCAL_RESET);
+        if (act == DKS_RESTART_REFUSE_SESSION_OPEN || act == DKS_RESTART_REFUSE_BUSY) {
+            print_restart_refusal(act);
+            break;
+        }
+        write_str("Wiping settings and restarting...\r\n");
+        (void)dks_restart_with_hook(DKS_RESTART_REASON_RESET_SETTINGS,
+                                    DKS_RESTART_LOCAL_RESET,
+                                    console_reset_settings_hook);
+        break;
+    }
+    case DKS_CMD_FACTORY_RESET: {
+        dks_restart_action_t act = dks_restart_gate_check(DKS_RESTART_LOCAL_RESET);
+        if (act == DKS_RESTART_REFUSE_SESSION_OPEN || act == DKS_RESTART_REFUSE_BUSY) {
+            print_restart_refusal(act);
+            break;
+        }
+        if (strcmp(device_identity_get_key_source(), "ecdsa_efuse") == 0) {
+            write_str("Note: hardware eFuse identity (BLOCK_KEY5) is permanent and will be preserved.\r\n");
+        }
+        if (!cmd->args.reset.yes) {
+            (void)log_ring_set_dialog_active(true);
+            write_str("Type FACTORY-RESET within 60s to wipe all NVS data: ");
+            bool ok = read_prompt_line(s_prompt_buf, sizeof(s_prompt_buf), CONSOLE_PROMPT_MS, true, false);
+            uint32_t held = log_ring_set_dialog_active(false);
+            if (held > 0) {
+                snprintf(s_out_buf, sizeof(s_out_buf), "(%" PRIu32 " log lines held)\r\n", held);
+                write_str(s_out_buf);
+            }
+            if (!ok || strcmp(s_prompt_buf, "FACTORY-RESET") != 0) {
+                mbedtls_platform_zeroize(s_prompt_buf, sizeof(s_prompt_buf));
+                write_str("Cancelled.\r\n");
+                break;
+            }
+            mbedtls_platform_zeroize(s_prompt_buf, sizeof(s_prompt_buf));
+        }
+        act = dks_restart_gate_check(DKS_RESTART_LOCAL_RESET);
+        if (act == DKS_RESTART_REFUSE_SESSION_OPEN || act == DKS_RESTART_REFUSE_BUSY) {
+            print_restart_refusal(act);
+            break;
+        }
+        write_str("Factory resetting and restarting...\r\n");
+        (void)dks_restart_with_hook(DKS_RESTART_REASON_FACTORY_RESET,
+                                    DKS_RESTART_LOCAL_RESET,
+                                    console_factory_reset_hook);
+        break;
+    }
+    case DKS_CMD_LOG_ON:
+        log_ring_set_uart_enabled(true);
+        write_str("UART log output enabled.\r\n");
+        break;
+    case DKS_CMD_LOG_OFF:
+        log_ring_set_uart_enabled(false);
+        write_str("UART log output disabled.\r\n");
+        break;
+    case DKS_CMD_LINE_TOO_LONG:
+        write_str("error: line_too_long\r\n");
+        break;
+    case DKS_CMD_INVALID_ARGS:
+        write_str("error: invalid_args\r\n");
+        break;
+    case DKS_CMD_UNKNOWN:
+        write_str("error: unknown_command (type 'help')\r\n");
+        break;
+    case DKS_CMD_EMPTY:
+    default:
+        break;
+    }
+}
+
+static void console_task(void *arg)
+{
+    (void)arg;
+
+#ifdef CONFIG_DKS_ENABLE_WIRELESS
+    const bool wireless_enabled = true;
+#else
+    const bool wireless_enabled = false;
+#endif
+
+    size_t line_len = 0;
+    size_t leading_spaces = 0;
+    bool seen_nonblank = false;
+    bool suppress_echo = false;
+    bool overflow = false;
+    bool prev_cr = false;
+
+    bool wdt_subscribed = (esp_task_wdt_add(NULL) == ESP_OK);
+    (void)wdt_subscribed;
+
+    while (true) {
+        (void)esp_task_wdt_reset();
+
+        uint8_t chunk[64];
+        int n = uart_read_bytes(CONSOLE_UART, chunk, sizeof(chunk), pdMS_TO_TICKS(200));
+        if (n <= 0) {
+            continue;
+        }
+
+        for (int i = 0; i < n; i++) {
+            char c = (char)chunk[i];
+
+            if (c == '\n' && prev_cr) {
+                prev_cr = false;
+                continue;
+            }
+            prev_cr = (c == '\r');
+
+            if (c == '\r' || c == '\n') {
+                if (!suppress_echo && seen_nonblank) {
+                    write_bytes_raw("\r\n", 2);
+                }
+
+                size_t max_allowed = suppress_echo ? CONSOLE_NDJSON_MAX : DKS_CONSOLE_LINE_MAX;
+                if (overflow || line_len > max_allowed) {
+                    if (suppress_echo) {
+                        write_str("{\"ok\":false,\"error\":\"request_too_large\"}\r\n");
+                    } else {
+                        write_str("error: line_too_long\r\n");
+                        write_str("dks> ");
+                    }
+                } else if (line_len > 0) {
+                    s_line_buf[line_len] = '\0';
+                    if (suppress_echo) {
+                        const char *p = s_line_buf;
+                        while (*p == ' ' || *p == '\t') {
+                            p++;
+                        }
+                        if (prov_mgr_handle_json(PROV_CARRIER_UART, p, s_resp_buf, sizeof(s_resp_buf) - 2) != ESP_OK) {
+                            snprintf(s_resp_buf, sizeof(s_resp_buf) - 2, "{\"ok\":false,\"error\":\"internal_error\"}");
+                        }
+                        size_t rlen = strlen(s_resp_buf);
+                        s_resp_buf[rlen++] = '\n';
+                        s_resp_buf[rlen] = '\0';
+                        write_str(s_resp_buf);
+                    } else {
+                        dks_console_cmd_t cmd;
+                        (void)dks_console_parse(s_line_buf, wireless_enabled, &cmd);
+                        handle_human_command(&cmd);
+                        write_str("dks> ");
+                    }
+                } else if (!suppress_echo) {
+                    write_str("dks> ");
+                }
+
+                line_len = 0;
+                leading_spaces = 0;
+                seen_nonblank = false;
+                suppress_echo = false;
+                overflow = false;
+                continue;
+            }
+
+            if (c == 0x08 || c == 0x7F) {
+                if (line_len > 0) {
+                    line_len--;
+                    if (!seen_nonblank && leading_spaces > 0) {
+                        leading_spaces--;
+                    } else if (seen_nonblank && !suppress_echo) {
+                        write_bytes_raw("\b \b", 3);
+                    }
+                    if (line_len == 0) {
+                        seen_nonblank = false;
+                        suppress_echo = false;
+                        leading_spaces = 0;
+                    }
+                }
+                continue;
+            }
+
+            if ((unsigned char)c < 0x20 || (unsigned char)c >= 0x7F) {
+                continue;
+            }
+
+            if (!seen_nonblank) {
+                if (c == ' ' || c == '\t') {
+                    leading_spaces++;
+                } else if (c == '{') {
+                    seen_nonblank = true;
+                    suppress_echo = true;
+                } else {
+                    seen_nonblank = true;
+                    suppress_echo = false;
+                    for (size_t s = 0; s < leading_spaces; s++) {
+                        write_bytes_raw(" ", 1);
+                    }
+                    write_bytes_raw(&c, 1);
+                }
+            } else if (!suppress_echo) {
+                write_bytes_raw(&c, 1);
+            }
+
+            size_t max_allowed = suppress_echo ? CONSOLE_NDJSON_MAX : DKS_CONSOLE_LINE_MAX;
+            if (line_len < max_allowed) {
+                s_line_buf[line_len++] = c;
+            } else {
+                overflow = true;
+            }
+        }
+    }
+}
+
+esp_err_t console_init(void)
+{
+    if (!uart_is_driver_installed(CONSOLE_UART)) {
+        esp_err_t err = uart_driver_install(CONSOLE_UART, 2048, 0, 0, NULL, 0);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "uart_driver_install(UART0) failed: %s", esp_err_to_name(err));
+            return err;
+        }
+    }
+
+    if (xTaskCreate(console_task, "console", 8192, NULL, 4, NULL) != pdPASS) {
+        return ESP_ERR_NO_MEM;
+    }
+
+    ESP_LOGI(TAG, "USB-C UART0 console ready (115200 8N1)");
+    return ESP_OK;
+}

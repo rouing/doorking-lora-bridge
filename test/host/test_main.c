@@ -16,6 +16,11 @@ void register_backoff_persist_tests(void);
 void register_restart_policy_tests(void);
 void register_carrier_fields_tests(void);
 void register_info_json_tests(void);
+void register_session_seq_tests(void);
+void register_at_grammar_tests(void);
+void register_at_txn_tests(void);
+void register_radio_state_tests(void);
+void register_console_parse_tests(void);
 void register_vectors_tests(void);
 
 void setUp(void) {}
@@ -40,6 +45,11 @@ int main(void)
     register_restart_policy_tests();
     register_carrier_fields_tests();
     register_info_json_tests();
+    register_session_seq_tests();
+    register_at_grammar_tests();
+    register_at_txn_tests();
+    register_radio_state_tests();
+    register_console_parse_tests();
     register_vectors_tests();
     return UNITY_END();
 }

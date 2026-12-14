@@ -12,6 +12,12 @@
 extern "C" {
 #endif
 
+typedef enum {
+    USB_SERIAL_OWNER_NONE = 0,
+    USB_SERIAL_OWNER_SESSION,
+    USB_SERIAL_OWNER_RCT,
+} usb_serial_owner_t;
+
 typedef struct {
     bool connected;
     uint16_t vid;
@@ -22,17 +28,25 @@ typedef struct {
     uint8_t stop_bits;
     uint64_t rx_bytes;
     uint64_t tx_bytes;
+    uint32_t rx_overflow_drops;
 } usb_host_status_t;
 
 esp_err_t usb_serial_host_init(const bridge_config_t *cfg);
+esp_err_t usb_serial_host_acquire(usb_serial_owner_t owner, uint32_t *token_out);
+void usb_serial_host_release(uint32_t token);
+esp_err_t usb_serial_host_write(uint32_t token, const uint8_t *data, size_t len, uint32_t timeout_ms);
+usb_serial_owner_t usb_serial_host_get_owner(void);
+bool usb_serial_host_txn_active(void);
+bool usb_serial_host_is_token_connected(uint32_t token);
+
 StreamBufferHandle_t usb_serial_host_get_rx_stream(void);
 size_t usb_serial_host_read(uint8_t *buf, size_t max_len, uint32_t timeout_ms);
 void usb_serial_host_flush_rx(void);
-esp_err_t usb_serial_host_write(const uint8_t *data, size_t len, uint32_t timeout_ms);
-esp_err_t usb_serial_host_at_transact(const uint8_t *tx, size_t tx_len,
-                                      uint8_t *rx_buf, size_t rx_buf_size,
-                                      size_t *rx_len_out, uint32_t wait_ms);
-bool usb_serial_host_txn_active(void);
+
+size_t usb_serial_host_rct_read(uint32_t token, uint8_t *out, size_t max_len, uint32_t timeout_ms);
+void usb_serial_host_rct_flush(uint32_t token);
+
+void usb_serial_host_get_timings(int64_t *last_rx_ms, int64_t *last_tx_ms, int64_t *open_ms);
 void usb_serial_host_get_status(usb_host_status_t *out);
 
 #ifdef __cplusplus

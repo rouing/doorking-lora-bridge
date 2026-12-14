@@ -1,6 +1,6 @@
 # DoorKing RS-232 USB Bridge Wire Protocol (`docs/PROTOCOL.md`)
 
-This document specifies the device-side WebSocket wire contract (**DC-1 through DC-21** and **DC-27**) between the ESP32-P4 bridge firmware (`p4-eth` and `p4-wifi6`) and the DoorKing server (`/api/bridge/v1`), as well as the local **Provisioning Contract (PC-1 through PC-15 and PC-21)**.
+This document specifies the device-side WebSocket wire contract (**DC-1 through DC-21** and **DC-27**) between the ESP32-P4 bridge firmware (`p4-eth` and `p4-wifi6`) and the DoorKing server (`/api/bridge/v1`), the local **Provisioning Contract (PC-1 through PC-15 and PC-21)**, the **Serial Console Contract (CC-1 through CC-9, CC-13, and CC-14)**, and **Radio Command Transactions (RCT) & `RC-9` AT Grammar**.
 
 ---
 
@@ -537,3 +537,268 @@ Legacy error codes `server_host_not_allowed`, `provisioning_window_closed`, `ide
    - *(In Wave F10, when `info.linked === true`, the page renders a local Security 2 sign-in form and runs pure-JS SHA-512 + AES-256-GCM + 3072-bit `BigInt` SRP6a over `POST /api/prov/sec2/session` and `POST /api/prov/sec2/cmd` without relying on `window.crypto.subtle`.)*
 6. **Strict scope ceiling (`FW-1`, `LS-1`, `INV-36`):**
    - The local HTTP server exposes **only** provisioning. There is **no** local firmware/OTA upload, **no** AT-command HTTP endpoint, **no** local log viewer, **no** `/api/reboot` or `/api/factory-reset` HTTP endpoint, and **no** Wi-Fi SoftAP fallback.
+
+---
+
+## 6. Serial Console Contract (`CC-1` – `CC-9`, `CC-13`, `CC-14`)
+
+### `CC-1` — Dedicated USB-C CH343P UART0 Port & DTR/RTS Rule (`UD-F20`, `UD-F24`, `PC-3`)
+- **Port:** Dedicated **USB-C CH343P UART0** (`GPIO37` TX / `GPIO38` RX) at `115200 8N1` on both `p4-eth` and `p4-wifi6`. This port is physically and electrically separate from the ESP32-P4 USB 2.0 High-Speed OTG host port that connects to the `1A86:55D3` LoRa stick, and requires no external 3.3 V UART header adapter.
+- **Multiplexed surface (`AD-18`):** Carries the boot log, the `Bridge ID:` and unlinked `Claim Code:` startup banner (`DC-3`, `DC-15`), the interactive human command line (`main/console.c`), and browser **Web Serial** NDJSON provisioning (`CC-4`).
+- **DTR/RTS non-reset open rule (`Round 4 C-10`, `PC-3`):**
+  - On both Waveshare ESP32-P4 boards, the CH343P's `RTS` line drives `EN` (chip reset) and `DTR` drives `GPIO35` (shared with Ethernet RMII `TXD1`).
+  - Asserting `RTS` on port open resets the ESP32-P4 (dropping any active gate session), and holding `DTR` asserted while `RTS` is released pulls `GPIO35` low and corrupts Ethernet transmit traffic.
+  - Every terminal and Web Serial client must de-assert **both `DTR` and `RTS`** (`false` / low) immediately upon opening the port and keep hardware flow control disabled:
+    - **Terminal (`picocom`):** `picocom -b 115200 --noreset --lower-dtr --lower-rts /dev/ttyACM0`
+    - **Raw POSIX (`stty`):** `stty -F /dev/ttyACM0 115200 cs8 -cstopb -parenb -crtscts -hupcl raw -echo`
+    - **Web Serial (`web-ui/`):** `await port.setSignals({ dataTerminalReady: false, requestToSend: false })` immediately after `await port.open({ baudRate: 115200 })`.
+
+### `CC-2` — Line Discipline (`AD-18`, `Round 2 R4-18`)
+- **Echo suppression on `{` (NDJSON) and password prompts:**
+  - Normal human command characters are echoed as typed, with Backspace (`0x08` or `0x7F`) editing the current line buffer.
+  - Echo is completely suppressed during password entry (`setup-wifi`, `CC-7`) and on any line whose **first non-blank character is `{`** (`CC-4`). Because an NDJSON `configure` line can carry `wifiPass`, echoing it would expose the password in clear on UART0. The line reader holds back echoing leading spaces/tabs until the first non-blank character arrives: if that character is `{`, nothing on the line is echoed; otherwise, the held-back spaces and the character are echoed.
+- **Line termination and length limit:**
+  - CR (`\r`) or LF (`\n`) ends a line (CRLF pairs are coalesced so the trailing LF does not trigger an empty prompt).
+  - Human command lines are limited to **at most `256` characters**; any human line exceeding `256` characters is discarded on line end and answered with `error: line_too_long`. (NDJSON lines starting with `{` accept up to `2,048` bytes before returning `{"ok":false,"error":"request_too_large"}`.)
+- **Prompt and parsing:**
+  - After each human command's output, the console prints the prompt `dks> `.
+  - Command names are case-insensitive; tokens are separated by ASCII spaces (`console_parse.c`).
+
+### `CC-3` — Shared Output Mutex, 5 ms Log Hook Wait, and Dialog Holdback (`AD-37`)
+- **Single-line output mutex:** Log lines (`log_ring_vprintf` in `main/log_ring.c`) and console output share one mutex (`s_out_mutex`), held for at most one line at a time with no other locks taken inside it. Log lines and console output never interleave mid-line.
+- **5 ms log-hook wait bound (`AD-37`):** When any task logs via `ESP_LOG*`, the log hook always records the formatted line into the 16 KiB RAM `log_ring` buffer and waits **at most `5 ms`** to acquire the UART0 output mutex. If the mutex is busy after `5 ms`, the hook skips UART0 output and increments the held-back log line counter (`diag_get_log_held_count()`). No logging task (including the USB host driver or WebSocket task) is ever blocked for more than `5 ms` by console output.
+- **Interactive dialog holdback (`AD-37`):** Interactive dialogs (`setup-wifi` on `p4-wifi6`, `reset-settings` and `factory-reset` confirmations, `radio at` / `radio recover`, and `login` in Wave F11) never hold the output mutex while waiting for operator input or serial replies. Instead, they set the dialog-active flag (`log_ring_set_dialog_active(true)`); while set, all log lines go strictly to `log_ring` and increment the dialog's held-line counter. When the dialog finishes, the console clears the flag and prints `(N log lines held)` if `N > 0`.
+- **`log on|off`:** `log off` stops live log output on UART0 while the 16 KiB `log_ring` continues recording every line; `log on` re-enables live UART0 log printing.
+
+### `CC-4` — Web Serial NDJSON (`UD-F24`, `PC-3`)
+- Any line whose first non-blank character is `{` is dispatched directly to `prov_mgr_handle_json(PROV_CARRIER_UART, ...)` (`info`, `identify`, `configure` with the UART0 field matrix of `PC-7`; no provisioning window and no local sign-in required).
+- The response is emitted as a single JSON line terminated by `\n`, with no input echo and no `dks> ` prompt.
+- Automated clients — including browser **Web Serial** in `web-ui/` connected directly to the board's USB-C CH343P UART0 port — ignore lines that do not begin with `{`.
+
+### `CC-5` — Presence, Sessions, and Restart Gate (`AD-38`, `UD-F22`)
+- **No provisioning window:** Physical access to USB-C UART0 is always active (`UD-F12`).
+- **Active board session refusal (`session_open`):** Commands that restart the bridge (`restart`, `net dhcp`, `net static ...`, `net hostname ...`, `wifi off`, `setup-wifi`, `server set ...`, `server clear`, `reset-settings`, `factory-reset`) and every `radio` command except bare `radio` are refused while a board session holds the serial port (`SESSION`):
+  ```text
+  error: session_open: A board session is open; try again when it ends.
+  ```
+- **Active RCT / pending-restart refusal (`busy`, `AD-38`):** Commands that restart the bridge are also refused while a Radio Command Transaction (`RCT`) or a pending restart holds the gate:
+  ```text
+  error: busy: A radio command is running; try again in a few seconds.
+  ```
+  Nothing is written to NVS when a command is refused.
+- *(Reserved for conditional Wave F9)* While a stick firmware update holds `STICK`, restarting and `radio` commands are refused with `error: stick_update_active: A stick firmware update is running; try again when it ends.` (during the update) or `error: stick_replug_needed: Unplug the stick and plug it back in without pressing KEY.` (during the replug hold). `stick` and `stick cancel` remain accepted.
+
+### `CC-6` — Command Table and `p4-eth` vs `p4-wifi6` Wireless Hiding (`UD-F4 = A`, `UD-F20` – `UD-F23`, `CC-13`, `CC-14`)
+
+| Command | Availability | Effect and Reply |
+|---|---|---|
+| `help` | Both (`p4-eth`, `p4-wifi6`) | Lists commands available on this compiled board variant |
+| `id` | Both | Prints `Bridge ID: xxxx-xxxx-xxxx-xxxx` |
+| `claim-code` | Both | Prints active `RTC_NOINIT_ATTR` Crockford Base32 `XXXX-XXXX` claim code while `linked == 0`, or linked notice when `linked == 1` (`CC-13`) |
+| `status` | Both | Prints firmware, `boardVariant`, `chipRev`, `keySource`, `linked`, uptime, reset reason, identity-init reason (`D-6`), active link, IPv4 mode/address, `serverUrl` and stage, `server.state`, serial ready and fixed `19200` baud, USB VID:PID, `radio` state, profile verified flag, internal/PSRAM heap minimums, crash summary if present (`AD-26`, auto-erased after display), and held-back log line count (`AD-37`) |
+| `net` | Both | Shows Ethernet IPv4 mode (`dhcp` or `static`), static IPv4 parameters, and `hostname` |
+| `net dhcp` | Both | Saves DHCP mode; prints `Saved. Restarting in 2 s.` and restarts via `dks_restart()` |
+| `net static <ip> <netmask> [<gateway> [<dns>]]` | Both | Validates static IPv4 values (`dks_ipv4_validate_static`); saves; prints `Saved. Restarting in 2 s.` and restarts |
+| `net hostname <name>` | Both | Validates `1..32` chars of `[a-z0-9-]`; saves; prints `Saved. Restarting in 2 s.` and restarts |
+| `wifi` | `p4-wifi6` only | Shows configured SSID, `password set: yes/no`, and RSSI when connected (compiled out and hidden when `!CONFIG_DKS_ENABLE_WIRELESS`) |
+| `wifi off` | `p4-wifi6` only | Clears Wi-Fi credentials in `bridge_cfg` (driver holds no flash copy, `WIFI_STORAGE_RAM`); restarts (hidden on `p4-eth`) |
+| `setup-wifi` | `p4-wifi6` only | Interactive dual-band 2.4/5 GHz scan and RAM-only test join (`CC-7`; hidden on `p4-eth`) |
+| `ble start` | `p4-wifi6` only | Starts BLE immediately when `linked == 1` and offline, Security 2 required (`CC-13`; hidden on `p4-eth`) |
+| `server` | Both | Prints configured `serverUrl` or `(not set)` |
+| `server set <url>` | Both | Validates `DC-1` `wss://<host>[:443]/api/bridge/v1` URL (`UD-F12`); saves `serverUrl`; restarts |
+| `server clear` | Both | Resets `serverUrl` to `CONFIG_DKS_DEFAULT_SERVER_URL` (`""` by default, `UD-F13`); restarts |
+| `radio` | Both | Prints `radio` state (`ok`, `busy`, `unknown`), fixed serial speed (`19200`), and `profile: verified\|unverified` |
+| `radio at <cmd> [<cmd> ...]` | Both | Runs one Radio Command Transaction (RCT) with `1..8` grammar-checked commands fitting the `20,000 ms` budget (`CC-8`, `RC-9`) |
+| `radio recover` | Both | Runs one RCT with `0` commands (`+++\r\n` entry + `AT+EXIT\r\n` exit) to recover from `"unknown"` / `radio_command_mode` |
+| `reset-settings` [`--yes`] | Both | Replaces 5 s BOOT hold: checks restart gate, confirms `RESET`, erases `bridge_cfg`, clears `RTC_NOINIT_ATTR` state, preserves identity key, restarts (`CC-14`) |
+| `factory-reset` [`--yes`] | Both | Replaces 15 s BOOT hold: checks restart gate, confirms `FACTORY-RESET`, erases `bridge_cfg` + `bridge_id` (warns if `ecdsa_efuse` is immutable), clears `RTC_NOINIT_ATTR` state, restarts (`CC-14`) |
+| `restart` | Both | Checks restart gate (`AD-38`); prints `Restarting.` and reboots |
+| `log on\|off` | Both | Enables or disables live log output on UART0 (`CC-3`) |
+| `login` *(Wave F11, `UD-F19`)* | Both | Device-code sign-in over the server WebSocket (`CC-11`), followed by the ANSI VT100 arrow-key gate picker menu (`CC-12`) |
+| `stick` / `stick cancel` *(conditional Wave F9)* | Both | Shows or cancels a local LoRa stick firmware update (`CC-10`, `RC-16`, `RC-18`) |
+
+- **Compile-time wireless hiding on `p4-eth` (`UD-F21`):** `console_parse.c` takes `bool wireless_enabled` (`true` when `CONFIG_DKS_ENABLE_WIRELESS=y` on `p4-wifi6`, `false` on `p4-eth`), and `main/console.c` guards Wi-Fi and BLE command handlers with `#ifdef CONFIG_DKS_ENABLE_WIRELESS`. On `p4-eth`, `wifi`, `wifi off`, `setup-wifi`, and `ble start` are omitted from `help` and rejected with `error: unknown_command: ...`.
+- **Removed legacy commands (`UD-F4 = A`, `UD-F12`):** `server use <1|2>`, `radio baud`, `--from`, `serial baud`, and `radio raw` are removed.
+- **Error format:** Human console errors are printed as `error: <code>: <sentence>` using the canonical error codes of `PC-15` and `RC-13`.
+
+### `CC-7` — `setup-wifi` Interactive Walkthrough (`p4-wifi6` / `CONFIG_DKS_ENABLE_WIRELESS=y` ONLY, `UD-F21`)
+1. Prints `Scanning...` and performs a dual-band 2.4 GHz / 5 GHz scan via `esp_wifi_remote` + `esp_hosted` on the onboard `ESP32-C5-MINI-1U`, listing up to 20 networks sorted by RSSI:
+   ```text
+   <n>  <ssid>  <rssi> dBm  <auth>
+   ```
+   Non-printable SSID bytes are escaped as `\xNN`.
+2. Prompts: `Choose a network [1-N], r = rescan, m = enter a name, q = quit:`
+3. Prompts: `Password (hidden; leave empty for an open network):` with UART0 echo disabled. Accepts `8..63` printable ASCII characters, `64` hexadecimal digits, or empty for an open network.
+4. Attempts a test join for up to `20 s` (`wifi_mgr_try_join`) while Ethernet remains up. Because the Wi-Fi driver runs with `WIFI_STORAGE_RAM` (Task F3.4), the test join never writes credentials to flash on either chip. If the test join fails, prompts: `Could not join: <reason>. Save anyway? [y/N]`.
+5. On save, writes the SSID and password to NVS `bridge_cfg`, zeroizes the password buffer in RAM, prints `Saved WiFi "<ssid>". Restarting in 2 s.`, and reboots via `dks_restart()`.
+- Every prompt times out after `60 s` with `Cancelled.`, and both the `60 s` input waits and `20 s` join wait are sliced into `<= 5 s` intervals to feed the 30 s Task Watchdog (`D-7`).
+
+### `CC-8` — `radio` Console Output and Refusal Messages
+When `CONFIG_DKS_RADIO_PROFILE_VERIFIED=y` and a Radio Command Transaction succeeds:
+```text
+Entering command mode... confirmed.
+> AT+PWR=22
+< OK
+Leaving command mode... confirmed. Radio back in stream mode.
+```
+- Stick replies are printed verbatim (up to `256` bytes per command, or `1,024` bytes for `AT+HELP`).
+- Refusal and failure lines follow exact canonical wording:
+  - **Profile unverified (default `CONFIG_DKS_RADIO_PROFILE_VERIFIED=n`, `AD-17`):**
+    `error: radio_profile_unverified: AT control is disabled until the radio's replies are verified on the bench.`
+  - **Quiet-line pre-check failed (`Section 2.5`):**
+    `error: radio_line_busy: The serial line is not quiet, or a board session was cut short less than a minute ago. Nothing was written. Try again in a minute.`
+  - **Entry reply unconfirmed:**
+    `error: radio_no_entry_reply: The radio did not confirm command mode; it may be in command mode now. Run 'radio recover'.`
+  - **Bootloader update mode (`3F 3E` bytes seen):**
+    `error: radio_update_mode: The stick answered as if it were in firmware update mode. Nothing more was written. Unplug the stick and plug it back in without pressing KEY.`
+  - **Silence after an AT command (no `AT+EXIT` sent, `INV-12`):**
+    `error: radio_no_reply: The radio stopped answering. Nothing more was written, and the radio may still be in command mode. Run 'radio recover'.`
+
+### `CC-9` — Secrets Hygiene (`UD-F22`, `INV-15`, `INV-35`)
+- Only `setup-wifi` (`p4-wifi6`) and NDJSON `configure` accept a Wi-Fi password; neither echoes it on UART0 or writes it to `log_ring`.
+- NDJSON lines starting with `{` are never echoed (`CC-2`).
+- No console command ever reads, prints, or exports the P-256 private key (`PC-10`).
+- While `linked == 0`, the `RTC_NOINIT_ATTR` Local Claim Code (`XXXX-XXXX`) is written directly to UART0 (`DC-15`, `CC-13`) and is never written into the `log_ring` buffer returned by `logs_get` (`RC-12`).
+
+### `CC-13` — `claim-code` and `ble start` Commands (`UD-F21`, `UD-F22`, `DC-15`, `PC-19`)
+- **`claim-code`** (both `p4-eth` and `p4-wifi6`):
+  - When `linked == 0`, prints `Claim Code: XXXX-XXXX` directly to UART0 (bypassing `log_ring`).
+  - When `linked == 1`, prints `Bridge is already linked; claim code cleared. Run 'reset-settings' to unlink.`
+- **`ble start`** (`p4-wifi6` / `CONFIG_DKS_ENABLE_WIRELESS=y` ONLY; compiled out and hidden on `p4-eth`):
+  - When `linked == 1` and offline, starts NimBLE over Hosted VHCI immediately without waiting for the `600 s` offline timer (`PC-19`, Security 2 required) and prints `Bluetooth recovery started (Security 2 required).`
+  - When `linked == 0`, prints `Bluetooth is already active for first-time setup.`
+  - When `linked == 1` and connected to the server, prints `Connected to server; offline Bluetooth recovery is not needed.`
+
+### `CC-14` — `reset-settings` and `factory-reset` Commands (`UD-F22`, `UD-F23`, `PC-9`, `INV-30`, `INV-35`)
+Replace the legacy 5 s and 15 s BOOT button holds on Waveshare ESP32-P4 boards where `GPIO35` (`BOOT`) is shared with Ethernet RMII `TXD1`. Both commands check the restart gate first (`AD-38`, failing with `session_open` or `busy` before prompting or erasing NVS) and either prompt interactively with a `60 s` watchdog-safe timeout (`<= 5 s` slices) or accept `--yes` for scripted bench use:
+- **`reset-settings` [`--yes`]:**
+  - Interactive prompt: `Type RESET to erase settings (keeps identity key): `
+  - On confirmation, erases NVS namespace `bridge_cfg` (clearing `configured`, `linked`, `lu_*` local user credentials, certificate clock floor, trial state, and persisted backoff wait, restoring `serverUrl` to `CONFIG_DKS_DEFAULT_SERVER_URL`), clears the `RTC_NOINIT_ATTR` record (generating a fresh Local Claim Code on next boot), preserves the P-256 identity key (`bridge_id` on bench or `BLOCK_KEY5` on locked production), prints `Settings erased. Restarting.`, and reboots via `dks_restart()`.
+- **`factory-reset` [`--yes`]:**
+  - Interactive prompt: `Type FACTORY-RESET to erase settings and software identity key: `
+  - On confirmation, erases NVS namespaces `bridge_cfg` and `bridge_id`, clears the `RTC_NOINIT_ATTR` record, and reboots via `dks_restart()`.
+  - On unlocked bench units (`keySource == "nvs_sw"`), a new P-256 key pair and `deviceId` are generated on next boot (`generated_nvs_erased`).
+  - **Locked production immutability warning (`keySource == "ecdsa_efuse"`, `INV-35`):** Because the hardware-sealed P-256 private key in eFuse `BLOCK_KEY5` cannot be erased or modified, `factory-reset` wipes all NVS settings and prints:
+    ```text
+    Warning: hardware ECDSA eFuse key in BLOCK_KEY5 is immutable; NVS settings erased, hardware identity unchanged. Restarting.
+    ```
+
+*(Note: `CC-10` is reserved for conditional Wave F9 stick firmware updates, and `CC-11` – `CC-12` specify Wave F11 USB-C UART0 `login` device-code sign-in and the ANSI VT100 arrow-key gate picker menu.)*
+
+---
+
+## 7. Radio Command Transactions (RCT) & `RC-9` AT Grammar
+
+### 7.1 Serial Owner Token (`AD-16`, `INV-11`)
+- **Single owner state:** `main/usb_serial_host.c` maintains one owner enum `s_owner` with values **`NONE`**, **`SESSION`**, and **`RCT`** (plus `STICK` reserved for conditional Wave F9) and a nonzero monotonic `uint32_t` token counter guarded by `s_dev_mutex` and spinlock `s_stats_lock`.
+- **Non-blocking acquire and token-checked writes:**
+  - `usb_serial_host_acquire(owner, &token)` attempts `s_dev_mutex` with `0` wait, returning `session_open` if `SESSION` owns the port or `busy` if `RCT` owns the port or `s_dev_mutex` is contended.
+  - `usb_serial_host_write(token, data, len, timeout_ms)` verifies under `s_dev_mutex` that `token` matches the active owner token before performing a USB CDC-ACM bulk transfer.
+  - `usb_serial_host_release(token)` invalidates the token under `s_stats_lock` without blocking; if a blocking USB write is currently in flight under `s_dev_mutex`, it sets `release_pending = true` so the writer finishes the transfer and clears ownership cleanly upon exit.
+- **Lock-free USB RX callback (`AD-16`, `AD-37`, `D-53`):**
+  - In `usb_host_cdc_acm`, RX callbacks and TX completions run on the same `cdc_acm_client_task`. `handle_rx` inspects `s_owner` under spinlock `s_stats_lock` only — never taking a blocking mutex and never calling `ESP_LOG*` — routing incoming bytes to the session ring when `s_owner == SESSION`, to the RCT receive buffer when `s_owner == RCT`, or discarding them when `s_owner == NONE`.
+- **Mutual exclusion with board sessions (`DC-11`):**
+  - If the server sends `{"type":"session","state":"open","id":<int>}` while `s_owner == RCT` (or while the stick is latched in update mode or a restart is pending), the bridge replies `{"type":"session_ack","id":<int>,"state":"busy","reason":"radio_command"|"radio_update_mode"|"restarting"}`.
+
+### 7.2 Fail-Closed AT Profile Gate (`AD-17`)
+- Stick reply strings (`entry_reply`, `already_in_at_reply`, `ok_reply`, `err_prefix`, `exit_reply`) and the bitmask of supported query commands live in `components/dks_core/src/at_profile.c` behind `CONFIG_DKS_RADIO_PROFILE_VERIFIED` (default `n`).
+- While `CONFIG_DKS_RADIO_PROFILE_VERIFIED=n` (until bench check `B-2` verifies the stick's exact replies at `19200 8N1` and sets `DKS_AT_PROFILE_BENCH_ID`):
+  - `"radio_at"` is omitted from `hello.features` (`DC-6`);
+  - Every `radio at`, `radio recover`, `radio_at`, and `radio_recover` request fails closed in pre-check step 1 with `radio_profile_unverified` before acquiring the serial port or writing any byte.
+- Setting `CONFIG_DKS_RADIO_PROFILE_VERIFIED=y` while the placeholder profile or empty `entry_reply` / echo-only `entry_reply` is present fails at compile time (`#error`).
+
+### 7.3 20,000 ms Time Budget (`Section 2.4`, `RC-4`)
+Checked before acquiring the serial port or writing any byte:
+- **Entry window:** `1,500 ms` max for the exact entry reply + `300 ms` post-reply silence = **`1,800 ms`**.
+- **Per-command window (`0..8` commands):**
+  - Standard commands: **`1,000 ms`** max each.
+  - Multi-line commands (`AT+VER`, `AT+HELP`): **`2,000 ms`** max each (completing after `200 ms` of trailing silence).
+- **Exit window:** **`1,000 ms`** max for the exit reply + **`3,500 ms`** post-exit reboot settle = **`4,500 ms`**.
+- **Budget formula:**
+  ```text
+  1,800 ms + sum(cmd_max_ms[0..n-1]) + 1,000 ms + 3,500 ms <= 20,000 ms
+  ```
+  - Up to 8 one-second commands (`1,800 + 8,000 + 4,500 = 14,300 ms`) or 6 two-second commands (`1,800 + 12,000 + 4,500 = 18,300 ms`) fit within `20,000 ms`.
+  - 7 two-second commands (`20,300 ms`) exceed `20,000 ms` and are rejected up front with `radio_command_rejected` and the `index` of the first command that exceeds the budget.
+- **No mid-RCT cut:** Once started, no overall timer cuts an RCT mid-flight (so the Exit step is never skipped due to a global timeout), and the restart gate (`AD-38`, `INV-28`) defers timer/reset restarts until the RCT finishes.
+
+### 7.4 Pre-Checks and Quiet-Line Rule (`Section 2.5`, `INV-12`)
+Why pre-checks are mandatory: in stream mode, every byte written to the stick goes over the air to the gate DIN radio and into the Series 30 board. A Series 30 relay command is a single ASCII letter (`M`, `P`, `R`, or `T`) followed by 3 mask bytes (`packRelays`), requiring no handshake or master code. Every `AT+<X>...\r\n` command contains `T` followed by 3 bytes (for example, `AT+PWR=22\r\n` contains `T`, `+`, `P`, `W`), and if a prior session was cut short right after sending a relay letter (`M`/`P`/`R`/`T`), even `+++\r\n` (`2B 2B 2B 0D 0A`, where third byte `0x2B` has bit `0x20` = relay 0 set) could complete an unfinished relay command.
+
+Every RCT evaluates these pre-checks in order before writing a single byte:
+1. **Profile verified (`AD-17`):** `CONFIG_DKS_RADIO_PROFILE_VERIFIED=y`, else `radio_profile_unverified`.
+2. **Stick present:** USB serial device (`1A86:55D3`) is enumerated and open, else `serial_unavailable`.
+3. **Grammar allow-list (`RC-9`):** All commands (`0` for `radio recover` / `radio_recover`, `1..8` for `radio at` / `radio_at`) pass `dks_at_grammar_check`, else `radio_command_rejected` (with `index`).
+4. **20,000 ms budget (`Section 7.3`):** Total worst-case time `<= 20,000 ms`, else `radio_command_rejected` (with `index`).
+5. **Not in bootloader update mode:** Stick is not flagged with `update_mode = true`, else `radio_update_mode`.
+6. **Quiet-line pre-check (`radio_line_busy`):** All three quiet conditions must hold simultaneously:
+   - **`10,000 ms` idle:** Zero bytes received from the stick and zero session bytes written to the stick in the last `10 s`.
+   - **`60,000 ms` since any cut session:** No session has ended abnormally (WebSocket disconnect during an open session, close-drain truncation/dropped bytes, or `serial_write_timeout`) within the last `60 s`.
+   - **`60,000 ms` since stick open:** The USB stick has been continuously open for at least `60 s` (after a bridge boot or USB re-attach, the bridge assumes a session could have been cut short just before the reset).
+7. **Acquire owner token (`AD-16`):** `usb_serial_host_acquire(RCT, &token)` succeeds, else `session_open` (if `SESSION` holds the port) or `busy`.
+
+### 7.5 RCT State Machine (`at_txn.c`, `INV-12`)
+1. **Enter (`+++\r\n` -> Exact Entry Reply + `300 ms` Silence):**
+   - Flush RX buffer, mark `rct_in_progress = true` in `RTC_NOINIT_ATTR` (`radio` reported as `"busy"` in live `status`), and write `+++\r\n` (`2B 2B 2B 0D 0A`, no guard time).
+   - Collect RX bytes for up to `1,500 ms`.
+   - **`3F 3E` Update-Mode Detection (`WF-1`):** If the received bytes start with `3F 3E` (`?>`), the stick is in bootloader firmware-update mode (entered by holding `KEY` while plugging the stick in). Firmware writes nothing more, sets `radio = "unknown"`, latches `update_mode = true` in `RTC_NOINIT_ATTR`, releases `RCT`, and returns `radio_update_mode`. All subsequent RCTs return `radio_update_mode` and all `session open` requests return `session_ack` `busy` (`"reason":"radio_update_mode"`) until the stick is physically unplugged and plugged back in without holding `KEY`.
+   - **Exact Entry Confirmation + `300 ms` Silence:** Entry succeeds (`state = IN_AT`) **only** when the bytes received within `1,500 ms` equal the profile's exact `entry_reply` (or exact `already_in_at_reply`) as the **first and only** bytes since `+++\r\n`, and **zero additional bytes** arrive during the `300 ms` silence window following the complete reply (even if the reply arrived split across multiple USB bulk IN packets).
+   - **Unconfirmed Entry (`radio_no_entry_reply`):** If zero bytes arrive within `1,500 ms`, any unexpected byte arrives before or after the entry reply, only a partial reply arrives by `1,500 ms`, or any byte arrives during the `300 ms` silence window, firmware writes nothing more (never `AT+EXIT\r\n`), sets `radio = "unknown"`, releases `RCT`, and returns `radio_no_entry_reply`.
+2. **Commands (`state == IN_AT` only):**
+   - For each command `i` (`0..n-1`), write `<CMD>\r\n` and read up to `1,000 ms` (`2,000 ms` with `200 ms` trailing silence for `AT+VER` and `AT+HELP`), capturing up to `256` bytes (`1,024` bytes on the UART0 console for `AT+HELP`).
+   - **Recognized reply (`OK` or profile error line):** Record `results[i] = {command, reply, ok}` and continue to the next command (or step 3 after the last command).
+   - **Unrecognized non-empty reply:** Because the stick answered with bytes, it is still in AT command mode; record `ok = false` for command `i`, skip any remaining commands, and proceed immediately to step 3 (**Exit**).
+   - **Silence-Without-Exit Safety Rule (`INV-12`, `Round 2 R4-3`):** If a command times out with **zero bytes received** (complete silence), the bridge cannot rule out that the command reset the stick or dropped it back into transparent stream mode. Because `AT+EXIT\r\n` contains `T`, `+`, `E`, `X` (`0x2B, 0x45, 0x58`, where `0x58` has bit `0x40` = relay 1 set), writing `AT+EXIT\r\n` into stream mode could actuate relay 1 on the gate board. Firmware **stops immediately without writing `AT+EXIT\r\n`**, sets `radio = "unknown"`, releases `RCT`, and returns `radio_no_reply` (along with the partial `results` collected up to the silent step).
+3. **Exit (`AT+EXIT\r\n` + `3,500 ms` Settle):**
+   - Write `AT+EXIT\r\n` once, wait up to `1,000 ms` for the profile's `exit_reply`, and then wait `3,500 ms` while discarding RX bytes as the stick resets back into stream mode.
+   - **Exit reply confirmed:** `exitConfirmed = true`, `radio = "ok"`.
+   - **No exit reply:** `exitConfirmed = false`, `radio = "unknown"`. Firmware **never** sends `AT+EXIT\r\n` a second time (if the stick already returned to stream mode, a second `AT+EXIT\r\n` would go over the air). Deliberate recovery is a new 0-command RCT (`radio recover` / `radio_recover`), which re-runs all pre-checks and confirms `+++\r\n` entry first.
+4. **Release & Unplug Recovery:**
+   - Every exit path clears `rct_in_progress` in `RTC_NOINIT_ATTR` and releases the `RCT` owner token.
+   - If the USB stick is unplugged during any step, the RCT aborts with `usb_disconnected`; because unplugging power-cycles the bus-powered stick into stream mode, `update_mode` is cleared and `radio` resets to `"ok"`.
+
+### 7.6 `RC-9` — AT Command Grammar Allow-List (`UD-F4 = A`, `at_grammar.c`)
+Shared by UART0 console `radio at` (`CC-8`) and server `radio_at` (`RC-5`):
+- **Normalization & character set:** Input is trimmed of leading/trailing spaces, converted to uppercase ASCII, and checked to be `1..48` characters of `[A-Z0-9+=?",]` with no `\r` or `\n`. Firmware appends `\r\n` when writing.
+- **Strict allow-list forms (`Round 2 R4-9`):** A command is accepted **only** if it matches one of three forms:
+  1. **Set form (`AT+<NAME>=<value>`):** `<NAME>` is in the table below and `<value>` is within its allowed range/literal.
+  2. **Query form (`AT+<NAME>?`):** `<NAME>` is a settable parameter in the table below or `BAUD` (`AT+BAUD?`), and the verified profile (`at_profile.c`) marks that parameter as supporting queries (`U-18`).
+  3. **Bare form (`AT+<NAME>`):** Allowed for **`AT+VER`** and **`AT+HELP`** only.
+- Everything else — including any command listed by the stick's own `AT+HELP` that is not in the table below — is rejected before any byte is written with `radio_command_rejected` (and `index` on `radio_at`).
+
+| Parameter (`<NAME>`) | Allowed Set Form (`AT+<NAME>=<value>`) | Query Form (`AT+<NAME>?`) | Notes |
+|---|---|---|---|
+| `SF` | `7..12` | Yes (when in profile) | LoRa spreading factor |
+| `BW` | `0..2` | Yes (when in profile) | Bandwidth: `0` = 125 kHz, `1` = 250 kHz, `2` = 500 kHz |
+| `CR` | `1..4` | Yes (when in profile) | Coding rate (`1` = 4/5 .. `4` = 4/8) |
+| `PWR` | `10..22` | Yes (when in profile) | TX power in dBm |
+| `NETID` | `0..65535` | Yes (when in profile) | Network ID (exact ceiling confirmed in `B-2`, `U-18`) |
+| `LBT` | `0..1` | Yes (when in profile) | Listen-before-talk (`0` = off, `1` = on) |
+| `MODE` | `1` only | Yes (when in profile) | `1` = transparent stream mode only (`2` packet / `3` relay refused) |
+| `TXCH`, `RXCH` | `0..80` | Yes (when in profile) | TX and RX channel index |
+| `RSSI` | `0` only | Yes (when in profile) | `0` = off only (`1` would append RSSI bytes to the Series 30 stream) |
+| `ADDR` | `0..65535` | Yes (when in profile) | Node address |
+| `KEY` | `0..65535` | Yes (when in profile) | AES encryption key value (exact command name confirmed in `B-2`, `U-18`) |
+| `COMM` | `"8N1"` only | Yes (when in profile) | Framing fixed to `"8N1"` |
+| `VER`, `HELP` | **Refused** (bare form `AT+VER` / `AT+HELP` only) | **Refused** | `2,000 ms` command budget each |
+| `BAUD` | **Refused (`UD-F4 = A`)** | **Query-only (`AT+BAUD?`)** | Bridge is fixed at `19200 8N1`; changing stick baud would lose the stick |
+| `EXIT`, `+++` | **Refused** | **Refused** | Owned exclusively by the RCT state machine |
+| `ATE` | **Refused** | **Refused** | Toggles AT command echo; echo expectation is fixed by `at_profile.c` |
+| `ALLP` | **Refused** | **Refused** | Composite parameter write that also changes baud and mode |
+| `RESTORE` | **Refused** | **Refused** | Resets stick to factory `115200` baud, losing communication with the bridge |
+
+### 7.7 `RTC_NOINIT_ATTR` Radio State Record (`radio_state.c`, `UD-F6 = B`)
+`components/dks_core/src/radio_state.c` and `main/radio_txn.c` persist the radio state record across software restarts in `RTC_NOINIT_ATTR` memory guarded by a magic constant and CRC-32:
+
+| Event / Reset Type | `radio` State After Event | `rct_in_progress` | `update_mode` |
+|---|---|---|---|
+| **Power-on reset (`ESP_RST_POWERON`)** | `"ok"` | `false` | `false` |
+| **Software / watchdog / panic reset** with valid CRC and `rct_in_progress == false` | Restores saved `"ok"` or `"unknown"` | `false` | Restores saved `update_mode` |
+| **Software / watchdog / panic reset** with invalid CRC **or** `rct_in_progress == true` | `"unknown"` (reset interrupted an RCT) | `false` | Restores saved `update_mode` if CRC valid, else `false` |
+| **RCT running** | Live `status` reports `"busy"` (`DC-13`) | `true` in RTC record | `false` |
+| **RCT sees `3F 3E` on entry** | `"unknown"` | `false` | `true` (blocks sessions and RCTs until USB unplug) |
+| **RCT unconfirmed entry / silence / unconfirmed exit, or session forwards `+++\r\n` (`DC-14`)** | `"unknown"` (informational; does not block board sessions) | `false` | `false` |
+| **RCT confirmed `AT+EXIT\r\n` reply** | `"ok"` | `false` | `false` |
+| **USB stick unplugged (`usb_disconnected`)** | `"ok"` (bus-powered stick power-cycles on unplug) | `false` | `false` |
+| **Console `reset-settings` or `factory-reset` (`CC-14`)** | Cleared before reboot -> boots as `"ok"` | `false` | `false` |
+

@@ -16,5 +16,15 @@ idf_component_register(
         "src/restart_policy.c"
         "src/carrier_fields.c"
         "src/info_json.c"
+        "src/session_seq.c"
+        "src/at_profile.c"
+        "src/at_grammar.c"
+        "src/at_txn.c"
+        "src/radio_state.c"
+        "src/console_parse.c"
     INCLUDE_DIRS "include"
 )
+
+if(CONFIG_DKS_RADIO_PROFILE_VERIFIED)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE DKS_RADIO_PROFILE_VERIFIED=1)
+endif()

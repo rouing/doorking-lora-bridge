@@ -4,6 +4,7 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "eth_mgr.h"
@@ -18,6 +19,8 @@ static const char *TAG = "wifi_mgr";
 
 #define BIT_STA_GOT_IP            BIT0
 #define BIT_ETH_GOT_IP            BIT1
+#define BIT_SCAN_DONE             BIT2
+#define BIT_STA_DISCONNECTED      BIT3
 
 static EventGroupHandle_t s_wifi_events = NULL;
 static SemaphoreHandle_t s_status_mutex = NULL;
@@ -27,6 +30,8 @@ static esp_netif_t *s_sta_netif = NULL;
 static wifi_status_t s_status;
 static bool s_has_sta_creds = false;
 static bool s_initial_phase = false;
+static bool s_wifi_started = false;
+static uint8_t s_last_disc_reason = 0;
 
 static void copy_str_field(uint8_t *dst, size_t dst_size, const char *src)
 {
@@ -50,18 +55,25 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
 
         case WIFI_EVENT_STA_DISCONNECTED: {
             wifi_event_sta_disconnected_t *disc = (wifi_event_sta_disconnected_t *)event_data;
+            uint8_t reason = disc ? disc->reason : 0;
             xSemaphoreTake(s_status_mutex, portMAX_DELAY);
             s_status.connected = false;
             s_status.ip_str[0] = '\0';
             s_status.rssi = 0;
+            s_last_disc_reason = reason;
             xSemaphoreGive(s_status_mutex);
 
-            ESP_LOGW(TAG, "STA disconnected (reason=%u)", disc ? disc->reason : 0);
+            xEventGroupSetBits(s_wifi_events, BIT_STA_DISCONNECTED);
+            ESP_LOGW(TAG, "STA disconnected (reason=%u)", reason);
             if (s_has_sta_creds && s_initial_phase) {
                 esp_wifi_connect();
             }
             break;
         }
+
+        case WIFI_EVENT_SCAN_DONE:
+            xEventGroupSetBits(s_wifi_events, BIT_SCAN_DONE);
+            break;
 
         default:
             break;
@@ -160,6 +172,7 @@ esp_err_t wifi_mgr_init(const bridge_config_t *cfg)
         ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
         ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &sta_cfg));
         ESP_ERROR_CHECK(esp_wifi_start());
+        s_wifi_started = true;
 
         ESP_LOGI(TAG, "Waiting up to 15s for Ethernet or Wi-Fi STA '%s'...", cfg->wifi_ssid);
         EventBits_t bits = xEventGroupWaitBits(
@@ -224,4 +237,293 @@ void wifi_mgr_get_status(wifi_status_t *out)
             out->rssi = ap_info.rssi;
         }
     }
+}
+
+esp_err_t wifi_mgr_scan(wifi_ap_record_t *records, uint16_t max_records, uint16_t *found_out)
+{
+    if (!records || max_records == 0 || !found_out) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    *found_out = 0;
+
+    if (!s_wifi_events || !s_status_mutex) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    if (!s_wifi_started) {
+        esp_err_t err = esp_wifi_set_mode(WIFI_MODE_STA);
+        if (err != ESP_OK) {
+            return err;
+        }
+        err = esp_wifi_start();
+        if (err != ESP_OK) {
+            return err;
+        }
+        s_wifi_started = true;
+        xSemaphoreTake(s_status_mutex, portMAX_DELAY);
+        s_status.mode = WIFI_MGR_MODE_STA;
+        xSemaphoreGive(s_status_mutex);
+    }
+
+    xEventGroupClearBits(s_wifi_events, BIT_SCAN_DONE);
+    wifi_scan_config_t scan_cfg = {
+        .show_hidden = false,
+    };
+    esp_err_t err = esp_wifi_scan_start(&scan_cfg, false);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    bool wdt_sub = (esp_task_wdt_status(NULL) == ESP_OK);
+    int64_t deadline_us = esp_timer_get_time() + 15000LL * 1000LL;
+    bool scan_done = false;
+    while (esp_timer_get_time() < deadline_us) {
+        if (wdt_sub) {
+            (void)esp_task_wdt_reset();
+        }
+        EventBits_t bits = xEventGroupWaitBits(
+            s_wifi_events, BIT_SCAN_DONE, pdTRUE, pdTRUE, pdMS_TO_TICKS(1000));
+        if ((bits & BIT_SCAN_DONE) != 0) {
+            scan_done = true;
+            break;
+        }
+    }
+    if (!scan_done) {
+        (void)esp_wifi_scan_stop();
+        return ESP_ERR_TIMEOUT;
+    }
+
+    uint16_t ap_num = 0;
+    err = esp_wifi_scan_get_ap_num(&ap_num);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    uint16_t cap = max_records > 20 ? 20 : max_records;
+    uint16_t count = ap_num < cap ? ap_num : cap;
+    if (count > 0) {
+        err = esp_wifi_scan_get_ap_records(&count, records);
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+    if (ap_num > count) {
+        (void)esp_wifi_clear_ap_list();
+    }
+
+    /* Sort descending by RSSI */
+    for (uint16_t i = 1; i < count; i++) {
+        wifi_ap_record_t key = records[i];
+        int j = (int)i - 1;
+        while (j >= 0 && records[j].rssi < key.rssi) {
+            records[j + 1] = records[j];
+            j--;
+        }
+        records[j + 1] = key;
+    }
+
+    *found_out = count;
+    return ESP_OK;
+}
+
+static void restore_prev_sta(const wifi_config_t *prev_cfg,
+                             bool have_prev_cfg,
+                             bool prev_has_creds,
+                             wifi_mgr_mode_t prev_mode,
+                             const char *prev_ssid)
+{
+    (void)esp_wifi_disconnect();
+    if (have_prev_cfg) {
+        (void)esp_wifi_set_config(WIFI_IF_STA, (wifi_config_t *)prev_cfg);
+    }
+    xSemaphoreTake(s_status_mutex, portMAX_DELAY);
+    s_has_sta_creds = prev_has_creds;
+    s_status.mode = prev_mode;
+    s_status.connected = false;
+    s_status.ip_str[0] = '\0';
+    s_status.rssi = 0;
+    strncpy(s_status.sta_ssid, prev_ssid ? prev_ssid : "", sizeof(s_status.sta_ssid) - 1);
+    s_status.sta_ssid[sizeof(s_status.sta_ssid) - 1] = '\0';
+    xSemaphoreGive(s_status_mutex);
+    if (prev_has_creds) {
+        (void)esp_wifi_connect();
+    }
+}
+
+void wifi_mgr_restore_from_config(const bridge_config_t *cfg)
+{
+    if (!cfg || !s_wifi_started || !s_status_mutex) {
+        return;
+    }
+    (void)esp_wifi_disconnect();
+
+    wifi_config_t sta_cfg = {0};
+    bool has_creds = (cfg->wifi_ssid[0] != '\0');
+    if (has_creds) {
+        copy_str_field(sta_cfg.sta.ssid, sizeof(sta_cfg.sta.ssid), cfg->wifi_ssid);
+        copy_str_field(sta_cfg.sta.password, sizeof(sta_cfg.sta.password), cfg->wifi_pass);
+        sta_cfg.sta.threshold.authmode =
+            (cfg->wifi_pass[0] != '\0') ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+    }
+    (void)esp_wifi_set_config(WIFI_IF_STA, &sta_cfg);
+
+    xSemaphoreTake(s_status_mutex, portMAX_DELAY);
+    s_has_sta_creds = has_creds;
+    s_status.mode = has_creds ? WIFI_MGR_MODE_STA : WIFI_MGR_MODE_OFF;
+    s_status.connected = false;
+    s_status.ip_str[0] = '\0';
+    s_status.rssi = 0;
+    if (has_creds) {
+        strncpy(s_status.sta_ssid, cfg->wifi_ssid, sizeof(s_status.sta_ssid) - 1);
+        s_status.sta_ssid[sizeof(s_status.sta_ssid) - 1] = '\0';
+    } else {
+        s_status.sta_ssid[0] = '\0';
+    }
+    xSemaphoreGive(s_status_mutex);
+
+    if (has_creds) {
+        (void)esp_wifi_connect();
+    }
+}
+
+esp_err_t wifi_mgr_try_join(const char *ssid, const char *pass, uint32_t timeout_ms, const char **reason_out)
+{
+    if (reason_out) {
+        *reason_out = "invalid_arg";
+    }
+    if (!ssid || ssid[0] == '\0') {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!s_wifi_events || !s_status_mutex) {
+        if (reason_out) {
+            *reason_out = "not_initialized";
+        }
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    if (!s_wifi_started) {
+        esp_err_t err = esp_wifi_set_mode(WIFI_MODE_STA);
+        if (err != ESP_OK) {
+            if (reason_out) {
+                *reason_out = "wifi_start_failed";
+            }
+            return err;
+        }
+        err = esp_wifi_start();
+        if (err != ESP_OK) {
+            if (reason_out) {
+                *reason_out = "wifi_start_failed";
+            }
+            return err;
+        }
+        s_wifi_started = true;
+    }
+
+    wifi_config_t prev_cfg = {0};
+    bool have_prev_cfg = (esp_wifi_get_config(WIFI_IF_STA, &prev_cfg) == ESP_OK);
+    xSemaphoreTake(s_status_mutex, portMAX_DELAY);
+    bool prev_has_creds = s_has_sta_creds;
+    wifi_mgr_mode_t prev_mode = s_status.mode;
+    char prev_ssid[33];
+    memcpy(prev_ssid, s_status.sta_ssid, sizeof(prev_ssid));
+    xSemaphoreGive(s_status_mutex);
+
+    (void)esp_wifi_disconnect();
+
+    wifi_config_t sta_cfg = {0};
+    copy_str_field(sta_cfg.sta.ssid, sizeof(sta_cfg.sta.ssid), ssid);
+    if (pass && pass[0] != '\0') {
+        copy_str_field(sta_cfg.sta.password, sizeof(sta_cfg.sta.password), pass);
+        sta_cfg.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+    } else {
+        sta_cfg.sta.threshold.authmode = WIFI_AUTH_OPEN;
+    }
+
+    esp_err_t err = esp_wifi_set_storage(WIFI_STORAGE_RAM);
+    if (err != ESP_OK) {
+        if (reason_out) {
+            *reason_out = "storage_failed";
+        }
+        restore_prev_sta(&prev_cfg, have_prev_cfg, prev_has_creds, prev_mode, prev_ssid);
+        return err;
+    }
+    err = esp_wifi_set_config(WIFI_IF_STA, &sta_cfg);
+    if (err != ESP_OK) {
+        if (reason_out) {
+            *reason_out = "config_failed";
+        }
+        restore_prev_sta(&prev_cfg, have_prev_cfg, prev_has_creds, prev_mode, prev_ssid);
+        return err;
+    }
+
+    xSemaphoreTake(s_status_mutex, portMAX_DELAY);
+    s_has_sta_creds = true;
+    s_status.mode = WIFI_MGR_MODE_STA;
+    s_status.connected = false;
+    s_status.ip_str[0] = '\0';
+    strncpy(s_status.sta_ssid, ssid, sizeof(s_status.sta_ssid) - 1);
+    s_status.sta_ssid[sizeof(s_status.sta_ssid) - 1] = '\0';
+    s_last_disc_reason = 0;
+    xSemaphoreGive(s_status_mutex);
+
+    xEventGroupClearBits(s_wifi_events, BIT_STA_GOT_IP | BIT_STA_DISCONNECTED);
+    err = esp_wifi_connect();
+    if (err != ESP_OK) {
+        if (reason_out) {
+            *reason_out = "connect_failed";
+        }
+        restore_prev_sta(&prev_cfg, have_prev_cfg, prev_has_creds, prev_mode, prev_ssid);
+        return err;
+    }
+
+    if (timeout_ms == 0) {
+        timeout_ms = 20000;
+    }
+    bool wdt_sub = (esp_task_wdt_status(NULL) == ESP_OK);
+    int64_t deadline_us = esp_timer_get_time() + (int64_t)timeout_ms * 1000LL;
+    while (esp_timer_get_time() < deadline_us) {
+        if (wdt_sub) {
+            (void)esp_task_wdt_reset();
+        }
+        int64_t rem_ms = (deadline_us - esp_timer_get_time()) / 1000LL;
+        if (rem_ms <= 0) {
+            break;
+        }
+        uint32_t slice_ms = (rem_ms > 1000LL) ? 1000U : (uint32_t)rem_ms;
+        EventBits_t bits = xEventGroupWaitBits(
+            s_wifi_events,
+            BIT_STA_GOT_IP | BIT_STA_DISCONNECTED,
+            pdFALSE,
+            pdFALSE,
+            pdMS_TO_TICKS(slice_ms));
+        if ((bits & BIT_STA_GOT_IP) != 0) {
+            if (reason_out) {
+                *reason_out = "ok";
+            }
+            return ESP_OK;
+        }
+        if ((bits & BIT_STA_DISCONNECTED) != 0) {
+            break;
+        }
+    }
+
+    xSemaphoreTake(s_status_mutex, portMAX_DELAY);
+    uint8_t disc_reason = s_last_disc_reason;
+    xSemaphoreGive(s_status_mutex);
+
+    if (reason_out) {
+        if (disc_reason == WIFI_REASON_NO_AP_FOUND) {
+            *reason_out = "ap_not_found";
+        } else if (disc_reason == WIFI_REASON_AUTH_FAIL ||
+                   disc_reason == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT ||
+                   disc_reason == WIFI_REASON_HANDSHAKE_TIMEOUT) {
+            *reason_out = "auth_failed";
+        } else if (disc_reason != 0) {
+            *reason_out = "connect_failed";
+        } else {
+            *reason_out = "timeout";
+        }
+    }
+    restore_prev_sta(&prev_cfg, have_prev_cfg, prev_has_creds, prev_mode, prev_ssid);
+    return ESP_FAIL;
 }

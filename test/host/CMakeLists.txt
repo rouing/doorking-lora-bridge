@@ -49,6 +49,12 @@ add_library(dks_core STATIC
     "${REPO_ROOT}/components/dks_core/src/restart_policy.c"
     "${REPO_ROOT}/components/dks_core/src/carrier_fields.c"
     "${REPO_ROOT}/components/dks_core/src/info_json.c"
+    "${REPO_ROOT}/components/dks_core/src/session_seq.c"
+    "${REPO_ROOT}/components/dks_core/src/at_profile.c"
+    "${REPO_ROOT}/components/dks_core/src/at_grammar.c"
+    "${REPO_ROOT}/components/dks_core/src/at_txn.c"
+    "${REPO_ROOT}/components/dks_core/src/radio_state.c"
+    "${REPO_ROOT}/components/dks_core/src/console_parse.c"
 )
 target_include_directories(dks_core PUBLIC "${REPO_ROOT}/components/dks_core/include")
 target_link_libraries(dks_core PUBLIC cjson)
@@ -72,6 +78,11 @@ add_executable(dks_host_tests
     test_restart_policy.c
     test_carrier_fields.c
     test_info_json.c
+    test_session_seq.c
+    test_at_grammar.c
+    test_at_txn.c
+    test_radio_state.c
+    test_console_parse.c
     test_vectors.c
 )
 target_compile_definitions(dks_host_tests PRIVATE

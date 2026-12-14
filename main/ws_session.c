@@ -9,6 +9,7 @@
 #include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "freertos/stream_buffer.h"
+#include "radio_txn.h"
 #include "usb_serial_host.h"
 
 static const char *TAG = "ws_session";
@@ -184,6 +185,7 @@ void ws_serial_writer_task(void *arg)
             int64_t now_us = esp_timer_get_time();
             bool finalize_close = false;
             uint32_t close_id = 0;
+            uint32_t release_tok = 0;
             bool should_credit = false;
             uint32_t credit_id = 0;
             uint32_t credit_written = 0;
@@ -194,6 +196,8 @@ void ws_serial_writer_task(void *arg)
                 s_session_open = false;
                 s_session_closing = false;
                 close_id = s_session_id;
+                release_tok = s_session_token;
+                s_session_token = 0;
                 finalize_close = s_connected && s_authenticated;
                 if (finalize_close && s_credit_pacer.pending) {
                     should_credit = true;
@@ -208,6 +212,9 @@ void ws_serial_writer_task(void *arg)
             }
             xSemaphoreGive(s_state_mutex);
 
+            if (release_tok != 0) {
+                usb_serial_host_release(release_tok);
+            }
             if (finalize_close) {
                 if (should_credit) {
                     send_final_credit_msg(credit_id, credit_written);
@@ -257,10 +264,17 @@ void ws_serial_writer_task(void *arg)
             s_session_open = false;
             s_session_closing = false;
             uint32_t close_id = s_session_id;
+            uint32_t release_tok = s_session_token;
+            s_session_token = 0;
             dks_credit_pacer_on_session_close(&s_credit_pacer);
             dks_close_drain_init(&s_close_drain);
             bool can_ack = s_connected && s_authenticated;
             xSemaphoreGive(s_state_mutex);
+
+            radio_txn_note_cut_session();
+            if (release_tok != 0) {
+                usb_serial_host_release(release_tok);
+            }
 
             if (can_ack) {
                 ws_msg_drop_pending_credit();
@@ -271,13 +285,18 @@ void ws_serial_writer_task(void *arg)
             continue;
         }
 
-        /* Scan every attempted chunk for +++\r\n (F2.10 / D-10) */
+        /* Scan every attempted chunk for +++\r\n (F2.10 / D-10 / F5.4) */
         if (dks_trigger_feed(&at_scan, chunk, n)) {
             ESP_LOGW(TAG, "Detected +++\\r\\n sequence forwarded to USB stick; reporting radio_command_mode");
+            radio_txn_set_unknown();
             report_data_loss(ERR_KIND_RADIO_COMMAND_MODE, 0);
         }
 
-        esp_err_t err = usb_serial_host_write(chunk, n, WS_SERIAL_WRITE_TIMEOUT_MS);
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        uint32_t write_tok = s_session_token;
+        xSemaphoreGive(s_state_mutex);
+
+        esp_err_t err = usb_serial_host_write(write_tok, chunk, n, WS_SERIAL_WRITE_TIMEOUT_MS);
         now_us = esp_timer_get_time();
 
         if (err == ESP_ERR_TIMEOUT) {
@@ -293,15 +312,22 @@ void ws_serial_writer_task(void *arg)
                 s_session_open = false;
                 s_session_closing = false;
                 uint32_t close_id = s_session_id;
+                uint32_t release_tok = s_session_token;
+                s_session_token = 0;
                 dks_credit_pacer_on_session_close(&s_credit_pacer);
                 dks_close_drain_init(&s_close_drain);
                 bool can_ack = s_connected && s_authenticated;
                 xSemaphoreGive(s_state_mutex);
+                radio_txn_note_cut_session();
+                if (release_tok != 0) {
+                    usb_serial_host_release(release_tok);
+                }
                 if (can_ack) {
                     ws_msg_drop_pending_credit();
                     send_session_ack(close_id, "closed");
                 }
             } else {
+                radio_txn_note_cut_session();
                 report_data_loss(ERR_KIND_SERIAL_WRITE_TIMEOUT, n);
             }
         } else if (err != ESP_OK) {
@@ -364,6 +390,9 @@ void ws_serial_reader_task(void *arg)
 
         if (flush_req) {
             drain_usb_rx_stream(stream);
+            if (s_flush_rx_done_sem != NULL) {
+                xSemaphoreGive(s_flush_rx_done_sem);
+            }
             continue;
         }
 
@@ -387,6 +416,9 @@ void ws_serial_reader_task(void *arg)
 
         if (flushed_mid_read) {
             drain_usb_rx_stream(stream);
+            if (s_flush_rx_done_sem != NULL) {
+                xSemaphoreGive(s_flush_rx_done_sem);
+            }
             continue;
         }
         if (!active) {
