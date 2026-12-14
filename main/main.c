@@ -38,6 +38,9 @@
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
 #include "prov_ble.h"
 #endif
+#if defined(CONFIG_DKS_C6_AUTO_OTA) && CONFIG_DKS_C6_AUTO_OTA
+#include "c6_ota.h"
+#endif
 #include "restart_gate.h"
 #include "usb_serial_host.h"
 #include "wifi_mgr.h"
@@ -434,6 +437,16 @@ void app_main(void)
 #endif
     }
 
+    /* Start UART0 console before wireless/coprocessor init so dks> never locks up */
+    ESP_ERROR_CHECK(console_init());
+
+#if defined(CONFIG_DKS_C6_AUTO_OTA) && CONFIG_DKS_C6_AUTO_OTA
+    esp_err_t c6_err = c6_ota_ensure_updated();
+    if (c6_err != ESP_OK) {
+        ESP_LOGW(TAG, "ESP32-C6 auto-OTA check returned %s; continuing", esp_err_to_name(c6_err));
+    }
+#endif
+
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
     esp_err_t wifi_err = wifi_mgr_init(&cfg);
     if (wifi_err != ESP_OK) {
@@ -462,7 +475,6 @@ void app_main(void)
     ESP_ERROR_CHECK(sec2_mgr_init());
     ESP_ERROR_CHECK(ws_bridge_init(&cfg));
     ESP_ERROR_CHECK(prov_mgr_init());
-    ESP_ERROR_CHECK(console_init());
     ESP_ERROR_CHECK(prov_http_start());
 
     ext_led_start();

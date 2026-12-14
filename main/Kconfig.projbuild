@@ -9,6 +9,15 @@ menu "DKS RS-232 USB Bridge"
             (Waveshare ESP32-P4-NANO / p4-nano). Leave disabled for wired-only
             Waveshare ESP32-P4-POE-ETH (p4-eth).
 
+    config DKS_C6_AUTO_OTA
+        bool "Automatically update onboard ESP32-C6 coprocessor over SDIO"
+        default y
+        depends on DKS_ENABLE_WIRELESS && SLAVE_IDF_TARGET_ESP32C6
+        help
+            Embed the pinned esp-hosted ESP32-C6 coprocessor binary in p4-nano
+            and automatically update an outdated onboard ESP32-C6 over SDIO
+            before Wi-Fi / BLE initialization.
+
     config DKS_BOARD_VARIANT
         string
         default "p4-nano" if DKS_ENABLE_WIRELESS && SLAVE_IDF_TARGET_ESP32C6

@@ -31,6 +31,12 @@ if(CONFIG_DKS_ENABLE_WIRELESS)
     )
 endif()
 
+set(MAIN_EMBED_ARGS)
+if(DKS_VARIANT STREQUAL "p4-nano")
+    list(APPEND MAIN_SRCS "c6_ota.c")
+    set(MAIN_EMBED_ARGS EMBED_FILES "${CMAKE_SOURCE_DIR}/build/c6-cp/c6_cp_fw.bin")
+endif()
+
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     if(CONFIG_DKS_ENABLE_WIRELESS AND NOT (DKS_VARIANT STREQUAL "p4-wifi6" OR DKS_VARIANT STREQUAL "p4-nano"))
         message(FATAL_ERROR "CONFIG_DKS_ENABLE_WIRELESS=y requires DKS_VARIANT=p4-wifi6 or p4-nano (got '${DKS_VARIANT}')")
@@ -44,6 +50,7 @@ idf_component_register(
     SRCS ${MAIN_SRCS}
     INCLUDE_DIRS "." "${CMAKE_CURRENT_BINARY_DIR}"
     EMBED_TXTFILES "setup_page.html"
+    ${MAIN_EMBED_ARGS}
 )
 
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)

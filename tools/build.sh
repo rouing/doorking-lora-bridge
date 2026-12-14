@@ -161,6 +161,27 @@ build_one() {
     fi
     mkdir -p "$bdir"
 
+    if [[ "$v" == "p4-nano" ]]; then
+        if [[ ! -d "$ROOT_DIR/managed_components/espressif__esp_hosted/examples/ota/coprocessor_ota/cp" ]]; then
+            echo "==> Populating managed_components/espressif__esp_hosted for C6 coprocessor build"
+            mkdir -p "$ROOT_DIR/build/p4-wifi6"
+            docker run --rm \
+                -u "$(id -u):$(id -g)" \
+                --tmpfs /opt/esp/root_managed_components:rw,mode=1777 \
+                -e HOME=/tmp \
+                -e DKS_VARIANT="p4-wifi6" \
+                -v "$ROOT_DIR:/project" \
+                -w /project \
+                "$IMAGE" \
+                idf.py -B build/p4-wifi6 reconfigure
+        fi
+        local -a cp_args=()
+        if [[ $CLEAN -eq 1 ]]; then
+            cp_args+=(--clean)
+        fi
+        "$ROOT_DIR/tools/build-c6-cp.sh" "${cp_args[@]}"
+    fi
+
     echo "==> Building variant '$v' (DKS_BENCH=${DKS_BENCH:-0}, dir=$rel_bdir) with $IMAGE"
     local log_file="$bdir/build.log"
     docker run --rm \
