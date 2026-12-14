@@ -3,6 +3,8 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 IMAGE="$(tr -d '[:space:]' < "$ROOT_DIR/tools/idf-image.txt")"
+CCACHE_DIR="${DKS_CCACHE_DIR:-$HOME/.cache/dks-idf-ccache}"
+mkdir -p "$CCACHE_DIR"
 
 VARIANT="${DKS_VARIANT:-p4-eth}"
 CLEAN=0
@@ -188,9 +190,14 @@ build_one() {
         -u "$(id -u):$(id -g)" \
         --tmpfs /opt/esp/root_managed_components:rw,mode=1777 \
         -e HOME=/tmp \
+        -e IDF_CCACHE_ENABLE=1 \
+        -e CCACHE_DIR=/ccache \
+        -e CCACHE_BASEDIR=/project \
+        -e CCACHE_NOHASHDIR=1 \
         -e DKS_VARIANT="$v" \
         -e DKS_BENCH="${DKS_BENCH:-0}" \
         -v "$ROOT_DIR:/project" \
+        -v "$CCACHE_DIR:/ccache" \
         -w /project \
         "$IMAGE" \
         idf.py -B "$rel_bdir" build 2>&1 | tee "$log_file"

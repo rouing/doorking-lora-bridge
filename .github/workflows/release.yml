@@ -17,6 +17,23 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Cache ESP-IDF ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/dks-idf-ccache
+          key: dks-idf-ccache-${{ hashFiles('tools/idf-image.txt', 'dependencies.lock.*', 'sdkconfig.defaults*') }}-${{ github.sha }}
+          restore-keys: |
+            dks-idf-ccache-${{ hashFiles('tools/idf-image.txt', 'dependencies.lock.*', 'sdkconfig.defaults*') }}-
+            dks-idf-ccache-
+
+      - name: Cache ESP32-C6 coprocessor binary
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/c6-cp/c6_cp_fw.bin
+            build/c6-cp/.c6_cp.stamp
+          key: dks-c6-cp-${{ hashFiles('tools/idf-image.txt', 'dependencies.lock.p4-wifi6', 'tools/build-c6-cp.sh') }}
+
       - name: Build and package multi-variant release (p4-eth, p4-wifi6, p4-nano)
         run: ./tools/release.sh
 
