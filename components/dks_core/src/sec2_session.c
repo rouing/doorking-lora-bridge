@@ -464,6 +464,10 @@ dks_sec2_decision_t dks_sec2_eval_request(
         return d;
     }
 
+    if (msg_type != DKS_SEC2_MSG_APP_CMD) {
+        return d;
+    }
+
     /* DKS_SEC2_MSG_APP_CMD */
     if (inst->state != DKS_SEC2_STATE_AUTHENTICATED ||
         !cookie_present ||
@@ -607,120 +611,4 @@ const dks_sec2_cred_slot_t *dks_sec2_get_active_cred(
         return NULL;
     }
     return &mgr->instances[transport].active_cred;
-}
-
-static bool pb_read_varint(const uint8_t *buf, size_t len, size_t *pos, uint64_t *out)
-{
-    uint64_t v = 0;
-    unsigned shift = 0;
-    while (*pos < len && shift < 64U) {
-        uint8_t b = buf[(*pos)++];
-        v |= (uint64_t)(b & 0x7FU) << shift;
-        if ((b & 0x80U) == 0U) {
-            *out = v;
-            return true;
-        }
-        shift += 7U;
-    }
-    return false;
-}
-
-/* Skip one field body of wire type 0 (varint), 1 (64-bit), 2 (len-delimited) or 5 (32-bit). */
-static bool pb_skip_field(const uint8_t *buf, size_t len, size_t *pos, uint32_t wire_type)
-{
-    uint64_t v = 0;
-    switch (wire_type) {
-    case 0:
-        return pb_read_varint(buf, len, pos, &v);
-    case 1:
-        if (len - *pos < 8U) {
-            return false;
-        }
-        *pos += 8U;
-        return true;
-    case 2:
-        if (!pb_read_varint(buf, len, pos, &v) || v > (uint64_t)(len - *pos)) {
-            return false;
-        }
-        *pos += (size_t)v;
-        return true;
-    case 5:
-        if (len - *pos < 4U) {
-            return false;
-        }
-        *pos += 4U;
-        return true;
-    default:
-        return false;
-    }
-}
-
-bool dks_sec2_classify_session_msg(const uint8_t *buf, size_t len, dks_sec2_msg_type_t *out_type)
-{
-    if (!buf || !out_type) {
-        return false;
-    }
-    size_t pos = 0U;
-    const uint8_t *s2 = NULL;
-    size_t s2_len = 0U;
-
-    while (pos < len) {
-        uint64_t tag = 0U;
-        if (!pb_read_varint(buf, len, &pos, &tag)) {
-            return false;
-        }
-        uint32_t field = (uint32_t)(tag >> 3);
-        uint32_t wt = (uint32_t)(tag & 0x07U);
-        if (field == 12U && wt == 2U) {
-            uint64_t flen = 0U;
-            if (!pb_read_varint(buf, len, &pos, &flen) || flen > (uint64_t)(len - pos)) {
-                return false;
-            }
-            s2 = buf + pos;
-            s2_len = (size_t)flen;
-            pos += s2_len;
-        } else if (!pb_skip_field(buf, len, &pos, wt)) {
-            return false;
-        }
-    }
-    if (!s2) {
-        return false;
-    }
-
-    size_t sp = 0U;
-    uint64_t msg_val = 0U;
-    bool has_sc0 = false;
-    bool has_sc1 = false;
-    while (sp < s2_len) {
-        uint64_t tag = 0U;
-        if (!pb_read_varint(s2, s2_len, &sp, &tag)) {
-            return false;
-        }
-        uint32_t field = (uint32_t)(tag >> 3);
-        uint32_t wt = (uint32_t)(tag & 0x07U);
-        if (field == 1U && wt == 0U) {
-            if (!pb_read_varint(s2, s2_len, &sp, &msg_val)) {
-                return false;
-            }
-            continue;
-        }
-        if (field == 20U && wt == 2U) {
-            has_sc0 = true;
-        } else if (field == 22U && wt == 2U) {
-            has_sc1 = true;
-        }
-        if (!pb_skip_field(s2, s2_len, &sp, wt)) {
-            return false;
-        }
-    }
-
-    if (msg_val == 0U && has_sc0) {
-        *out_type = DKS_SEC2_MSG_CMD0;
-        return true;
-    }
-    if (msg_val == 2U && has_sc1) {
-        *out_type = DKS_SEC2_MSG_CMD1;
-        return true;
-    }
-    return false;
 }

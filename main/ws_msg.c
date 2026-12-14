@@ -28,6 +28,7 @@
 #include "esp_timer.h"
 #include "device_identity.h"
 #include "mbedtls/base64.h"
+#include "net_watchdog.h"
 #include "ota_mgr.h"
 #include "psa/crypto.h"
 #include "prov_mgr.h"
@@ -884,6 +885,7 @@ void handle_control_json(const char *json_str)
 
         (void)config_store_commit_trial();
         prov_mgr_on_ws_welcome();
+        net_watchdog_note_healthy();
 
         if (has_ping_sec) {
             ESP_LOGI(TAG, "Received welcome; bridge authenticated (state=%s, pingSec=%" PRIu32 ")",
@@ -1023,6 +1025,14 @@ void handle_control_json(const char *json_str)
                 ESP_LOGI(TAG, "Session close requested (draining TX buffer before ack)");
             }
         }
+    } else if (strcmp(msg_type, "ota_request_ack") == 0) {
+        const cJSON *ok_item = cJSON_GetObjectItemCaseSensitive(root, "ok");
+        const cJSON *ver_item = cJSON_GetObjectItemCaseSensitive(root, "version");
+        const cJSON *err_item = cJSON_GetObjectItemCaseSensitive(root, "error");
+        ws_link_on_ota_request_ack(
+            cJSON_IsTrue(ok_item),
+            (cJSON_IsString(ver_item) && ver_item->valuestring) ? ver_item->valuestring : NULL,
+            (cJSON_IsString(err_item) && err_item->valuestring) ? err_item->valuestring : NULL);
     } else if (strcmp(msg_type, "admin") == 0) {
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
         bool is_registered = (s_server_state == BRIDGE_SERVER_STATE_UNASSIGNED ||

@@ -34,6 +34,7 @@ typedef enum {
     DKS_SEC2_MSG_CMD0 = 0,
     DKS_SEC2_MSG_CMD1,
     DKS_SEC2_MSG_APP_CMD,
+    DKS_SEC2_MSG_INVALID,
 } dks_sec2_msg_type_t;
 
 typedef enum {
@@ -179,12 +180,6 @@ void dks_sec2_close_session(dks_sec2_mgr_t *mgr, dks_sec2_transport_t transport)
 const dks_sec2_cred_slot_t *dks_sec2_get_active_cred(
     const dks_sec2_mgr_t *mgr,
     dks_sec2_transport_t transport);
-
-/* Classify a Protocomm Security 2 SessionData protobuf message (CMD0 vs CMD1). */
-bool dks_sec2_classify_session_msg(
-    const uint8_t *buf,
-    size_t len,
-    dks_sec2_msg_type_t *out_type);
 
 #ifdef __cplusplus
 }

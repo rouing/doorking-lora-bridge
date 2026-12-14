@@ -76,6 +76,14 @@ void config_store_defaults(bridge_config_t *cfg)
     strncpy(cfg->eth_netmask, CONFIG_DEFAULT_ETH_NETMASK, sizeof(cfg->eth_netmask) - 1);
     cfg->eth_gateway[0] = '\0';
     cfg->eth_dns[0] = '\0';
+    cfg->dns_primary[0] = '\0';
+    cfg->dns_backup[0] = '\0';
+    cfg->eth_phy_mode = 0;
+    cfg->syslog_enabled = false;
+    cfg->syslog_host[0] = '\0';
+    cfg->syslog_port = 514;
+    cfg->net_wdt_enabled = true;
+    cfg->net_wdt_timeout_s = 600;
     strncpy(cfg->server_url, CONFIG_DKS_DEFAULT_SERVER_URL, sizeof(cfg->server_url) - 1);
     cfg->server_url[sizeof(cfg->server_url) - 1] = '\0';
     cfg->ntp_server[0] = '\0';
@@ -163,6 +171,26 @@ bool config_store_validate(const bridge_config_t *cfg)
     if (cfg->mdns_hostname[0] != '\0' && !dks_hostname_valid(cfg->mdns_hostname)) {
         return false;
     }
+    if (cfg->dns_primary[0] != '\0' && !dks_ipv4_parse(cfg->dns_primary, NULL)) {
+        return false;
+    }
+    if (cfg->dns_backup[0] != '\0' &&
+        (cfg->dns_primary[0] == '\0' || !dks_ipv4_parse(cfg->dns_backup, NULL))) {
+        return false;
+    }
+    if (cfg->eth_phy_mode > 4U) {
+        return false;
+    }
+    if (strnlen(cfg->syslog_host, sizeof(cfg->syslog_host)) >= sizeof(cfg->syslog_host) ||
+        (cfg->syslog_host[0] != '\0' && !is_valid_ntp_server(cfg->syslog_host))) {
+        return false;
+    }
+    if (cfg->syslog_enabled && (cfg->syslog_host[0] == '\0' || cfg->syslog_port == 0U)) {
+        return false;
+    }
+    if (cfg->net_wdt_timeout_s != 0U && (cfg->net_wdt_timeout_s < 120U || cfg->net_wdt_timeout_s > 3600U)) {
+        return false;
+    }
     if (!is_valid_ntp_server(cfg->ntp_server)) {
         return false;
     }
@@ -226,6 +254,29 @@ esp_err_t config_store_load(void)
     read_nvs_str(h, "eth_mask", loaded.eth_netmask, sizeof(loaded.eth_netmask));
     read_nvs_str(h, "eth_gw", loaded.eth_gateway, sizeof(loaded.eth_gateway));
     read_nvs_str(h, "eth_dns", loaded.eth_dns, sizeof(loaded.eth_dns));
+    read_nvs_str(h, "dns1", loaded.dns_primary, sizeof(loaded.dns_primary));
+    read_nvs_str(h, "dns2", loaded.dns_backup, sizeof(loaded.dns_backup));
+    {
+        uint8_t v8 = 0;
+        if (nvs_get_u8(h, "eth_phy", &v8) == ESP_OK && v8 <= 4U) {
+            loaded.eth_phy_mode = v8;
+        }
+        if (nvs_get_u8(h, "sys_en", &v8) == ESP_OK) {
+            loaded.syslog_enabled = (v8 != 0);
+        }
+        read_nvs_str(h, "sys_host", loaded.syslog_host, sizeof(loaded.syslog_host));
+        uint16_t v16 = 0;
+        if (nvs_get_u16(h, "sys_port", &v16) == ESP_OK && v16 != 0U) {
+            loaded.syslog_port = v16;
+        }
+        if (nvs_get_u8(h, "nwdt_en", &v8) == ESP_OK) {
+            loaded.net_wdt_enabled = (v8 != 0);
+        }
+        uint32_t v32 = 0;
+        if (nvs_get_u32(h, "nwdt_s", &v32) == ESP_OK && v32 >= 120U && v32 <= 3600U) {
+            loaded.net_wdt_timeout_s = v32;
+        }
+    }
 
     read_nvs_str(h, "server_url", loaded.server_url, sizeof(loaded.server_url));
     read_nvs_str(h, "ntp_srv", loaded.ntp_server, sizeof(loaded.ntp_server));
@@ -363,6 +414,14 @@ static esp_err_t write_cfg_keys(nvs_handle_t h, const bridge_config_t *cfg)
         (err = nvs_set_str(h, "eth_mask", cfg->eth_netmask)) != ESP_OK ||
         (err = nvs_set_str(h, "eth_gw", cfg->eth_gateway)) != ESP_OK ||
         (err = nvs_set_str(h, "eth_dns", cfg->eth_dns)) != ESP_OK ||
+        (err = nvs_set_str(h, "dns1", cfg->dns_primary)) != ESP_OK ||
+        (err = nvs_set_str(h, "dns2", cfg->dns_backup)) != ESP_OK ||
+        (err = nvs_set_u8(h, "eth_phy", cfg->eth_phy_mode)) != ESP_OK ||
+        (err = nvs_set_u8(h, "sys_en", cfg->syslog_enabled ? 1 : 0)) != ESP_OK ||
+        (err = nvs_set_str(h, "sys_host", cfg->syslog_host)) != ESP_OK ||
+        (err = nvs_set_u16(h, "sys_port", cfg->syslog_port)) != ESP_OK ||
+        (err = nvs_set_u8(h, "nwdt_en", cfg->net_wdt_enabled ? 1 : 0)) != ESP_OK ||
+        (err = nvs_set_u32(h, "nwdt_s", cfg->net_wdt_timeout_s)) != ESP_OK ||
         (err = nvs_set_str(h, "server_url", cfg->server_url)) != ESP_OK ||
         (err = nvs_set_str(h, "ntp_srv", cfg->ntp_server)) != ESP_OK ||
         (err = nvs_set_u8(h, "ntp_en", cfg->ntp_enabled ? 1 : 0)) != ESP_OK ||

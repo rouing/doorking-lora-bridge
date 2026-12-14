@@ -33,6 +33,15 @@ bool clock_trust_on_welcome(int64_t server_time_s);
 void clock_trust_on_disconnect(void);
 void clock_trust_get_status(bool *floor_set, int64_t *last_server_time_at);
 
+/** Clock source label: "build", "floor", "ntp", "server", or "manual". */
+const char *clock_trust_get_source(void);
+
+/**
+ * Manually set UTC. Refuses epoch_s below the clock floor
+ * (max(build epoch, persisted floor)) with ESP_ERR_INVALID_ARG.
+ */
+esp_err_t clock_trust_set_manual_utc(int64_t epoch_s);
+
 #ifdef __cplusplus
 }
 #endif

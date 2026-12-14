@@ -125,6 +125,7 @@ void ws_msg_drop_pending_credit(void);
 void report_data_loss(bridge_err_kind_t kind, uint64_t lost_bytes);
 void handle_control_json(const char *json_str);
 void ws_msg_on_connected(void);
+void ws_link_on_ota_request_ack(bool ok, const char *version, const char *error);
 void ws_msg_claim_init(void);
 
 #ifdef __cplusplus

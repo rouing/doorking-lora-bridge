@@ -41,6 +41,9 @@ bool sec2_mgr_is_session_active(dks_sec2_transport_t transport);
 uint32_t sec2_mgr_get_session_cookie(dks_sec2_transport_t transport);
 void sec2_mgr_close_transport_session(dks_sec2_transport_t transport);
 
+/* Classify a Protocomm Security 2 SessionData protobuf payload (CMD0 vs CMD1). */
+dks_sec2_msg_type_t sec2_mgr_classify_session_msg(const uint8_t *buf, size_t len);
+
 /* Called from the Security 2 command endpoint: end the session after the current reply is sent. */
 void sec2_mgr_request_logout(dks_sec2_transport_t transport);
 

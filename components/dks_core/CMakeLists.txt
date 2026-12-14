@@ -21,7 +21,6 @@ idf_component_register(
         "src/at_grammar.c"
         "src/at_txn.c"
         "src/radio_state.c"
-        "src/console_parse.c"
         "src/console_menu.c"
         "src/clock_floor.c"
         "src/admin_req.c"
@@ -31,6 +30,7 @@ idf_component_register(
         "src/bt_policy.c"
         "src/ota_policy.c"
         "src/usb_serial.c"
+        "src/syslog_fmt.c"
     INCLUDE_DIRS "include"
 )
 

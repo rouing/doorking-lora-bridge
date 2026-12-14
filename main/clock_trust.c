@@ -34,6 +34,7 @@ static bool s_sntp_started = false;
 static bool s_sntp_synced = false;
 static bool s_ntp_enabled = true;
 static uint32_t s_sync_count = 0;
+static char s_clock_source[12] = "build";
 static int64_t s_last_sync_uptime_s = 0;
 static char s_configured_server[65] = "pool.ntp.org";
 
@@ -176,6 +177,7 @@ void clock_trust_boot(void)
     s_last_leaf_not_after = 0;
     s_last_server_time_at = 0;
     s_floor_set = (saved > 0);
+    strlcpy(s_clock_source, (saved > 0) ? "floor" : "build", sizeof(s_clock_source));
     s_sntp_synced = false;
     s_sync_count = 0;
     s_last_sync_uptime_s = 0;
@@ -220,6 +222,7 @@ static void sntp_sync_cb(struct timeval *tv)
 
     portENTER_CRITICAL(&s_lock);
     s_sntp_synced = true;
+    strlcpy(s_clock_source, "ntp", sizeof(s_clock_source));
     s_sync_count++;
     s_last_sync_uptime_s = esp_timer_get_time() / 1000000LL;
     portEXIT_CRITICAL(&s_lock);
@@ -409,6 +412,9 @@ bool clock_trust_on_welcome(int64_t server_time_s)
         };
         if (settimeofday(&tv, NULL) == 0) {
             synced = true;
+            portENTER_CRITICAL(&s_lock);
+            strlcpy(s_clock_source, "server", sizeof(s_clock_source));
+            portEXIT_CRITICAL(&s_lock);
             ESP_LOGI(TAG, "System clock stepped to %" PRId64 " (leaf_not_after=%" PRId64 ")",
                      act.new_clock_s, leaf_not_after);
         } else {
@@ -466,4 +472,37 @@ void clock_trust_get_status(bool *floor_set, int64_t *last_server_time_at)
         *last_server_time_at = s_last_server_time_at;
     }
     portEXIT_CRITICAL(&s_lock);
+}
+
+const char *clock_trust_get_source(void)
+{
+    static char snap[sizeof(s_clock_source)];
+    portENTER_CRITICAL(&s_lock);
+    memcpy(snap, s_clock_source, sizeof(snap));
+    portEXIT_CRITICAL(&s_lock);
+    return snap;
+}
+
+esp_err_t clock_trust_set_manual_utc(int64_t epoch_s)
+{
+    portENTER_CRITICAL(&s_lock);
+    int64_t saved_floor = s_state.saved_floor;
+    portEXIT_CRITICAL(&s_lock);
+
+    int64_t floor_s = dks_clock_at_boot((int64_t)DKS_BUILD_EPOCH, saved_floor);
+    if (epoch_s < floor_s) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    struct timeval tv = {
+        .tv_sec = (time_t)epoch_s,
+        .tv_usec = 0,
+    };
+    if (settimeofday(&tv, NULL) != 0) {
+        return ESP_FAIL;
+    }
+    portENTER_CRITICAL(&s_lock);
+    strlcpy(s_clock_source, "manual", sizeof(s_clock_source));
+    portEXIT_CRITICAL(&s_lock);
+    ESP_LOGI(TAG, "Clock manually set to %" PRId64, epoch_s);
+    return ESP_OK;
 }

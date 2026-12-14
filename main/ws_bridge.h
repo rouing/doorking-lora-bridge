@@ -62,6 +62,16 @@ esp_err_t ws_bridge_send_ota_result(
     const char *error,
     bool restarting);
 
+/**
+ * Ask the server to start an OTA update ("latest" or an explicit version).
+ * Sends {"type":"ota_request","version":...} on the authenticated WebSocket and
+ * waits up to 5 s for "ota_request_ack".
+ * @param msg_out Receives a human-readable result: "OTA update to vX.Y.Z started..."
+ *                on success, or an error string (e.g. "busy", "not_connected").
+ * @return ESP_OK if the server accepted the request.
+ */
+esp_err_t ws_bridge_request_ota(const char *version, char *msg_out, size_t msg_cap);
+
 /* RTC_NOINIT_ATTR persisted backoff & button state (AD-23) */
 void ws_bridge_flush_rtc_state(void);
 void ws_bridge_clear_rtc_backoff(void);

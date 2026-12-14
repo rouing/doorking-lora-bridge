@@ -413,8 +413,8 @@ static esp_err_t handle_post_sec2_session(httpd_req_t *req)
         return ESP_OK;
     }
 
-    dks_sec2_msg_type_t msg_type = DKS_SEC2_MSG_CMD0;
-    if (!dks_sec2_classify_session_msg(body, body_len, &msg_type)) {
+    dks_sec2_msg_type_t msg_type = sec2_mgr_classify_session_msg(body, body_len);
+    if (msg_type == DKS_SEC2_MSG_INVALID) {
         free(body);
         return send_json_error(req, "400 Bad Request", "sec2_invalid_payload");
     }

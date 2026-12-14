@@ -18,6 +18,9 @@ set(MAIN_SRCS
     "restart_gate.c"
     "diag.c"
     "clock_trust.c"
+    "net_diag.c"
+    "syslog_sink.c"
+    "net_watchdog.c"
 )
 
 if(CONFIG_DKS_EXT_LED_GPIO GREATER_EQUAL 0)
@@ -28,6 +31,7 @@ if(CONFIG_DKS_ENABLE_WIRELESS)
     list(APPEND MAIN_SRCS
         "wifi_mgr.c"
         "prov_ble.c"
+        "wifi_eap.c"
     )
 endif()
 

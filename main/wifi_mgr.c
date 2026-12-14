@@ -9,6 +9,7 @@
 #include "esp_wifi.h"
 #include "mbedtls/platform_util.h"
 #include "eth_mgr.h"
+#include "wifi_eap.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include "freertos/semphr.h"
@@ -41,6 +42,24 @@ static void copy_str_field(uint8_t *dst, size_t dst_size, const char *src)
     memcpy(dst, src, len);
 }
 
+#if CONFIG_DKS_ENABLE_WIRELESS
+/* Apply saved WPA2/WPA3-Enterprise (EAP) settings, then connect. */
+static esp_err_t wifi_connect_sta(void)
+{
+    esp_err_t eap_err = wifi_eap_apply_to_sta();
+    if (eap_err != ESP_OK && eap_err != ESP_ERR_NOT_FOUND) {
+        ESP_LOGW(TAG, "wifi_eap_apply_to_sta failed: %s", esp_err_to_name(eap_err));
+        return eap_err;
+    }
+    return esp_wifi_connect();
+}
+#else
+static esp_err_t wifi_connect_sta(void)
+{
+    return esp_wifi_connect();
+}
+#endif
+
 static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data)
 {
     (void)arg;
@@ -50,7 +69,16 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
         case WIFI_EVENT_STA_START:
             if (s_has_sta_creds) {
                 ESP_LOGI(TAG, "STA started, connecting...");
-                esp_wifi_connect();
+                wifi_connect_sta();
+            }
+            break;
+
+        case WIFI_EVENT_STA_CONNECTED:
+            if (s_sta_netif != NULL) {
+                esp_err_t ll_err = esp_netif_create_ip6_linklocal(s_sta_netif);
+                if (ll_err != ESP_OK) {
+                    ESP_LOGW(TAG, "create_ip6_linklocal failed: %s", esp_err_to_name(ll_err));
+                }
             }
             break;
 
@@ -67,7 +95,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
             xEventGroupSetBits(s_wifi_events, BIT_STA_DISCONNECTED);
             ESP_LOGW(TAG, "STA disconnected (reason=%u)", reason);
             if (s_has_sta_creds && s_initial_phase) {
-                esp_wifi_connect();
+                wifi_connect_sta();
             }
             break;
         }
@@ -85,6 +113,12 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
         s_status.connected = true;
         esp_ip4addr_ntoa(&event->ip_info.ip, s_status.ip_str, sizeof(s_status.ip_str));
         xSemaphoreGive(s_status_mutex);
+
+        bridge_config_t cfg;
+        config_store_get(&cfg);
+        if (cfg.dns_primary[0] != '\0') {
+            wifi_mgr_apply_dns(&cfg);
+        }
 
         ESP_LOGI(TAG, "STA got IP: %s", s_status.ip_str);
         xEventGroupSetBits(s_wifi_events, BIT_STA_GOT_IP);
@@ -106,7 +140,7 @@ static void reconnect_timer_cb(void *arg)
 
     if (!connected) {
         ESP_LOGI(TAG, "Background STA reconnect attempt...");
-        esp_wifi_connect();
+        wifi_connect_sta();
     }
 }
 
@@ -349,7 +383,7 @@ static void restore_prev_sta(const wifi_config_t *prev_cfg,
     s_status.sta_ssid[sizeof(s_status.sta_ssid) - 1] = '\0';
     xSemaphoreGive(s_status_mutex);
     if (prev_has_creds) {
-        (void)esp_wifi_connect();
+        (void)wifi_connect_sta();
     }
 }
 
@@ -386,7 +420,7 @@ void wifi_mgr_restore_from_config(const bridge_config_t *cfg)
     xSemaphoreGive(s_status_mutex);
 
     if (has_creds) {
-        (void)esp_wifi_connect();
+        (void)wifi_connect_sta();
     }
 }
 
@@ -472,7 +506,7 @@ static esp_err_t try_join_impl(const char *ssid, const char *pass, uint32_t time
     xSemaphoreGive(s_status_mutex);
 
     xEventGroupClearBits(s_wifi_events, BIT_STA_GOT_IP | BIT_STA_DISCONNECTED);
-    err = esp_wifi_connect();
+    err = wifi_connect_sta();
     if (err != ESP_OK) {
         if (reason_out) {
             *reason_out = "connect_failed";
@@ -539,4 +573,34 @@ esp_err_t wifi_mgr_try_join(const char *ssid, const char *pass, uint32_t timeout
     esp_err_t err = try_join_impl(ssid, pass, timeout_ms, reason_out, &prev_cfg);
     mbedtls_platform_zeroize(&prev_cfg, sizeof(prev_cfg));
     return err;
+}
+
+void wifi_mgr_apply_dns(const bridge_config_t *cfg)
+{
+    if (!s_sta_netif || !cfg || cfg->dns_primary[0] == '\0') {
+        return;
+    }
+    esp_netif_dns_info_t dns_info = {0};
+    if (esp_netif_str_to_ip4(cfg->dns_primary, &dns_info.ip.u_addr.ip4) == ESP_OK) {
+        dns_info.ip.type = ESP_IPADDR_TYPE_V4;
+        esp_err_t err = esp_netif_set_dns_info(s_sta_netif, ESP_NETIF_DNS_MAIN, &dns_info);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "esp_netif_set_dns_info(MAIN) failed: %s", esp_err_to_name(err));
+        }
+    }
+    if (cfg->dns_backup[0] != '\0') {
+        esp_netif_dns_info_t dns2 = {0};
+        if (esp_netif_str_to_ip4(cfg->dns_backup, &dns2.ip.u_addr.ip4) == ESP_OK) {
+            dns2.ip.type = ESP_IPADDR_TYPE_V4;
+            esp_err_t err = esp_netif_set_dns_info(s_sta_netif, ESP_NETIF_DNS_BACKUP, &dns2);
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "esp_netif_set_dns_info(BACKUP) failed: %s", esp_err_to_name(err));
+            }
+        }
+    }
+}
+
+esp_netif_t *wifi_mgr_get_netif(void)
+{
+    return s_sta_netif;
 }

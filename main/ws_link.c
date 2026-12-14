@@ -26,6 +26,7 @@
 #include "esp_timer.h"
 #include "eth_mgr.h"
 #include "freertos/task.h"
+#include "net_watchdog.h"
 #include "prov_mgr.h"
 #include "radio_txn.h"
 #include "restart_gate.h"
@@ -135,6 +136,158 @@ void ws_link_get_active_link(bool *is_wifi_out, int *wifi_rssi_out)
     if (wifi_rssi_out) {
         *wifi_rssi_out = (int)wifi.rssi;
     }
+}
+
+/* Feed the bounded network watchdog from supervisor wait points (rate-limited to 1 s). */
+static void ws_link_net_wdt_tick(void)
+{
+    static int64_t s_last_tick_us = 0;
+    int64_t now_us = esp_timer_get_time();
+    if (s_last_tick_us != 0 && (now_us - s_last_tick_us) < 1000000LL) {
+        return;
+    }
+    s_last_tick_us = now_us;
+
+    eth_status_t eth;
+    wifi_status_t wifi;
+    eth_mgr_get_status(&eth);
+    wifi_mgr_get_status(&wifi);
+
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    bool ws_ok = s_connected && s_authenticated;
+    xSemaphoreGive(s_state_mutex);
+
+    net_watchdog_tick(eth.link_up || wifi.connected,
+                      eth.has_ip || wifi.connected,
+                      ws_ok,
+                      s_server_url[0] != '\0' && config_store_is_host_allowed(s_server_url));
+}
+
+/* ---- OTA request / ack rendezvous (console `ota update`) ---- */
+static SemaphoreHandle_t s_ota_req_mutex = NULL;
+static SemaphoreHandle_t s_ota_ack_sem = NULL;
+static portMUX_TYPE s_ota_req_lock = portMUX_INITIALIZER_UNLOCKED;
+static bool s_ota_ack_pending = false;
+static bool s_ota_ack_ok = false;
+static char s_ota_ack_version[33];
+static char s_ota_ack_error[33];
+
+void ws_link_on_ota_request_ack(bool ok, const char *version, const char *error)
+{
+    portENTER_CRITICAL(&s_ota_req_lock);
+    bool pending = s_ota_ack_pending;
+    if (pending) {
+        s_ota_ack_ok = ok;
+        snprintf(s_ota_ack_version, sizeof(s_ota_ack_version), "%s", version ? version : "");
+        snprintf(s_ota_ack_error, sizeof(s_ota_ack_error), "%s", error ? error : "");
+    }
+    portEXIT_CRITICAL(&s_ota_req_lock);
+    if (pending) {
+        (void)xSemaphoreGive(s_ota_ack_sem);
+    }
+}
+
+static bool ota_version_arg_valid(const char *v)
+{
+    size_t n = v ? strlen(v) : 0U;
+    if (n == 0U || n > 32U) {
+        return false;
+    }
+    for (size_t i = 0; i < n; i++) {
+        char c = v[i];
+        bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                  c == '.' || c == '-' || c == '_' || c == '+';
+        if (!ok) {
+            return false;
+        }
+    }
+    return true;
+}
+
+esp_err_t ws_bridge_request_ota(const char *version, char *msg_out, size_t msg_cap)
+{
+    char local[96];
+    char *out = (msg_out && msg_cap > 0U) ? msg_out : local;
+    size_t cap = (msg_out && msg_cap > 0U) ? msg_cap : sizeof(local);
+    out[0] = '\0';
+
+    if (!ota_version_arg_valid(version)) {
+        snprintf(out, cap, "invalid version (use 'latest' or e.g. 1.15.0)");
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    if (s_ota_req_mutex == NULL || s_ota_ack_sem == NULL) {
+        snprintf(out, cap, "out_of_memory");
+        return ESP_ERR_NO_MEM;
+    }
+    if (xSemaphoreTake(s_ota_req_mutex, 0) != pdTRUE) {
+        snprintf(out, cap, "busy (another OTA request is in flight)");
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    esp_err_t ret = ESP_FAIL;
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    bool ready = s_connected && s_authenticated;
+    xSemaphoreGive(s_state_mutex);
+    if (!ready) {
+        snprintf(out, cap, "not connected to server (no authenticated WebSocket)");
+        ret = ESP_ERR_INVALID_STATE;
+        goto done;
+    }
+
+    cJSON *root = cJSON_CreateObject();
+    if (root == NULL) {
+        snprintf(out, cap, "out_of_memory");
+        ret = ESP_ERR_NO_MEM;
+        goto done;
+    }
+    cJSON_AddStringToObject(root, "type", "ota_request");
+    cJSON_AddStringToObject(root, "version", version);
+
+    (void)xSemaphoreTake(s_ota_ack_sem, 0);
+    portENTER_CRITICAL(&s_ota_req_lock);
+    s_ota_ack_pending = true;
+    portEXIT_CRITICAL(&s_ota_req_lock);
+
+    bool queued = ws_msg_enqueue_cjson(DKS_TEXT_PRIO_4_TELEMETRY, root);
+    cJSON_Delete(root);
+    if (!queued) {
+        snprintf(out, cap, "failed to queue request");
+        ret = ESP_ERR_NO_MEM;
+    } else {
+        bool got = false;
+        for (int i = 0; i < 5 && !got; i++) {
+            (void)esp_task_wdt_reset();
+            got = (xSemaphoreTake(s_ota_ack_sem, pdMS_TO_TICKS(1000)) == pdTRUE);
+        }
+        if (!got) {
+            snprintf(out, cap, "timed out waiting for server acknowledgement (5 s)");
+            ret = ESP_ERR_TIMEOUT;
+        } else {
+            portENTER_CRITICAL(&s_ota_req_lock);
+            bool ok = s_ota_ack_ok;
+            char ver[sizeof(s_ota_ack_version)];
+            char err[sizeof(s_ota_ack_error)];
+            memcpy(ver, s_ota_ack_version, sizeof(ver));
+            memcpy(err, s_ota_ack_error, sizeof(err));
+            portEXIT_CRITICAL(&s_ota_req_lock);
+            if (ok) {
+                snprintf(out, cap, "OTA update to v%s started; bridge will download, flash, and restart",
+                         ver[0] ? ver : version);
+                ret = ESP_OK;
+            } else {
+                snprintf(out, cap, "server refused OTA request: %s", err[0] ? err : "unknown_error");
+                ret = ESP_FAIL;
+            }
+        }
+    }
+    portENTER_CRITICAL(&s_ota_req_lock);
+    s_ota_ack_pending = false;
+    portEXIT_CRITICAL(&s_ota_req_lock);
+
+done:
+    (void)xSemaphoreGive(s_ota_req_mutex);
+    return ret;
 }
 
 bool ws_link_is_network_up(void)
@@ -461,6 +614,7 @@ static void sleep_backoff(uint32_t delay_s, bool wdt_subscribed)
         if (wdt_subscribed) {
             (void)esp_task_wdt_reset();
         }
+        ws_link_net_wdt_tick();
         int64_t now_us = esp_timer_get_time();
         int64_t rem_us = end_us - now_us;
         if (rem_us <= 0) {
@@ -530,7 +684,8 @@ static void ws_supervisor_task(void *arg)
             if (wdt_subscribed) {
                 (void)esp_task_wdt_reset();
             }
-            vTaskDelay(pdMS_TO_TICKS(5000));
+            ws_link_net_wdt_tick();
+            vTaskDelay(pdMS_TO_TICKS(1000));
         }
     }
 
@@ -556,6 +711,7 @@ static void ws_supervisor_task(void *arg)
             if (wdt_subscribed) {
                 (void)esp_task_wdt_reset();
             }
+            ws_link_net_wdt_tick();
             vTaskDelay(pdMS_TO_TICKS(500));
         }
 
@@ -660,6 +816,7 @@ static void ws_supervisor_task(void *arg)
                 break;
             }
 
+            ws_link_net_wdt_tick();
             if (!ws_link_is_network_up()) {
                 ESP_LOGW(TAG, "Network down; dropping WebSocket connection");
                 break;
@@ -831,7 +988,9 @@ esp_err_t ws_bridge_init(const bridge_config_t *cfg)
     s_text_pacer_mutex = xSemaphoreCreateMutex();
     s_text_pacer_sem = xSemaphoreCreateBinary();
     s_flush_rx_done_sem = xSemaphoreCreateBinary();
-    if (!s_state_mutex || !s_ws_send_mutex || !s_rb_mutex || !s_rb_sem ||
+    s_ota_req_mutex = xSemaphoreCreateMutex();
+    s_ota_ack_sem = xSemaphoreCreateBinary();
+    if (!s_ota_req_mutex || !s_ota_ack_sem || !s_state_mutex || !s_ws_send_mutex || !s_rb_mutex || !s_rb_sem ||
         !s_conn_done_sem || !s_kick_sem || !s_text_pacer_mutex || !s_text_pacer_sem ||
         !s_flush_rx_done_sem) {
         return ESP_ERR_NO_MEM;

@@ -54,7 +54,6 @@ add_library(dks_core STATIC
     "${REPO_ROOT}/components/dks_core/src/at_grammar.c"
     "${REPO_ROOT}/components/dks_core/src/at_txn.c"
     "${REPO_ROOT}/components/dks_core/src/radio_state.c"
-    "${REPO_ROOT}/components/dks_core/src/console_parse.c"
     "${REPO_ROOT}/components/dks_core/src/console_menu.c"
     "${REPO_ROOT}/components/dks_core/src/clock_floor.c"
     "${REPO_ROOT}/components/dks_core/src/admin_req.c"
@@ -64,6 +63,7 @@ add_library(dks_core STATIC
     "${REPO_ROOT}/components/dks_core/src/bt_policy.c"
     "${REPO_ROOT}/components/dks_core/src/ota_policy.c"
     "${REPO_ROOT}/components/dks_core/src/usb_serial.c"
+    "${REPO_ROOT}/components/dks_core/src/syslog_fmt.c"
 )
 target_include_directories(dks_core PUBLIC "${REPO_ROOT}/components/dks_core/include")
 target_link_libraries(dks_core PUBLIC cjson)
@@ -91,7 +91,6 @@ add_executable(dks_host_tests
     test_at_grammar.c
     test_at_txn.c
     test_radio_state.c
-    test_console_parse.c
     test_console_menu.c
     test_clock_floor.c
     test_admin_req.c
@@ -101,6 +100,7 @@ add_executable(dks_host_tests
     test_bt_policy.c
     test_ota_policy.c
     test_usb_serial.c
+    test_syslog_fmt.c
     test_vectors.c
 )
 target_compile_definitions(dks_host_tests PRIVATE

@@ -294,8 +294,8 @@ static int gatt_ctrl_access_cb(uint16_t conn_handle, uint16_t attr_handle,
         reset_sec2_rx();
 
         if (ch == 0x01U) {
-            dks_sec2_msg_type_t mtype = DKS_SEC2_MSG_CMD0;
-            if (!dks_sec2_classify_session_msg(s_ble_sec2_rx_buf, payload_len, &mtype)) {
+            dks_sec2_msg_type_t mtype = sec2_mgr_classify_session_msg(s_ble_sec2_rx_buf, payload_len);
+            if (mtype == DKS_SEC2_MSG_INVALID) {
                 sec2_mgr_reply_t err_rep = { .http_status = 400, .error_code = "sec2_invalid_payload" };
                 send_sec2_channel_reply(0x01U, &err_rep);
                 return 0;

@@ -29,12 +29,14 @@
 #include "log_ring.h"
 #include "mbedtls/platform_util.h"
 #include "mdns.h"
+#include "net_watchdog.h"
 #include "nvs_flash.h"
 #include "ota_mgr.h"
 #include "prov_http.h"
 #include "prov_mgr.h"
 #include "radio_txn.h"
 #include "sec2_mgr.h"
+#include "syslog_sink.h"
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
 #include "prov_ble.h"
 #endif
@@ -433,6 +435,10 @@ void app_main(void)
     /* Initialize TCP/IP stack and default event loop once before eth_mgr / wifi_mgr */
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
+
+    syslog_sink_init();
+    syslog_sink_configure(cfg.syslog_enabled, cfg.syslog_host, cfg.syslog_port, cfg.hostname);
+    net_watchdog_init(cfg.net_wdt_enabled, cfg.net_wdt_timeout_s);
 
     esp_err_t err = eth_mgr_init(&cfg);
     if (err != ESP_OK) {

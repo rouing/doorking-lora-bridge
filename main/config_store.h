@@ -28,6 +28,14 @@ typedef struct {
     char eth_netmask[16];
     char eth_gateway[16];
     char eth_dns[16];
+    char dns_primary[16];
+    char dns_backup[16];
+    uint8_t eth_phy_mode; /* 0=auto 1=100full 2=100half 3=10full 4=10half */
+    bool syslog_enabled;
+    char syslog_host[65];
+    uint16_t syslog_port;
+    bool net_wdt_enabled;
+    uint32_t net_wdt_timeout_s;
     char server_url[CONFIG_SERVER_URL_MAX];
     char ntp_server[65];
     bool ntp_enabled;

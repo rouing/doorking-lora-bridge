@@ -32,6 +32,48 @@ static esp_eth_handle_t s_eth_handle = NULL;
 static esp_netif_t *s_eth_netif = NULL;
 static eth_status_t s_status;
 
+static uint8_t s_phy_mode = 0;
+
+static esp_err_t apply_phy_mode_stopped(esp_eth_handle_t h, uint8_t mode)
+{
+    bool autoneg = (mode == 0U);
+    esp_err_t err = esp_eth_ioctl(h, ETH_CMD_S_AUTONEGO, &autoneg);
+    if (err != ESP_OK || autoneg) {
+        return err;
+    }
+    eth_speed_t speed = (mode == 1U || mode == 2U) ? ETH_SPEED_100M : ETH_SPEED_10M;
+    eth_duplex_t duplex = (mode == 1U || mode == 3U) ? ETH_DUPLEX_FULL : ETH_DUPLEX_HALF;
+    err = esp_eth_ioctl(h, ETH_CMD_S_SPEED, &speed);
+    if (err != ESP_OK) {
+        return err;
+    }
+    return esp_eth_ioctl(h, ETH_CMD_S_DUPLEX_MODE, &duplex);
+}
+
+esp_err_t eth_mgr_set_phy_mode(uint8_t mode)
+{
+    if (mode > 4U) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!s_eth_handle) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    /* Link configuration is only allowed while the driver is stopped. */
+    (void)esp_eth_stop(s_eth_handle);
+    esp_err_t err = apply_phy_mode_stopped(s_eth_handle, mode);
+    esp_err_t start_err = esp_eth_start(s_eth_handle);
+    if (err == ESP_OK) {
+        s_phy_mode = mode;
+        err = start_err;
+    }
+    return err;
+}
+
+uint8_t eth_mgr_get_phy_mode(void)
+{
+    return s_phy_mode;
+}
+
 static void eth_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data)
 {
     (void)arg;
@@ -57,6 +99,12 @@ static void eth_event_handler(void *arg, esp_event_base_t event_base, int32_t ev
 
         ESP_LOGI(TAG, "Ethernet link UP (%u Mbps %s duplex)",
                  speed_mbps, full_duplex ? "full" : "half");
+        if (s_eth_netif != NULL) {
+            esp_err_t ll_err = esp_netif_create_ip6_linklocal(s_eth_netif);
+            if (ll_err != ESP_OK) {
+                ESP_LOGW(TAG, "create_ip6_linklocal failed: %s", esp_err_to_name(ll_err));
+            }
+        }
         break;
     }
 
@@ -91,6 +139,35 @@ static void eth_event_handler(void *arg, esp_event_base_t event_base, int32_t ev
     }
 }
 
+static void apply_dns_to_netif(esp_netif_t *netif, const bridge_config_t *cfg)
+{
+    if (!netif || !cfg) {
+        return;
+    }
+    const char *primary = (cfg->dns_primary[0] != '\0') ? cfg->dns_primary
+                                                        : (cfg->eth_use_static ? cfg->eth_dns : "");
+    if (primary[0] != '\0') {
+        esp_netif_dns_info_t dns_info = {0};
+        if (esp_netif_str_to_ip4(primary, &dns_info.ip.u_addr.ip4) == ESP_OK) {
+            dns_info.ip.type = ESP_IPADDR_TYPE_V4;
+            esp_err_t err = esp_netif_set_dns_info(netif, ESP_NETIF_DNS_MAIN, &dns_info);
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "esp_netif_set_dns_info(MAIN) failed: %s", esp_err_to_name(err));
+            }
+        }
+    }
+    if (cfg->dns_primary[0] != '\0' && cfg->dns_backup[0] != '\0') {
+        esp_netif_dns_info_t dns2 = {0};
+        if (esp_netif_str_to_ip4(cfg->dns_backup, &dns2.ip.u_addr.ip4) == ESP_OK) {
+            dns2.ip.type = ESP_IPADDR_TYPE_V4;
+            esp_err_t err = esp_netif_set_dns_info(netif, ESP_NETIF_DNS_BACKUP, &dns2);
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "esp_netif_set_dns_info(BACKUP) failed: %s", esp_err_to_name(err));
+            }
+        }
+    }
+}
+
 static void ip_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data)
 {
     (void)arg;
@@ -110,6 +187,12 @@ static void ip_event_handler(void *arg, esp_event_base_t event_base, int32_t eve
         strncpy(s_status.ip_str, ip_buf, sizeof(s_status.ip_str) - 1);
         s_status.ip_str[sizeof(s_status.ip_str) - 1] = '\0';
         xSemaphoreGive(s_status_mutex);
+
+        bridge_config_t cfg;
+        config_store_get(&cfg);
+        if (cfg.dns_primary[0] != '\0') {
+            apply_dns_to_netif(s_eth_netif, &cfg);
+        }
 
         ESP_LOGI(TAG, "Ethernet got IP: %s (mask %s, gw %s)", ip_buf, mask_buf, gw_buf);
     } else if (event_id == IP_EVENT_ETH_LOST_IP) {
@@ -148,16 +231,7 @@ static esp_err_t apply_static_ip(esp_netif_t *netif, const bridge_config_t *cfg)
         return err;
     }
 
-    if (cfg->eth_dns[0] != '\0') {
-        esp_netif_dns_info_t dns_info = {0};
-        if (esp_netif_str_to_ip4(cfg->eth_dns, &dns_info.ip.u_addr.ip4) == ESP_OK) {
-            dns_info.ip.type = ESP_IPADDR_TYPE_V4;
-            err = esp_netif_set_dns_info(netif, ESP_NETIF_DNS_MAIN, &dns_info);
-            if (err != ESP_OK) {
-                ESP_LOGW(TAG, "esp_netif_set_dns_info failed: %s", esp_err_to_name(err));
-            }
-        }
-    }
+    apply_dns_to_netif(netif, cfg);
 
     ESP_LOGI(TAG, "Configured Ethernet static IP: %s / %s gw=%s dns=%s",
              cfg->eth_ip, cfg->eth_netmask,
@@ -264,6 +338,18 @@ esp_err_t eth_mgr_init(const bridge_config_t *cfg)
         }
     }
 
+    if (cfg->eth_phy_mode != 0U) {
+        err = apply_phy_mode_stopped(s_eth_handle, cfg->eth_phy_mode);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "PHY mode %u apply failed (%s); using auto-negotiation",
+                     (unsigned)cfg->eth_phy_mode, esp_err_to_name(err));
+            bool autoneg = true;
+            (void)esp_eth_ioctl(s_eth_handle, ETH_CMD_S_AUTONEGO, &autoneg);
+        } else {
+            s_phy_mode = cfg->eth_phy_mode;
+        }
+    }
+
     err = esp_eth_start(s_eth_handle);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "esp_eth_start failed: %s", esp_err_to_name(err));
@@ -292,4 +378,14 @@ void eth_mgr_get_status(eth_status_t *out)
     xSemaphoreTake(s_status_mutex, portMAX_DELAY);
     *out = s_status;
     xSemaphoreGive(s_status_mutex);
+}
+
+void eth_mgr_apply_dns(const bridge_config_t *cfg)
+{
+    apply_dns_to_netif(s_eth_netif, cfg);
+}
+
+esp_netif_t *eth_mgr_get_netif(void)
+{
+    return s_eth_netif;
 }

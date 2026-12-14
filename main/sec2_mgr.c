@@ -13,6 +13,7 @@
 #include "protocomm.h"
 #include "protocomm_security2.h"
 #include "prov_mgr.h"
+#include "session.pb-c.h"
 
 static const char *TAG = "sec2_mgr";
 
@@ -277,6 +278,36 @@ void sec2_mgr_close_transport_session(dks_sec2_transport_t transport)
     close_protocomm_locked(transport);
     dks_sec2_close_session(&s_mgr, transport);
     xSemaphoreGive(s_mutex);
+}
+
+dks_sec2_msg_type_t sec2_mgr_classify_session_msg(const uint8_t *buf, size_t len)
+{
+    if (!buf || len == 0U) {
+        return DKS_SEC2_MSG_INVALID;
+    }
+
+    SessionData *sd = session_data__unpack(NULL, len, buf);
+    if (!sd) {
+        return DKS_SEC2_MSG_INVALID;
+    }
+
+    dks_sec2_msg_type_t res = DKS_SEC2_MSG_INVALID;
+    if (sd->sec_ver == SEC_SCHEME_VERSION__SecScheme2 &&
+        sd->proto_case == SESSION_DATA__PROTO_SEC2 &&
+        sd->sec2 != NULL) {
+        if (sd->sec2->msg == SEC2_MSG_TYPE__S2Session_Command0 &&
+            sd->sec2->payload_case == SEC2_PAYLOAD__PAYLOAD_SC0 &&
+            sd->sec2->sc0 != NULL) {
+            res = DKS_SEC2_MSG_CMD0;
+        } else if (sd->sec2->msg == SEC2_MSG_TYPE__S2Session_Command1 &&
+                   sd->sec2->payload_case == SEC2_PAYLOAD__PAYLOAD_SC1 &&
+                   sd->sec2->sc1 != NULL) {
+            res = DKS_SEC2_MSG_CMD1;
+        }
+    }
+
+    session_data__free_unpacked(sd, NULL);
+    return res;
 }
 
 void sec2_mgr_request_logout(dks_sec2_transport_t transport)

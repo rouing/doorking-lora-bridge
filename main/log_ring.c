@@ -5,6 +5,8 @@
 #include <stdio.h>
 #include <string.h>
 #include "dks_log_page.h"
+#include "dks_syslog_fmt.h"
+#include "syslog_sink.h"
 #include "driver/uart.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -76,6 +78,9 @@ static int log_ring_vprintf(const char *fmt, va_list args)
                 s_dropped_lines++;
                 portEXIT_CRITICAL(&s_drop_lock);
             }
+            /* Non-blocking, outside the ring lock; sink never logs. */
+            line[len] = '\0';
+            syslog_sink_enqueue(dks_syslog_severity_from_esp_line(line), line);
         }
     }
 
