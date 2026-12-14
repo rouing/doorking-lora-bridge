@@ -262,16 +262,24 @@ static void test_dc24_proto_messages(void)
     /* > 64 gates truncation */
     {
         char big[8192];
-        size_t pos = (size_t)snprintf(
+        size_t pos = 0U;
+        int n = snprintf(
             big, sizeof(big),
             "{\"type\":\"console_auth_result\",\"id\":10,\"status\":\"approved\",\"user\":\"bob\",\"gates\":[");
+        TEST_ASSERT_TRUE(n > 0 && (size_t)n < sizeof(big));
+        pos = (size_t)n;
         for (size_t i = 0U; i < 70U; i++) {
-            pos += (size_t)snprintf(
-                big + pos, sizeof(big) - pos,
+            size_t rem = sizeof(big) - pos;
+            n = snprintf(
+                big + pos, rem,
                 "%s{\"name\":\"G%zu\",\"phone\":\"555%04zu\",\"assigned\":false}",
                 (i > 0U) ? "," : "", i, i);
+            TEST_ASSERT_TRUE(n > 0 && (size_t)n < rem);
+            pos += (size_t)n;
         }
-        snprintf(big + pos, sizeof(big) - pos, "]}");
+        size_t rem = sizeof(big) - pos;
+        n = snprintf(big + pos, rem, "]}");
+        TEST_ASSERT_TRUE(n > 0 && (size_t)n < rem);
         TEST_ASSERT_TRUE(dks_proto_parse_console_auth_result(big, &res));
         TEST_ASSERT_EQUAL_UINT(64U, res.gate_count);
         TEST_ASSERT_EQUAL_UINT(70U, res.total_gates);

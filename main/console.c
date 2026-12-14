@@ -312,18 +312,21 @@ static void cmd_status(void)
     wifi_status_t wifi;
     wifi_mgr_get_status(&wifi);
     if (pos > 0 && (size_t)pos < sizeof(s_out_buf)) {
-        pos += snprintf(s_out_buf + pos, sizeof(s_out_buf) - (size_t)pos,
-                        "Wi-Fi:      %s (SSID=%s, IP=%s, RSSI=%d)\r\n",
-                        wifi.connected ? "connected" : "disconnected",
-                        wifi.sta_ssid[0] ? wifi.sta_ssid : "-",
-                        wifi.ip_str[0] ? wifi.ip_str : "-",
-                        (int)wifi.rssi);
+        size_t rem = sizeof(s_out_buf) - (size_t)pos;
+        int n = snprintf(s_out_buf + pos, rem,
+                         "Wi-Fi:      %s (SSID=%s, IP=%s, RSSI=%d)\r\n",
+                         wifi.connected ? "connected" : "disconnected",
+                         wifi.sta_ssid[0] ? wifi.sta_ssid : "-",
+                         wifi.ip_str[0] ? wifi.ip_str : "-",
+                         (int)wifi.rssi);
+        pos = (n < 0 || (size_t)n >= rem) ? (int)(sizeof(s_out_buf) - 1U) : (pos + n);
     }
 #endif
 
     if (pos > 0 && (size_t)pos < sizeof(s_out_buf)) {
-        pos += snprintf(
-            s_out_buf + pos, sizeof(s_out_buf) - (size_t)pos,
+        size_t rem = sizeof(s_out_buf) - (size_t)pos;
+        int n = snprintf(
+            s_out_buf + pos, rem,
             "Server:     %s (stage=%s, state=%s)\r\n"
             "Serial:     %s (%" PRIu32 " 8N1, VID:PID=%04X:%04X)\r\n"
             "Radio:      %s (profile: %s, update_mode=%s)\r\n"
@@ -342,6 +345,7 @@ static void cmd_status(void)
             (unsigned)heap.internal_free_bytes,
             (unsigned)heap.internal_min_free_bytes,
             log_ring_get_dropped_count());
+        pos = (n < 0 || (size_t)n >= rem) ? (int)(sizeof(s_out_buf) - 1U) : (pos + n);
     }
 
     if (has_crash && crash.has_crash && pos > 0 && (size_t)pos < sizeof(s_out_buf)) {
