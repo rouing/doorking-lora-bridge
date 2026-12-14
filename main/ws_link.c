@@ -10,6 +10,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include "bridge_proto.h"
+#include "clock_trust.h"
 #include "device_identity.h"
 #include "dks_backoff.h"
 #include "dks_backoff_persist.h"
@@ -17,7 +18,6 @@
 #include "dks_url_host.h"
 #include "esp_app_desc.h"
 #include "esp_attr.h"
-#include "esp_crt_bundle.h"
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_system.h"
@@ -328,6 +328,7 @@ static void ws_event_handler(void *handler_args, esp_event_base_t base, int32_t 
         if (tok != 0) {
             usb_serial_host_release(tok);
         }
+        clock_trust_on_disconnect();
         if (s_conn_done_sem) {
             xSemaphoreGive(s_conn_done_sem);
         }
@@ -601,7 +602,7 @@ static void ws_supervisor_task(void *arg)
             .uri = s_server_url,
             .headers = auth_header,
             .user_agent = user_agent,
-            .crt_bundle_attach = esp_crt_bundle_attach,
+            .crt_bundle_attach = dks_crt_bundle_attach,
             .disable_auto_reconnect = true,
             /* esp_websocket_client 1.8.0 propagates CLOSE/PING/PONG frames by default on its own transport. */
             .ping_interval_sec = BRIDGE_PING_INTERVAL_S,
@@ -783,6 +784,7 @@ static void ws_supervisor_task(void *arg)
         xSemaphoreGive(s_ws_send_mutex);
 
         watchdog_safe_destroy_client(client, wdt_subscribed);
+        clock_trust_on_disconnect();
 
         uint32_t delay_s = compute_reconnect_backoff_s(close_code, http_status, &exp_backoff_s);
         bool mandated = is_mandated_wait_code(close_code, http_status);

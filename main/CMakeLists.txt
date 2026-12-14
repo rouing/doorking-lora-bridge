@@ -14,6 +14,7 @@ set(MAIN_SRCS
     "prov_http.c"
     "restart_gate.c"
     "diag.c"
+    "clock_trust.c"
 )
 
 if(CONFIG_DKS_EXT_LED_GPIO GREATER_EQUAL 0)

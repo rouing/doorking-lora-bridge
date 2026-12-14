@@ -22,6 +22,7 @@ idf_component_register(
         "src/at_txn.c"
         "src/radio_state.c"
         "src/console_parse.c"
+        "src/clock_floor.c"
     INCLUDE_DIRS "include"
 )
 

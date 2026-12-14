@@ -4,6 +4,7 @@
 #include <string.h>
 #include "sdkconfig.h"
 #include "bridge_proto.h"
+#include "clock_trust.h"
 #include "config_store.h"
 #include "console.h"
 #include "device_identity.h"
@@ -429,6 +430,7 @@ void app_main(void)
     init_mdns(&cfg);
     radio_txn_init();
     ESP_ERROR_CHECK(usb_serial_host_init(&cfg));
+    clock_trust_boot();
     ESP_ERROR_CHECK(ws_bridge_init(&cfg));
     ESP_ERROR_CHECK(prov_mgr_init());
     ESP_ERROR_CHECK(console_init());

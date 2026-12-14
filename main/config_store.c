@@ -299,3 +299,32 @@ void config_store_get(bridge_config_t *out)
     *out = s_cfg;
     xSemaphoreGive(s_cfg_mutex);
 }
+
+int64_t config_store_get_clk_floor(void)
+{
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(CONFIG_NVS_NAMESPACE, NVS_READONLY, &h);
+    if (err != ESP_OK) {
+        return 0;
+    }
+    int64_t val = 0;
+    err = nvs_get_i64(h, "clk_floor", &val);
+    nvs_close(h);
+    return (err == ESP_OK) ? val : 0;
+}
+
+esp_err_t config_store_set_clk_floor(int64_t epoch_s)
+{
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(CONFIG_NVS_NAMESPACE, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "nvs_open(RW) for clk_floor failed: %s", esp_err_to_name(err));
+        return err;
+    }
+    err = nvs_set_i64(h, "clk_floor", epoch_s);
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    nvs_close(h);
+    return err;
+}

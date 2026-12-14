@@ -264,10 +264,13 @@ If `+++\r\n` is forwarded during a board session, the bridge reports `radio_comm
 - Opens only USB VID:PID `CONFIG_DKS_USB_VID`:`CONFIG_DKS_USB_PID` (default `1A86:55D3`). Other USB devices are logged and ignored.
 - **Fixed 19200 8N1 (`UD-F4 = A`):** Serial line coding is fixed at `19200` baud, 8 data bits, no parity, 1 stop bit (`8N1`). All 9600-baud and dynamic baud-change commands/settings are removed. Both `hello` and `status` report `"serialBaud": 19200`.
 
-### `DC-19` — Certificate Clock Floor (`UD-B12 = C`, Wave F7)
+### `DC-19` — Certificate Clock Floor (`UD-B12 = C`)
 - The bridge does not block on SNTP before connecting.
-- TLS verification checks certificate expiration (`notAfter`) and ignores `notBefore` ("not yet valid").
-- Starting in Wave F7 (`clock_floor.c`), the system clock initializes at boot to `max(build_epoch, saved_floor)`. After `welcome`, `serverTime` advances the clock by at most 7 days per 24 hours of uptime, never past the day before the verified server certificate's `notAfter` date, and writes the floor to NVS at most once per 24 hours. Console `reset-settings` (`CC-14`) and `factory-reset` clear the saved floor.
+- TLS verification (`dks_crt_bundle_attach` / `dks_crt_verify_cb` in `main/clock_trust.c` with `CONFIG_MBEDTLS_HAVE_TIME_DATE=y`) checks certificate expiration (`notAfter`) while clearing `MBEDTLS_X509_BADCERT_FUTURE | MBEDTLS_X509_BADCRL_FUTURE` ("not yet valid") before calling `esp_crt_verify_callback` and leaving the ESP-IDF v6.1.1 cross-signed CA callback intact.
+- At depth `0`, the verify callback records the leaf certificate's `valid_to` (`leaf_not_after`) for the current connection.
+- At boot (`clock_trust_boot()` before `ws_bridge_init()`), the system clock initializes to `max(DKS_BUILD_EPOCH, clk_floor)` where `DKS_BUILD_EPOCH` is the `git log -1 --format=%ct` commit timestamp of `HEAD` and `clk_floor` is stored as an `i64` NVS key in `bridge_cfg`.
+- After `welcome` (`clock_trust_on_welcome()`, `components/dks_core/src/clock_floor.c`), `serverTime` advances the clock to `min(serverTime, now + 7 days, leaf_not_after - 1 day)` only when later than `now` and at most once per 24 hours of uptime, and writes `clk_floor` to NVS at most once per 24 hours of uptime (never backwards and never later than `leaf_not_after - 1 day`).
+- Console `reset-settings` (`CC-14`) and `factory-reset` erase `bridge_cfg`, clearing `clk_floor`.
 
 ### `DC-21` — Remote Administration (**Wave F6 — remote admin**)
 - **Status in Wave F3:** Reserved (`"admin"` is not yet advertised in `hello.features`).

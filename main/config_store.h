@@ -45,6 +45,8 @@ esp_err_t config_store_update(config_store_mutator_t fn, void *ctx);
 esp_err_t config_store_set_linked(bool linked);
 esp_err_t config_store_reset(void);
 void config_store_get(bridge_config_t *out);
+int64_t config_store_get_clk_floor(void);
+esp_err_t config_store_set_clk_floor(int64_t epoch_s);
 
 #ifdef __cplusplus
 }

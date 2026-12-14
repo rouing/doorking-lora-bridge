@@ -55,6 +55,7 @@ add_library(dks_core STATIC
     "${REPO_ROOT}/components/dks_core/src/at_txn.c"
     "${REPO_ROOT}/components/dks_core/src/radio_state.c"
     "${REPO_ROOT}/components/dks_core/src/console_parse.c"
+    "${REPO_ROOT}/components/dks_core/src/clock_floor.c"
 )
 target_include_directories(dks_core PUBLIC "${REPO_ROOT}/components/dks_core/include")
 target_link_libraries(dks_core PUBLIC cjson)
@@ -83,6 +84,7 @@ add_executable(dks_host_tests
     test_at_txn.c
     test_radio_state.c
     test_console_parse.c
+    test_clock_floor.c
     test_vectors.c
 )
 target_compile_definitions(dks_host_tests PRIVATE

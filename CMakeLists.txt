@@ -33,4 +33,26 @@ set(DEPENDENCIES_LOCK "dependencies.lock.${DKS_VARIANT}")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 idf_build_set_property(DEPENDENCIES_LOCK "dependencies.lock.${DKS_VARIANT}")
 
+if(DEFINED ENV{DKS_BUILD_EPOCH} AND NOT "$ENV{DKS_BUILD_EPOCH}" STREQUAL "")
+    set(DKS_BUILD_EPOCH "$ENV{DKS_BUILD_EPOCH}")
+    if(NOT DKS_BUILD_EPOCH MATCHES "^[0-9]+$")
+        message(FATAL_ERROR "Invalid DKS_BUILD_EPOCH env var: '${DKS_BUILD_EPOCH}' (expected integer epoch)")
+    endif()
+else()
+    execute_process(
+        COMMAND git log -1 --format=%ct
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        OUTPUT_VARIABLE DKS_BUILD_EPOCH
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        RESULT_VARIABLE DKS_GIT_EPOCH_RES
+    )
+    if(NOT DKS_GIT_EPOCH_RES EQUAL 0 OR NOT DKS_BUILD_EPOCH MATCHES "^[0-9]+$")
+        message(FATAL_ERROR "Failed to determine DKS_BUILD_EPOCH from git HEAD (res=${DKS_GIT_EPOCH_RES}, out='${DKS_BUILD_EPOCH}')")
+    endif()
+    if(EXISTS "${CMAKE_SOURCE_DIR}/.git/HEAD" AND NOT IS_DIRECTORY "${CMAKE_SOURCE_DIR}/.git/HEAD")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/.git/HEAD")
+    endif()
+endif()
+add_compile_definitions(DKS_BUILD_EPOCH=${DKS_BUILD_EPOCH}LL)
+
 project(dks-bridge-${DKS_VARIANT})

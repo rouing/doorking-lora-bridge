@@ -1,13 +1,16 @@
 #include "ws_internal.h"
 
 #include <inttypes.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/time.h>
 #include <time.h>
 #include "bridge_proto.h"
+#include "clock_trust.h"
 #include "dks_at_profile.h"
+#include "dks_clock_floor.h"
 #include "dks_proto_msg.h"
 #include "dks_session_seq.h"
 #include "dks_url_host.h"
@@ -419,31 +422,18 @@ void report_data_loss(bridge_err_kind_t kind, uint64_t lost_bytes)
     }
 }
 
-/* Convert UTC calendar date/time to Unix epoch seconds (Howard Hinnant algorithm). */
-static int64_t utc_ymdhms_to_epoch(int year, int month, int day, int hour, int minute, int second)
-{
-    int y = year - (month <= 2 ? 1 : 0);
-    int era = (y >= 0 ? y : y - 399) / 400;
-    unsigned yoe = (unsigned)(y - era * 400);
-    unsigned doy = (153U * (unsigned)(month + (month > 2 ? -3 : 9)) + 2U) / 5U + (unsigned)day - 1U;
-    unsigned doe = yoe * 365U + yoe / 4U - yoe / 100U + doy;
-    int64_t days = (int64_t)era * 146097LL + (int64_t)doe - 719468LL;
-    return days * 86400LL + (int64_t)hour * 3600LL + (int64_t)minute * 60LL + (int64_t)second;
-}
-
 static void apply_server_time(bool is_num, double num_val, const char *str_val)
 {
     int64_t epoch_s = 0;
-    suseconds_t usec = 0;
 
     if (is_num) {
-        if (num_val > 1e12) {
-            int64_t ms = (int64_t)num_val;
-            epoch_s = ms / 1000LL;
-            usec = (suseconds_t)((ms % 1000LL) * 1000LL);
-        } else if (num_val >= (double)WS_MIN_VALID_EPOCH) {
-            epoch_s = (int64_t)num_val;
-            usec = 0;
+        if (isfinite(num_val) && num_val >= 0.0 && num_val < 9.0e15) {
+            if (num_val > 1e12) {
+                int64_t ms = (int64_t)num_val;
+                epoch_s = ms / 1000LL;
+            } else if (num_val >= (double)WS_MIN_VALID_EPOCH) {
+                epoch_s = (int64_t)num_val;
+            }
         }
     } else if (str_val != NULL) {
         int yr = 0, mo = 0, dy = 0, hr = 0, mn = 0, sc = 0;
@@ -451,21 +441,15 @@ static void apply_server_time(bool is_num, double num_val, const char *str_val)
                    &yr, &mo, &dy, &hr, &mn, &sc) == 6 &&
             yr >= 2024 && mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31 &&
             hr >= 0 && hr <= 23 && mn >= 0 && mn <= 59 && sc >= 0 && sc <= 60) {
-            epoch_s = utc_ymdhms_to_epoch(yr, mo, dy, hr, mn, sc);
-            usec = 0;
+            epoch_s = dks_clock_utc_to_epoch(yr, mo, dy, hr, mn, sc);
         }
     }
 
     if (epoch_s >= WS_MIN_VALID_EPOCH) {
-        struct timeval tv = {
-            .tv_sec = (time_t)epoch_s,
-            .tv_usec = usec,
-        };
-        if (settimeofday(&tv, NULL) == 0) {
+        if (clock_trust_on_welcome(epoch_s)) {
             xSemaphoreTake(s_state_mutex, portMAX_DELAY);
             s_clock_synced = true;
             xSemaphoreGive(s_state_mutex);
-            ESP_LOGI(TAG, "System clock synced from serverTime (epoch=%" PRId64 ")", epoch_s);
         }
     }
 }
