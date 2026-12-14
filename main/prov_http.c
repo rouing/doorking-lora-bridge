@@ -179,12 +179,6 @@ static esp_err_t handle_post_cmd(httpd_req_t *req)
     }
     body[total_read] = '\0';
 
-    bridge_config_t cfg;
-    config_store_get(&cfg);
-    if (cfg.linked) {
-        return send_json_error(req, "401 Unauthorized", "auth_required");
-    }
-
     char resp_buf[PROV_HTTP_RESP_BUF_SIZE];
     esp_err_t err = prov_mgr_handle_json(PROV_CARRIER_LAN, body, resp_buf, sizeof(resp_buf));
     if (err != ESP_OK) {
@@ -224,30 +218,43 @@ static esp_err_t json_err_handler(httpd_req_t *req, httpd_err_code_t err)
 {
     switch (err) {
     case HTTPD_400_BAD_REQUEST:
-        return send_json_error(req, "400 Bad Request", "bad_request");
+        (void)send_json_error(req, "400 Bad Request", "bad_request");
+        break;
     case HTTPD_404_NOT_FOUND:
-        return send_json_error(req, "404 Not Found", "not_found");
+        (void)send_json_error(req, "404 Not Found", "not_found");
+        break;
     case HTTPD_405_METHOD_NOT_ALLOWED:
-        return send_json_error(req, "405 Method Not Allowed", "method_not_allowed");
+        (void)send_json_error(req, "405 Method Not Allowed", "method_not_allowed");
+        break;
     case HTTPD_408_REQ_TIMEOUT:
-        return send_json_error(req, "408 Request Timeout", "request_timeout");
+        (void)send_json_error(req, "408 Request Timeout", "request_timeout");
+        break;
     case HTTPD_411_LENGTH_REQUIRED:
-        return send_json_error(req, "411 Length Required", "length_required");
+        (void)send_json_error(req, "411 Length Required", "length_required");
+        break;
     case HTTPD_413_CONTENT_TOO_LARGE:
-        return send_json_error(req, "413 Content Too Large", "request_too_large");
+        (void)send_json_error(req, "413 Content Too Large", "request_too_large");
+        break;
     case HTTPD_414_URI_TOO_LONG:
-        return send_json_error(req, "414 URI Too Long", "uri_too_long");
+        (void)send_json_error(req, "414 URI Too Long", "uri_too_long");
+        break;
     case HTTPD_431_REQ_HDR_FIELDS_TOO_LARGE:
-        return send_json_error(req, "431 Request Header Fields Too Large", "headers_too_large");
+        (void)send_json_error(req, "431 Request Header Fields Too Large", "headers_too_large");
+        break;
     case HTTPD_500_INTERNAL_SERVER_ERROR:
-        return send_json_error(req, "500 Internal Server Error", "internal_error");
+        (void)send_json_error(req, "500 Internal Server Error", "internal_error");
+        break;
     case HTTPD_501_METHOD_NOT_IMPLEMENTED:
-        return send_json_error(req, "501 Method Not Implemented", "not_implemented");
+        (void)send_json_error(req, "501 Method Not Implemented", "not_implemented");
+        break;
     case HTTPD_505_VERSION_NOT_SUPPORTED:
-        return send_json_error(req, "505 HTTP Version Not Supported", "http_version_not_supported");
+        (void)send_json_error(req, "505 HTTP Version Not Supported", "http_version_not_supported");
+        break;
     default:
-        return send_json_error(req, "500 Internal Server Error", "internal_error");
+        (void)send_json_error(req, "500 Internal Server Error", "internal_error");
+        break;
     }
+    return ESP_FAIL;
 }
 
 esp_err_t prov_http_start(void)

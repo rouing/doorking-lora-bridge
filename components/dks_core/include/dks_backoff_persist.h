@@ -25,8 +25,14 @@ typedef struct {
 uint32_t dks_backoff_persist_url_hash(const char *url);
 
 /**
+ * Decide at wait start whether a backoff wait should be persisted across reboots.
+ * Returns true iff mandated && total_wait_s >= 1800 s.
+ */
+bool dks_backoff_should_persist(uint32_t total_wait_s, bool mandated);
+
+/**
  * Encode RTC_NOINIT_ATTR backoff record with magic + IEEE CRC32.
- * wait_remaining_s is persisted ONLY if >= 1800 s (otherwise stored as 0).
+ * Stores wait_remaining_s as given (caller passes 0 for non-persisted waits).
  * pending_btn_remaining_s is clamped to <= 120 s.
  */
 bool dks_backoff_persist_encode(uint32_t server_url_hash,
@@ -37,7 +43,7 @@ bool dks_backoff_persist_encode(uint32_t server_url_hash,
 /**
  * Decode and validate RTC_NOINIT_ATTR backoff record.
  * Returns false if magic/CRC is invalid or server_url_hash does not match expected_url_hash.
- * Wait values < 1800 s are decoded as 0; pending_btn_remaining_s is clamped to <= 120 s.
+ * Returns any decoded wait_remaining_s as stored; pending_btn_remaining_s is clamped to <= 120 s.
  */
 bool dks_backoff_persist_decode(const dks_backoff_rtc_record_t *rec,
                                 uint32_t expected_url_hash,

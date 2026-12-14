@@ -79,8 +79,10 @@ int64_t s_pending_button_deadline_us = 0;
 #endif
 
 static RTC_NOINIT_ATTR dks_backoff_rtc_record_t s_backoff_rtc;
+static portMUX_TYPE s_rtc_spinlock = portMUX_INITIALIZER_UNLOCKED;
 static uint32_t s_url_hash = 0;
 static uint32_t s_initial_backoff_s = 0;
+static bool s_backoff_persistable = false;
 
 dks_conn_guard_t s_conn_guard;
 dks_credit_pacer_t s_credit_pacer;
@@ -184,8 +186,11 @@ static void ws_event_handler(void *handler_args, esp_event_base_t base, int32_t 
         s_last_http_status = 0;
         s_backoff_s = 0;
         s_in_mandated_wait = false;
+        s_backoff_persistable = false;
         xSemaphoreGive(s_state_mutex);
+        portENTER_CRITICAL(&s_rtc_spinlock);
         dks_backoff_persist_clear(&s_backoff_rtc);
+        portEXIT_CRITICAL(&s_rtc_spinlock);
         break;
 
     case WEBSOCKET_EVENT_DATA: {
@@ -461,6 +466,7 @@ static void sleep_backoff(uint32_t delay_s, bool wdt_subscribed)
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
     s_backoff_s = 0;
     s_in_mandated_wait = false;
+    s_backoff_persistable = false;
     xSemaphoreGive(s_state_mutex);
     ws_bridge_flush_rtc_state();
 }
@@ -509,11 +515,12 @@ static void ws_supervisor_task(void *arg)
     char user_agent[64];
     snprintf(user_agent, sizeof(user_agent), "dks-bridge/%s", esp_app_get_description()->version);
 
-    if (s_initial_backoff_s >= DKS_BACKOFF_PERSIST_MIN_WAIT_S) {
+    if (s_initial_backoff_s > 0U) {
         uint32_t wait_s = s_initial_backoff_s;
         s_initial_backoff_s = 0;
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
         s_in_mandated_wait = true;
+        s_backoff_persistable = true;
         xSemaphoreGive(s_state_mutex);
         ESP_LOGW(TAG, "Resuming persisted server wait (%" PRIu32 "s remaining)", wait_s);
         sleep_backoff(wait_s, wdt_subscribed);
@@ -746,8 +753,10 @@ static void ws_supervisor_task(void *arg)
 
         uint32_t delay_s = compute_reconnect_backoff_s(close_code, http_status, &exp_backoff_s);
         bool mandated = is_mandated_wait_code(close_code, http_status);
+        bool persistable = dks_backoff_should_persist(delay_s, mandated);
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
         s_in_mandated_wait = mandated;
+        s_backoff_persistable = persistable;
         xSemaphoreGive(s_state_mutex);
 
         if (close_code != 0) {
@@ -793,9 +802,14 @@ esp_err_t ws_bridge_init(const bridge_config_t *cfg)
     s_url_hash = dks_backoff_persist_url_hash(s_server_url);
     s_initial_backoff_s = 0;
     if (esp_reset_reason() != ESP_RST_POWERON && s_server_url[0] != '\0') {
+        dks_backoff_rtc_record_t rtc_copy;
+        portENTER_CRITICAL(&s_rtc_spinlock);
+        rtc_copy = s_backoff_rtc;
+        portEXIT_CRITICAL(&s_rtc_spinlock);
+
         uint32_t wait_s = 0;
         uint32_t btn_s = 0;
-        if (dks_backoff_persist_decode(&s_backoff_rtc, s_url_hash, &wait_s, &btn_s)) {
+        if (dks_backoff_persist_decode(&rtc_copy, s_url_hash, &wait_s, &btn_s)) {
             s_initial_backoff_s = wait_s;
 #if CONFIG_DKS_EXT_BTN_GPIO >= 0
             if (btn_s > 0U) {
@@ -806,7 +820,9 @@ esp_err_t ws_bridge_init(const bridge_config_t *cfg)
 #endif
         }
     } else {
+        portENTER_CRITICAL(&s_rtc_spinlock);
         dks_backoff_persist_clear(&s_backoff_rtc);
+        portEXIT_CRITICAL(&s_rtc_spinlock);
     }
 
     esp_err_t rb_err = ws_session_init_ringbuf();
@@ -951,10 +967,16 @@ void ws_bridge_flush_rtc_state(void)
     uint32_t wait_s = 0U;
     uint32_t btn_s = 0U;
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-    wait_s = s_backoff_s;
+    wait_s = s_backoff_persistable ? s_backoff_s : 0U;
     btn_s = get_pending_btn_remaining_s();
     xSemaphoreGive(s_state_mutex);
-    (void)dks_backoff_persist_encode(s_url_hash, wait_s, btn_s, &s_backoff_rtc);
+
+    dks_backoff_rtc_record_t rec;
+    if (dks_backoff_persist_encode(s_url_hash, wait_s, btn_s, &rec)) {
+        portENTER_CRITICAL(&s_rtc_spinlock);
+        s_backoff_rtc = rec;
+        portEXIT_CRITICAL(&s_rtc_spinlock);
+    }
 }
 
 void ws_bridge_clear_rtc_backoff(void)
@@ -963,13 +985,16 @@ void ws_bridge_clear_rtc_backoff(void)
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
         s_backoff_s = 0U;
         s_in_mandated_wait = false;
+        s_backoff_persistable = false;
 #if CONFIG_DKS_EXT_BTN_GPIO >= 0
         s_pending_button_deadline_us = 0;
 #endif
         xSemaphoreGive(s_state_mutex);
     }
     s_initial_backoff_s = 0U;
+    portENTER_CRITICAL(&s_rtc_spinlock);
     dks_backoff_persist_clear(&s_backoff_rtc);
+    portEXIT_CRITICAL(&s_rtc_spinlock);
 }
 
 #if CONFIG_DKS_EXT_BTN_GPIO >= 0

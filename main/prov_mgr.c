@@ -10,6 +10,7 @@
 #include "device_identity.h"
 #include "dks_carrier_fields.h"
 #include "dks_info_json.h"
+#include "dks_proto_msg.h"
 #include "dks_url_host.h"
 #include "esp_app_desc.h"
 #include "esp_chip_info.h"
@@ -313,11 +314,157 @@ static bool copy_ipv4_field(const cJSON *item, char *dst, size_t dst_size, bool 
     return true;
 }
 
+typedef struct {
+    const cJSON *root;
+    bool restart_required;
+    bool gate_reserved;
+    const char *err_code;
+} prov_configure_ctx_t;
+
+static esp_err_t apply_configure_mutator(bridge_config_t *next, void *raw_ctx)
+{
+    prov_configure_ctx_t *ctx = (prov_configure_ctx_t *)raw_ctx;
+    const cJSON *root = ctx->root;
+    const bridge_config_t cur = *next;
+
+    const cJSON *srv = cJSON_GetObjectItemCaseSensitive(root, "serverUrl");
+    if (srv != NULL) {
+        if (!cJSON_IsString(srv) || !srv->valuestring) {
+            ctx->err_code = "invalid_server_url";
+            return ESP_ERR_INVALID_ARG;
+        }
+        size_t srv_len = strlen(srv->valuestring);
+        if (srv_len >= sizeof(next->server_url) ||
+            (srv_len > 0U && !dks_url_is_valid_wss(srv->valuestring))) {
+            ctx->err_code = "invalid_server_url";
+            return ESP_ERR_INVALID_ARG;
+        }
+        memcpy(next->server_url, srv->valuestring, srv_len + 1U);
+    }
+
+    const cJSON *eth_static = cJSON_GetObjectItemCaseSensitive(root, "ethUseStatic");
+    if (eth_static != NULL) {
+        if (!cJSON_IsBool(eth_static)) {
+            ctx->err_code = "invalid_ipv4";
+            return ESP_ERR_INVALID_ARG;
+        }
+        next->eth_use_static = cJSON_IsTrue(eth_static);
+    }
+
+    const cJSON *it = NULL;
+    if ((it = cJSON_GetObjectItemCaseSensitive(root, "ethIp")) != NULL &&
+        !copy_ipv4_field(it, next->eth_ip, sizeof(next->eth_ip), true)) {
+        ctx->err_code = "invalid_ipv4";
+        return ESP_ERR_INVALID_ARG;
+    }
+    if ((it = cJSON_GetObjectItemCaseSensitive(root, "ethNetmask")) != NULL &&
+        !copy_ipv4_field(it, next->eth_netmask, sizeof(next->eth_netmask), true)) {
+        ctx->err_code = "invalid_ipv4";
+        return ESP_ERR_INVALID_ARG;
+    }
+    if ((it = cJSON_GetObjectItemCaseSensitive(root, "ethGateway")) != NULL &&
+        !copy_ipv4_field(it, next->eth_gateway, sizeof(next->eth_gateway), true)) {
+        ctx->err_code = "invalid_ipv4";
+        return ESP_ERR_INVALID_ARG;
+    }
+    if ((it = cJSON_GetObjectItemCaseSensitive(root, "ethDns")) != NULL &&
+        !copy_ipv4_field(it, next->eth_dns, sizeof(next->eth_dns), true)) {
+        ctx->err_code = "invalid_ipv4";
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (next->eth_use_static) {
+        if (!dks_ipv4_parse(next->eth_ip, NULL) ||
+            !dks_ipv4_parse(next->eth_netmask, NULL) ||
+            (next->eth_gateway[0] != '\0' && !dks_ipv4_parse(next->eth_gateway, NULL)) ||
+            (next->eth_dns[0] != '\0' && !dks_ipv4_parse(next->eth_dns, NULL))) {
+            ctx->err_code = "invalid_ipv4";
+            return ESP_ERR_INVALID_ARG;
+        }
+    }
+
+    if ((it = cJSON_GetObjectItemCaseSensitive(root, "hostname")) != NULL) {
+        if (!cJSON_IsString(it) || !it->valuestring || !is_valid_hostname_str(it->valuestring)) {
+            ctx->err_code = "invalid_hostname";
+            return ESP_ERR_INVALID_ARG;
+        }
+        size_t hlen = strlen(it->valuestring);
+        memcpy(next->hostname, it->valuestring, hlen + 1U);
+    }
+
+    const cJSON *wifi_clear = cJSON_GetObjectItemCaseSensitive(root, "wifiClear");
+    if (wifi_clear != NULL) {
+        if (!cJSON_IsBool(wifi_clear)) {
+            ctx->err_code = "invalid_wifi";
+            return ESP_ERR_INVALID_ARG;
+        }
+        if (cJSON_IsTrue(wifi_clear)) {
+            next->wifi_ssid[0] = '\0';
+            next->wifi_pass[0] = '\0';
+        }
+    }
+    if ((it = cJSON_GetObjectItemCaseSensitive(root, "wifiSsid")) != NULL) {
+        if (!cJSON_IsString(it) || !it->valuestring) {
+            ctx->err_code = "invalid_wifi";
+            return ESP_ERR_INVALID_ARG;
+        }
+        size_t slen = strlen(it->valuestring);
+        if (slen < 1U || slen > 32U || slen >= sizeof(next->wifi_ssid)) {
+            ctx->err_code = "invalid_wifi";
+            return ESP_ERR_INVALID_ARG;
+        }
+        memcpy(next->wifi_ssid, it->valuestring, slen + 1U);
+    }
+    if ((it = cJSON_GetObjectItemCaseSensitive(root, "wifiPass")) != NULL) {
+        if (!cJSON_IsString(it) || !it->valuestring) {
+            ctx->err_code = "invalid_wifi";
+            return ESP_ERR_INVALID_ARG;
+        }
+        size_t plen = strlen(it->valuestring);
+        if ((plen != 0U && (plen < 8U || plen > 63U)) || plen >= sizeof(next->wifi_pass)) {
+            ctx->err_code = "invalid_wifi";
+            return ESP_ERR_INVALID_ARG;
+        }
+        memcpy(next->wifi_pass, it->valuestring, plen + 1U);
+    }
+
+    if (!config_store_validate(next)) {
+        ctx->err_code = "invalid_hostname";
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    ctx->restart_required = (cur.eth_use_static != next->eth_use_static) ||
+                            (strcmp(cur.eth_ip, next->eth_ip) != 0) ||
+                            (strcmp(cur.eth_netmask, next->eth_netmask) != 0) ||
+                            (strcmp(cur.eth_gateway, next->eth_gateway) != 0) ||
+                            (strcmp(cur.eth_dns, next->eth_dns) != 0) ||
+                            (strcmp(cur.wifi_ssid, next->wifi_ssid) != 0) ||
+                            (strcmp(cur.wifi_pass, next->wifi_pass) != 0) ||
+                            (strcmp(cur.hostname, next->hostname) != 0) ||
+                            (strcmp(cur.server_url, next->server_url) != 0);
+
+    if (ctx->restart_required) {
+        dks_restart_action_t action = dks_restart_gate_reserve(DKS_RESTART_COMMAND);
+        if (action != DKS_RESTART_PROCEED) {
+            const char *err_code = dks_restart_refusal_code(action);
+            ctx->err_code = err_code ? err_code : "busy";
+            return ESP_ERR_INVALID_STATE;
+        }
+        ctx->gate_reserved = true;
+    }
+
+    next->configured = true;
+    return ESP_OK;
+}
+
 esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json,
                                char *resp_buf, size_t resp_size)
 {
     if (!req_json || !resp_buf || resp_size < 64) {
         return ESP_ERR_INVALID_ARG;
+    }
+
+    if (!dks_json_check_depth(req_json, 16U)) {
+        return write_error_json("invalid_json", resp_buf, resp_size);
     }
 
     cJSON *root = cJSON_Parse(req_json);
@@ -339,6 +486,14 @@ esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json,
     if (strcmp(op, "info") == 0) {
         cJSON_Delete(root);
         return prov_mgr_build_info_json(resp_buf, resp_size);
+    }
+
+    bridge_config_t cur_cfg;
+    config_store_get(&cur_cfg);
+    if (cur_cfg.linked &&
+        (carrier == PROV_CARRIER_LAN || carrier == PROV_CARRIER_BLE)) {
+        cJSON_Delete(root);
+        return write_error_json("auth_required", resp_buf, resp_size);
     }
 
     if (strcmp(op, "identify") == 0) {
@@ -375,144 +530,23 @@ esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json,
             }
         }
 
-        bridge_config_t cur;
-        config_store_get(&cur);
-        bridge_config_t next = cur;
-
-        const cJSON *srv = cJSON_GetObjectItemCaseSensitive(root, "serverUrl");
-        if (srv != NULL) {
-            if (!cJSON_IsString(srv) || !srv->valuestring) {
-                cJSON_Delete(root);
-                return write_error_json("invalid_server_url", resp_buf, resp_size);
-            }
-            size_t srv_len = strlen(srv->valuestring);
-            if (srv_len >= sizeof(next.server_url) ||
-                (srv_len > 0U && !dks_url_is_valid_wss(srv->valuestring))) {
-                cJSON_Delete(root);
-                return write_error_json("invalid_server_url", resp_buf, resp_size);
-            }
-            memcpy(next.server_url, srv->valuestring, srv_len + 1U);
-        }
-
-        const cJSON *eth_static = cJSON_GetObjectItemCaseSensitive(root, "ethUseStatic");
-        if (eth_static != NULL) {
-            if (!cJSON_IsBool(eth_static)) {
-                cJSON_Delete(root);
-                return write_error_json("invalid_ipv4", resp_buf, resp_size);
-            }
-            next.eth_use_static = cJSON_IsTrue(eth_static);
-        }
-
-        const cJSON *it = NULL;
-        if ((it = cJSON_GetObjectItemCaseSensitive(root, "ethIp")) != NULL &&
-            !copy_ipv4_field(it, next.eth_ip, sizeof(next.eth_ip), true)) {
-            cJSON_Delete(root);
-            return write_error_json("invalid_ipv4", resp_buf, resp_size);
-        }
-        if ((it = cJSON_GetObjectItemCaseSensitive(root, "ethNetmask")) != NULL &&
-            !copy_ipv4_field(it, next.eth_netmask, sizeof(next.eth_netmask), true)) {
-            cJSON_Delete(root);
-            return write_error_json("invalid_ipv4", resp_buf, resp_size);
-        }
-        if ((it = cJSON_GetObjectItemCaseSensitive(root, "ethGateway")) != NULL &&
-            !copy_ipv4_field(it, next.eth_gateway, sizeof(next.eth_gateway), true)) {
-            cJSON_Delete(root);
-            return write_error_json("invalid_ipv4", resp_buf, resp_size);
-        }
-        if ((it = cJSON_GetObjectItemCaseSensitive(root, "ethDns")) != NULL &&
-            !copy_ipv4_field(it, next.eth_dns, sizeof(next.eth_dns), true)) {
-            cJSON_Delete(root);
-            return write_error_json("invalid_ipv4", resp_buf, resp_size);
-        }
-        if (next.eth_use_static) {
-            if (!dks_ipv4_parse(next.eth_ip, NULL) ||
-                !dks_ipv4_parse(next.eth_netmask, NULL) ||
-                (next.eth_gateway[0] != '\0' && !dks_ipv4_parse(next.eth_gateway, NULL)) ||
-                (next.eth_dns[0] != '\0' && !dks_ipv4_parse(next.eth_dns, NULL))) {
-                cJSON_Delete(root);
-                return write_error_json("invalid_ipv4", resp_buf, resp_size);
-            }
-        }
-
-        if ((it = cJSON_GetObjectItemCaseSensitive(root, "hostname")) != NULL) {
-            if (!cJSON_IsString(it) || !it->valuestring || !is_valid_hostname_str(it->valuestring)) {
-                cJSON_Delete(root);
-                return write_error_json("invalid_hostname", resp_buf, resp_size);
-            }
-            size_t hlen = strlen(it->valuestring);
-            memcpy(next.hostname, it->valuestring, hlen + 1U);
-        }
-
-        const cJSON *wifi_clear = cJSON_GetObjectItemCaseSensitive(root, "wifiClear");
-        if (wifi_clear != NULL) {
-            if (!cJSON_IsBool(wifi_clear)) {
-                cJSON_Delete(root);
-                return write_error_json("invalid_wifi", resp_buf, resp_size);
-            }
-            if (cJSON_IsTrue(wifi_clear)) {
-                next.wifi_ssid[0] = '\0';
-                next.wifi_pass[0] = '\0';
-            }
-        }
-        if ((it = cJSON_GetObjectItemCaseSensitive(root, "wifiSsid")) != NULL) {
-            if (!cJSON_IsString(it) || !it->valuestring) {
-                cJSON_Delete(root);
-                return write_error_json("invalid_wifi", resp_buf, resp_size);
-            }
-            size_t slen = strlen(it->valuestring);
-            if (slen < 1U || slen > 32U || slen >= sizeof(next.wifi_ssid)) {
-                cJSON_Delete(root);
-                return write_error_json("invalid_wifi", resp_buf, resp_size);
-            }
-            memcpy(next.wifi_ssid, it->valuestring, slen + 1U);
-        }
-        if ((it = cJSON_GetObjectItemCaseSensitive(root, "wifiPass")) != NULL) {
-            if (!cJSON_IsString(it) || !it->valuestring) {
-                cJSON_Delete(root);
-                return write_error_json("invalid_wifi", resp_buf, resp_size);
-            }
-            size_t plen = strlen(it->valuestring);
-            if ((plen != 0U && (plen < 8U || plen > 63U)) || plen >= sizeof(next.wifi_pass)) {
-                cJSON_Delete(root);
-                return write_error_json("invalid_wifi", resp_buf, resp_size);
-            }
-            memcpy(next.wifi_pass, it->valuestring, plen + 1U);
-        }
-
+        prov_configure_ctx_t ctx = {
+            .root = root,
+            .restart_required = false,
+            .gate_reserved = false,
+            .err_code = NULL,
+        };
+        esp_err_t save_err = config_store_update(apply_configure_mutator, &ctx);
         cJSON_Delete(root);
 
-        if (!config_store_validate(&next)) {
-            return write_error_json("invalid_hostname", resp_buf, resp_size);
-        }
-
-        bool restart_required = (cur.eth_use_static != next.eth_use_static) ||
-                                (strcmp(cur.eth_ip, next.eth_ip) != 0) ||
-                                (strcmp(cur.eth_netmask, next.eth_netmask) != 0) ||
-                                (strcmp(cur.eth_gateway, next.eth_gateway) != 0) ||
-                                (strcmp(cur.eth_dns, next.eth_dns) != 0) ||
-                                (strcmp(cur.wifi_ssid, next.wifi_ssid) != 0) ||
-                                (strcmp(cur.wifi_pass, next.wifi_pass) != 0) ||
-                                (strcmp(cur.hostname, next.hostname) != 0) ||
-                                (strcmp(cur.server_url, next.server_url) != 0);
-
-        if (restart_required) {
-            dks_restart_action_t action = dks_restart_gate_reserve(DKS_RESTART_COMMAND);
-            if (action != DKS_RESTART_PROCEED) {
-                const char *err_code = dks_restart_refusal_code(action);
-                return write_error_json(err_code ? err_code : "busy", resp_buf, resp_size);
-            }
-        }
-
-        next.configured = true;
-        esp_err_t save_err = config_store_save(&next);
         if (save_err != ESP_OK) {
-            if (restart_required) {
+            if (ctx.gate_reserved) {
                 dks_restart_gate_release();
             }
-            return write_error_json("save_failed", resp_buf, resp_size);
+            return write_error_json(ctx.err_code ? ctx.err_code : "save_failed", resp_buf, resp_size);
         }
 
-        if (restart_required) {
+        if (ctx.restart_required) {
             esp_err_t r_err = dks_restart_gate_commit_ms(DKS_RESTART_REASON_CONFIGURE, 1200);
             if (r_err != ESP_OK) {
                 return write_error_json("internal_error", resp_buf, resp_size);
@@ -521,7 +555,7 @@ esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json,
 
         int n = snprintf(resp_buf, resp_size,
                          "{\"ok\":true,\"op\":\"configure\",\"configured\":true,\"restart\":%s}",
-                         restart_required ? "true" : "false");
+                         ctx.restart_required ? "true" : "false");
         return (n > 0 && (size_t)n < resp_size) ? ESP_OK : ESP_ERR_NO_MEM;
     }
 

@@ -29,7 +29,7 @@ target_compile_options(unity PRIVATE ${DKS_SAN_FLAGS})
 
 add_library(cjson STATIC "${CJSON_DIR}/cJSON.c")
 target_include_directories(cjson PUBLIC "${CJSON_DIR}")
-target_compile_definitions(cjson PUBLIC CJSON_NESTING_LIMIT=1000 CJSON_CIRCULAR_LIMIT=10000)
+target_compile_definitions(cjson PUBLIC CJSON_NESTING_LIMIT=16 CJSON_CIRCULAR_LIMIT=10000)
 target_compile_options(cjson PRIVATE ${DKS_SAN_FLAGS})
 
 add_library(dks_core STATIC

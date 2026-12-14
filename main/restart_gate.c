@@ -58,15 +58,18 @@ esp_err_t dks_restart_with_hook(dks_restart_reason_t reason,
                                 dks_restart_kind_t kind,
                                 dks_pre_restart_cb_t pre_restart_cb)
 {
+    bool expected = false;
+    bool we_reserved = atomic_compare_exchange_strong(&s_restart_pending, &expected, true);
+
     dks_restart_action_t act = dks_restart_gate_check(kind);
     if (act == DKS_RESTART_REFUSE_SESSION_OPEN || act == DKS_RESTART_REFUSE_BUSY) {
-        atomic_store(&s_restart_pending, false);
+        if (we_reserved) {
+            atomic_store(&s_restart_pending, false);
+        }
         ESP_LOGW(TAG, "Restart refused (reason=%d, kind=%d, action=%d)",
                  (int)reason, (int)kind, (int)act);
         return ESP_ERR_INVALID_STATE;
     }
-
-    atomic_store(&s_restart_pending, true);
 
     while (act == DKS_RESTART_WAIT_RCT) {
         ESP_LOGI(TAG, "Restart waiting for active serial port transaction/session (reason=%d)",
@@ -79,7 +82,12 @@ esp_err_t dks_restart_with_hook(dks_restart_reason_t reason,
         pre_restart_cb();
     }
 
-    ws_bridge_flush_rtc_state();
+    if (reason == DKS_RESTART_REASON_RESET_SETTINGS ||
+        reason == DKS_RESTART_REASON_FACTORY_RESET) {
+        ws_bridge_clear_rtc_backoff();
+    } else {
+        ws_bridge_flush_rtc_state();
+    }
     ESP_LOGW(TAG, "Restarting system (reason=%d, kind=%d)", (int)reason, (int)kind);
     vTaskDelay(pdMS_TO_TICKS(50));
     esp_restart();

@@ -443,7 +443,10 @@ void app_main(void)
     }
 
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
-    ESP_ERROR_CHECK(wifi_mgr_init(&cfg));
+    esp_err_t wifi_err = wifi_mgr_init(&cfg);
+    if (wifi_err != ESP_OK) {
+        ESP_LOGE(TAG, "Wi-Fi init failed (%s); continuing on Ethernet", esp_err_to_name(wifi_err));
+    }
     {
         esp_hosted_bt_host_stack_cfg_t bt = ESP_HOSTED_BT_HOST_STACK_CONFIG_DEFAULT();
         esp_err_t bt_err = esp_hosted_bt_host_stack_setup(&bt);

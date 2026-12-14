@@ -200,10 +200,41 @@ static void test_proto_status_fixed_baud_and_rssi(void)
     cJSON_Delete(s2);
 }
 
+static void test_json_depth_limit(void)
+{
+    /* 200-deep nested array must be rejected by both pre-check and cJSON_Parse */
+    char deep[402];
+    memset(deep, '[', 200);
+    memset(deep + 200, ']', 200);
+    deep[400] = '\0';
+
+    TEST_ASSERT_FALSE(dks_json_check_depth(deep, 16U));
+    cJSON *parsed = cJSON_Parse(deep);
+    TEST_ASSERT_NULL(parsed);
+
+    /* Exact boundary: 16 allowed, 17 rejected */
+    char d16[33];
+    memset(d16, '[', 16);
+    memset(d16 + 16, ']', 16);
+    d16[32] = '\0';
+    TEST_ASSERT_TRUE(dks_json_check_depth(d16, 16U));
+
+    char d17[35];
+    memset(d17, '[', 17);
+    memset(d17 + 17, ']', 17);
+    d17[34] = '\0';
+    TEST_ASSERT_FALSE(dks_json_check_depth(d17, 16U));
+
+    /* Brackets and escaped quotes inside string literals must not count toward depth */
+    TEST_ASSERT_TRUE(dks_json_check_depth(
+        "{\"op\":\"configure\",\"val\":\"[[[[[[[[[[[[[[[[[[[[\\\"[[[[\"}", 16U));
+}
+
 void register_proto_msg_tests(void)
 {
     RUN_TEST(test_proto_u32_session_id_and_written_wrap);
     RUN_TEST(test_proto_auth_header_crlf);
     RUN_TEST(test_proto_hello_metadata_and_gpio_matrix);
     RUN_TEST(test_proto_status_fixed_baud_and_rssi);
+    RUN_TEST(test_json_depth_limit);
 }

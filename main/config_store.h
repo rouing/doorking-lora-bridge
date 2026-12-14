@@ -34,11 +34,15 @@ typedef struct {
     bool linked;         /* explicit NVS flag set once registered/linked */
 } bridge_config_t;
 
+typedef esp_err_t (*config_store_mutator_t)(bridge_config_t *cfg, void *ctx);
+
 void config_store_defaults(bridge_config_t *cfg);
 bool config_store_is_host_allowed(const char *server_url);
 bool config_store_validate(const bridge_config_t *cfg);
 esp_err_t config_store_load(void);
 esp_err_t config_store_save(const bridge_config_t *cfg);
+esp_err_t config_store_update(config_store_mutator_t fn, void *ctx);
+esp_err_t config_store_set_linked(bool linked);
 esp_err_t config_store_reset(void);
 void config_store_get(bridge_config_t *out);
 

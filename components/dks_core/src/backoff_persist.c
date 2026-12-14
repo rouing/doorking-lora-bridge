@@ -29,6 +29,11 @@ uint32_t dks_backoff_persist_url_hash(const char *url)
     return hash;
 }
 
+bool dks_backoff_should_persist(uint32_t total_wait_s, bool mandated)
+{
+    return mandated && (total_wait_s >= DKS_BACKOFF_PERSIST_MIN_WAIT_S);
+}
+
 bool dks_backoff_persist_encode(uint32_t server_url_hash,
                                 uint32_t wait_remaining_s,
                                 uint32_t pending_btn_remaining_s,
@@ -38,7 +43,7 @@ bool dks_backoff_persist_encode(uint32_t server_url_hash,
         return false;
     }
 
-    uint32_t wait_s = (wait_remaining_s >= DKS_BACKOFF_PERSIST_MIN_WAIT_S) ? wait_remaining_s : 0U;
+    uint32_t wait_s = wait_remaining_s;
     uint32_t btn_s = (pending_btn_remaining_s > DKS_BACKOFF_PERSIST_MAX_BTN_S)
                          ? DKS_BACKOFF_PERSIST_MAX_BTN_S
                          : pending_btn_remaining_s;
@@ -76,7 +81,7 @@ bool dks_backoff_persist_decode(const dks_backoff_rtc_record_t *rec,
         return false;
     }
 
-    uint32_t wait_s = (rec->wait_remaining_s >= DKS_BACKOFF_PERSIST_MIN_WAIT_S) ? rec->wait_remaining_s : 0U;
+    uint32_t wait_s = rec->wait_remaining_s;
     uint32_t btn_s = (rec->pending_btn_remaining_s > DKS_BACKOFF_PERSIST_MAX_BTN_S)
                          ? DKS_BACKOFF_PERSIST_MAX_BTN_S
                          : rec->pending_btn_remaining_s;

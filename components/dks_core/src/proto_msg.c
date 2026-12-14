@@ -3,6 +3,45 @@
 #include <stdio.h>
 #include <string.h>
 
+bool dks_json_check_depth(const char *json, size_t max_depth)
+{
+    if (!json || max_depth == 0U) {
+        return false;
+    }
+
+    size_t depth = 0U;
+    bool in_string = false;
+    bool escaped = false;
+
+    for (const char *p = json; *p != '\0'; p++) {
+        char c = *p;
+        if (in_string) {
+            if (escaped) {
+                escaped = false;
+            } else if (c == '\\') {
+                escaped = true;
+            } else if (c == '"') {
+                in_string = false;
+            }
+        } else {
+            if (c == '"') {
+                in_string = true;
+            } else if (c == '{' || c == '[') {
+                depth++;
+                if (depth > max_depth) {
+                    return false;
+                }
+            } else if (c == '}' || c == ']') {
+                if (depth > 0U) {
+                    depth--;
+                }
+            }
+        }
+    }
+
+    return true;
+}
+
 bool dks_proto_parse_u32(const cJSON *item, uint32_t *out)
 {
     if (!item || !cJSON_IsNumber(item)) {

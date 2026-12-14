@@ -41,6 +41,9 @@ typedef struct {
     uint32_t local_user_gen;
 } dks_status_params_t;
 
+/* Check JSON nesting depth ({ and [ outside string literals) against max_depth. */
+bool dks_json_check_depth(const char *json, size_t max_depth);
+
 /* Parse a JSON integer strictly in [0, UINT32_MAX]. Rejects negatives, >= 2^32, floats, strings, bools. */
 bool dks_proto_parse_u32(const cJSON *item, uint32_t *out);
 

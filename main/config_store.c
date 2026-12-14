@@ -157,10 +157,8 @@ esp_err_t config_store_load(void)
     return ESP_OK;
 }
 
-esp_err_t config_store_save(const bridge_config_t *cfg)
+static esp_err_t save_to_nvs_locked(const bridge_config_t *cfg)
 {
-    ensure_mutex();
-
     if (!cfg) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -200,13 +198,73 @@ esp_err_t config_store_save(const bridge_config_t *cfg)
     }
 
     nvs_close(h);
+    return ESP_OK;
+}
+
+esp_err_t config_store_save(const bridge_config_t *cfg)
+{
+    ensure_mutex();
+    if (!cfg) {
+        return ESP_ERR_INVALID_ARG;
+    }
 
     xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
-    s_cfg = *cfg;
+    esp_err_t err = save_to_nvs_locked(cfg);
+    if (err == ESP_OK) {
+        s_cfg = *cfg;
+    }
     xSemaphoreGive(s_cfg_mutex);
 
-    ESP_LOGI(TAG, "Config saved to NVS");
-    return ESP_OK;
+    if (err == ESP_OK) {
+        ESP_LOGI(TAG, "Config saved to NVS");
+    }
+    return err;
+}
+
+esp_err_t config_store_update(config_store_mutator_t fn, void *ctx)
+{
+    if (!fn) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    ensure_mutex();
+
+    xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
+    bridge_config_t next = s_cfg;
+    const bool orig_linked = s_cfg.linked;
+
+    esp_err_t err = fn(&next, ctx);
+    if (err == ESP_OK) {
+        next.linked = orig_linked;
+        err = save_to_nvs_locked(&next);
+        if (err == ESP_OK) {
+            s_cfg = next;
+        }
+    }
+    xSemaphoreGive(s_cfg_mutex);
+
+    if (err == ESP_OK) {
+        ESP_LOGI(TAG, "Config updated in NVS");
+    }
+    return err;
+}
+
+esp_err_t config_store_set_linked(bool linked)
+{
+    ensure_mutex();
+
+    xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
+    bridge_config_t next = s_cfg;
+    next.linked = linked;
+    esp_err_t err = save_to_nvs_locked(&next);
+    if (err == ESP_OK) {
+        s_cfg = next;
+    }
+    xSemaphoreGive(s_cfg_mutex);
+
+    if (err == ESP_OK) {
+        ESP_LOGI(TAG, "Config linked=%d saved to NVS", linked ? 1 : 0);
+    }
+    return err;
 }
 
 esp_err_t config_store_reset(void)
