@@ -15,3 +15,5 @@ tools/sim/certs/
 __pycache__/
 compile_commands.json
 dependencies.lock
+
+.cache/
