@@ -6,8 +6,10 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include "sdkconfig.h"
 #include "bridge_proto.h"
+#include "clock_trust.h"
 #include "config_store.h"
 #include "device_identity.h"
 #include "diag.h"
@@ -182,23 +184,28 @@ static void cmd_help(void)
 {
     write_str(
         "Commands:\r\n"
-        "  help                               Show this help\r\n"
+        "  help, ?                            Show this help\r\n"
         "  id                                 Show bridge ID, key source, and claim code\r\n"
         "  claim-code                         Show RAM claim code (if unlinked)\r\n"
         "  status                             Show system, network, serial, and radio status\r\n"
         "  net                                Show Ethernet configuration and link\r\n"
         "  net dhcp                           Set Ethernet to DHCP\r\n"
         "  net static <ip> <mask> [gw] [dns]  Set static Ethernet IPv4\r\n"
-        "  net hostname [name]                Show or set mDNS/DHCP hostname\r\n"
+        "  net hostname [name]                Show or set DHCP/LwIP hostname\r\n"
+        "  net mdns hostname [name]           Show or set mDNS hostname\r\n"
+        "  net mdns enable|disable            Enable or disable mDNS responder\r\n"
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
         "  wifi                               Show Wi-Fi status\r\n"
+        "  wifi setup                         Interactive Wi-Fi scan and test join\r\n"
         "  wifi off                           Clear saved Wi-Fi credentials\r\n"
-        "  setup-wifi                         Interactive Wi-Fi scan and test join\r\n"
         "  ble start                          Start offline BLE provisioning\r\n"
+        "  ble stop                           Stop BLE provisioning\r\n"
 #endif
         "  server                             Show server URL and state\r\n"
         "  server set <wss://...>             Set server URL\r\n"
         "  server clear                       Clear server URL\r\n"
+        "  ntp [status|server <host>|clear|enable|disable|sync|tz [tz]]\r\n"
+        "                                     Show or configure NTP/SNTP and timezone\r\n"
         "  login                              Sign in via device code and assign bridge to a gate\r\n"
         "  radio                              Show radio state and USB stick info\r\n"
         "  radio at <cmd1> [cmd2 ...]         Run AT command transaction (RCT)\r\n"
@@ -296,6 +303,7 @@ static void cmd_status(void)
         "Linked:     %s\r\n"
         "Uptime:     %" PRIu64 " s\r\n"
         "Reset:      %s\r\n"
+        "Clock:      %s\r\n"
         "Ethernet:   %s (IP=%s, MAC=%s)\r\n",
         esp_app_get_description()->version,
         CONFIG_DKS_BOARD_VARIANT,
@@ -305,6 +313,7 @@ static void cmd_status(void)
         cfg.linked ? "yes" : "no",
         uptime_s,
         diag_reset_reason(),
+        clock_trust_is_sntp_synced() ? "sntp" : "floor",
         eth.link_up ? "up" : "down",
         eth.has_ip ? eth.ip_str : "-",
         eth.mac_str[0] ? eth.mac_str : "-");
@@ -435,6 +444,36 @@ static esp_err_t mut_net_hostname(bridge_config_t *cfg, void *ctx)
     return ESP_OK;
 }
 
+static esp_err_t mut_net_mdns_hostname(bridge_config_t *cfg, void *ctx)
+{
+    const dks_console_cmd_t *cmd = ((cfg_mut_ctx_t *)ctx)->cmd;
+    if (strlen(cmd->args.net_mdns_hostname.hostname) >= sizeof(cfg->mdns_hostname)) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    if (!dks_hostname_valid(cmd->args.net_mdns_hostname.hostname)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    strlcpy(cfg->mdns_hostname, cmd->args.net_mdns_hostname.hostname, sizeof(cfg->mdns_hostname));
+    cfg->configured = true;
+    return ESP_OK;
+}
+
+static esp_err_t mut_net_mdns_enable(bridge_config_t *cfg, void *ctx)
+{
+    (void)ctx;
+    cfg->mdns_enabled = true;
+    cfg->configured = true;
+    return ESP_OK;
+}
+
+static esp_err_t mut_net_mdns_disable(bridge_config_t *cfg, void *ctx)
+{
+    (void)ctx;
+    cfg->mdns_enabled = false;
+    cfg->configured = true;
+    return ESP_OK;
+}
+
 static esp_err_t mut_server_set(bridge_config_t *cfg, void *ctx)
 {
     const dks_console_cmd_t *cmd = ((cfg_mut_ctx_t *)ctx)->cmd;
@@ -451,6 +490,122 @@ static esp_err_t mut_server_clear(bridge_config_t *cfg, void *ctx)
     (void)ctx;
     strlcpy(cfg->server_url, CONFIG_DKS_DEFAULT_SERVER_URL, sizeof(cfg->server_url));
     return ESP_OK;
+}
+
+static esp_err_t mut_ntp_server(bridge_config_t *cfg, void *ctx)
+{
+    const dks_console_cmd_t *cmd = ((cfg_mut_ctx_t *)ctx)->cmd;
+    if (strlen(cmd->args.ntp_server) >= sizeof(cfg->ntp_server)) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    strlcpy(cfg->ntp_server, cmd->args.ntp_server, sizeof(cfg->ntp_server));
+    cfg->configured = true;
+    return ESP_OK;
+}
+
+static esp_err_t mut_ntp_enable(bridge_config_t *cfg, void *ctx)
+{
+    (void)ctx;
+    cfg->ntp_enabled = true;
+    cfg->configured = true;
+    return ESP_OK;
+}
+
+static esp_err_t mut_ntp_disable(bridge_config_t *cfg, void *ctx)
+{
+    (void)ctx;
+    cfg->ntp_enabled = false;
+    cfg->configured = true;
+    return ESP_OK;
+}
+
+static esp_err_t mut_ntp_tz(bridge_config_t *cfg, void *ctx)
+{
+    const char *posix_tz = (const char *)ctx;
+    if (!posix_tz || strlen(posix_tz) >= sizeof(cfg->timezone)) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    strlcpy(cfg->timezone, posix_tz, sizeof(cfg->timezone));
+    cfg->configured = true;
+    return ESP_OK;
+}
+
+static void format_utc_time(int64_t epoch_s, char *buf, size_t cap)
+{
+    time_t t = (time_t)epoch_s;
+    struct tm tm_utc;
+    if (gmtime_r(&t, &tm_utc) != NULL &&
+        strftime(buf, cap, "%Y-%m-%d %H:%M:%S UTC", &tm_utc) > 0) {
+        return;
+    }
+    strlcpy(buf, "unknown", cap);
+}
+
+static void format_local_time(int64_t epoch_s, char *buf, size_t cap)
+{
+    time_t t = (time_t)epoch_s;
+    struct tm tm_local;
+    if (localtime_r(&t, &tm_local) != NULL &&
+        strftime(buf, cap, "%Y-%m-%d %H:%M:%S %Z", &tm_local) > 0) {
+        return;
+    }
+    strlcpy(buf, "unknown", cap);
+}
+
+static void cmd_ntp_status(void)
+{
+    bridge_config_t cfg;
+    clock_trust_ntp_status_t st;
+    config_store_get(&cfg);
+    clock_trust_get_ntp_status(&st);
+
+    char utc_buf[36];
+    char local_buf[48];
+    format_utc_time(st.now_epoch, utc_buf, sizeof(utc_buf));
+    format_local_time(st.now_epoch, local_buf, sizeof(local_buf));
+
+    char sync_detail[64];
+    if (st.synced) {
+        int64_t up_s = esp_timer_get_time() / 1000000LL;
+        int64_t ago_s = (up_s >= st.last_sync_uptime_s) ? (up_s - st.last_sync_uptime_s) : 0;
+        snprintf(sync_detail, sizeof(sync_detail),
+                 "yes (count=%" PRIu32 ", %" PRId64 "s ago)",
+                 st.sync_count, ago_s);
+    } else {
+        snprintf(sync_detail, sizeof(sync_detail), "no (count=%" PRIu32 ")", st.sync_count);
+    }
+
+    snprintf(s_out_buf, sizeof(s_out_buf),
+             "Enabled:    %s\r\n"
+             "Synced:     %s\r\n"
+             "Server:     %s\r\n"
+             "Active[0]:  %s\r\n"
+             "Active[1]:  %s\r\n"
+             "Timezone:   %s\r\n"
+             "Local Time: %s\r\n"
+             "UTC Time:   %s (epoch=%" PRId64 ")\r\n"
+             "Floor:      %" PRId64 "\r\n",
+             st.enabled ? "yes" : "no",
+             sync_detail,
+             st.configured_server,
+             st.active_servers[0][0] ? st.active_servers[0] : "(none)",
+             st.active_servers[1][0] ? st.active_servers[1] : "(none)",
+             cfg.timezone[0] ? cfg.timezone : "UTC0",
+             local_buf,
+             utc_buf,
+             st.now_epoch,
+             st.floor_epoch);
+    write_str(s_out_buf);
+}
+
+static void print_cfg_update_err(esp_err_t err, const char *err_code, const char *err_msg)
+{
+    if (err == ESP_ERR_INVALID_STATE) {
+        write_str("error: busy: A server/network trial is in progress; try again when it ends.\r\n");
+    } else {
+        snprintf(s_out_buf, sizeof(s_out_buf), "error: %s: %s\r\n", err_code, err_msg);
+        write_str(s_out_buf);
+    }
 }
 
 static void print_restart_refusal(dks_restart_action_t act)
@@ -1287,6 +1442,33 @@ static void handle_human_command(const dks_console_cmd_t *cmd)
         }
         break;
     }
+    case DKS_CMD_NET_MDNS_HOSTNAME: {
+        if (cmd->args.net_mdns_hostname.hostname[0] == '\0') {
+            bridge_config_t cfg;
+            config_store_get(&cfg);
+            const char *eff = cfg.mdns_hostname[0] ? cfg.mdns_hostname : cfg.hostname;
+            snprintf(s_out_buf, sizeof(s_out_buf),
+                     "mDNS: %s (%s%s)\r\n",
+                     cfg.mdns_enabled ? "enabled" : "disabled",
+                     eff,
+                     cfg.mdns_hostname[0] ? "" : " (inherits net hostname)");
+            write_str(s_out_buf);
+            mbedtls_platform_zeroize(&cfg, sizeof(cfg));
+        } else {
+            cfg_mut_ctx_t ctx = { .cmd = cmd };
+            apply_config_update_with_restart(mut_net_mdns_hostname, &ctx, "invalid_hostname",
+                                             "Invalid mDNS hostname.");
+        }
+        break;
+    }
+    case DKS_CMD_NET_MDNS_ENABLE:
+        apply_config_update_with_restart(mut_net_mdns_enable, NULL, "config_save_failed",
+                                         "Failed to save mDNS configuration.");
+        break;
+    case DKS_CMD_NET_MDNS_DISABLE:
+        apply_config_update_with_restart(mut_net_mdns_disable, NULL, "config_save_failed",
+                                         "Failed to save mDNS configuration.");
+        break;
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
     case DKS_CMD_WIFI_SHOW:
         cmd_wifi_show();
@@ -1295,7 +1477,7 @@ static void handle_human_command(const dks_console_cmd_t *cmd)
         apply_config_update_with_restart(mut_wifi_off, NULL, "config_save_failed",
                                          "Failed to clear Wi-Fi credentials.");
         break;
-    case DKS_CMD_SETUP_WIFI:
+    case DKS_CMD_WIFI_SETUP:
         cmd_setup_wifi();
         break;
     case DKS_CMD_BLE_START: {
@@ -1309,6 +1491,10 @@ static void handle_human_command(const dks_console_cmd_t *cmd)
         }
         break;
     }
+    case DKS_CMD_BLE_STOP:
+        prov_ble_stop();
+        write_str("BLE provisioning stopped.\r\n");
+        break;
 #endif
     case DKS_CMD_SERVER_SHOW: {
         bridge_config_t cfg;
@@ -1435,6 +1621,97 @@ static void handle_human_command(const dks_console_cmd_t *cmd)
     case DKS_CMD_LOGIN:
         cmd_login();
         break;
+    case DKS_CMD_NTP_STATUS:
+        cmd_ntp_status();
+        break;
+    case DKS_CMD_NTP_SERVER: {
+        cfg_mut_ctx_t ctx = { .cmd = cmd };
+        esp_err_t upd = config_store_update(mut_ntp_server, &ctx);
+        if (upd != ESP_OK) {
+            print_cfg_update_err(upd, "invalid_ntp_server",
+                                 "Invalid NTP server (must be hostname/IPv4, max 64 chars).");
+            break;
+        }
+        bridge_config_t cfg;
+        config_store_get(&cfg);
+        clock_trust_reconfigure_sntp(cfg.ntp_enabled, cfg.ntp_server);
+        snprintf(s_out_buf, sizeof(s_out_buf),
+                 "NTP server set to %s.\r\n",
+                 cfg.ntp_server[0] ? cfg.ntp_server : "pool.ntp.org");
+        write_str(s_out_buf);
+        break;
+    }
+    case DKS_CMD_NTP_ENABLE: {
+        esp_err_t upd = config_store_update(mut_ntp_enable, NULL);
+        if (upd != ESP_OK) {
+            print_cfg_update_err(upd, "config_save_failed", "Failed to enable NTP.");
+            break;
+        }
+        bridge_config_t cfg;
+        config_store_get(&cfg);
+        clock_trust_reconfigure_sntp(true, cfg.ntp_server);
+        write_str("NTP enabled.\r\n");
+        break;
+    }
+    case DKS_CMD_NTP_DISABLE: {
+        esp_err_t upd = config_store_update(mut_ntp_disable, NULL);
+        if (upd != ESP_OK) {
+            print_cfg_update_err(upd, "config_save_failed", "Failed to disable NTP.");
+            break;
+        }
+        bridge_config_t cfg;
+        config_store_get(&cfg);
+        clock_trust_reconfigure_sntp(false, cfg.ntp_server);
+        write_str("NTP disabled.\r\n");
+        break;
+    }
+    case DKS_CMD_NTP_SYNC: {
+        write_str("Syncing NTP (up to 5 s)...\r\n");
+        esp_err_t err = clock_trust_sync_now(5000U);
+        if (err == ESP_ERR_INVALID_STATE) {
+            write_str("error: ntp_disabled: NTP is disabled (run 'ntp enable').\r\n");
+        } else if (err == ESP_OK) {
+            char utc_buf[36];
+            format_utc_time((int64_t)time(NULL), utc_buf, sizeof(utc_buf));
+            snprintf(s_out_buf, sizeof(s_out_buf), "Synced: %s\r\n", utc_buf);
+            write_str(s_out_buf);
+        } else {
+            write_str("NTP sync timed out (network may be offline or server unreachable).\r\n");
+        }
+        break;
+    }
+    case DKS_CMD_NTP_TZ: {
+        if (cmd->args.ntp_tz[0] == '\0') {
+            bridge_config_t cfg;
+            config_store_get(&cfg);
+            char local_buf[48];
+            format_local_time((int64_t)time(NULL), local_buf, sizeof(local_buf));
+            snprintf(s_out_buf, sizeof(s_out_buf),
+                     "Timezone:   %s\r\nLocal Time: %s\r\n",
+                     cfg.timezone[0] ? cfg.timezone : "UTC0",
+                     local_buf);
+            write_str(s_out_buf);
+        } else {
+            char posix_tz[65];
+            if (!clock_trust_resolve_tz(cmd->args.ntp_tz, posix_tz, sizeof(posix_tz))) {
+                write_str("error: invalid_tz: Unknown timezone or invalid POSIX TZ string.\r\n");
+                break;
+            }
+            esp_err_t upd = config_store_update(mut_ntp_tz, posix_tz);
+            if (upd != ESP_OK) {
+                print_cfg_update_err(upd, "invalid_tz", "Failed to save timezone.");
+                break;
+            }
+            clock_trust_apply_tz(posix_tz);
+            char local_buf[48];
+            format_local_time((int64_t)time(NULL), local_buf, sizeof(local_buf));
+            snprintf(s_out_buf, sizeof(s_out_buf),
+                     "Timezone set to %s (local: %s).\r\n",
+                     posix_tz, local_buf);
+            write_str(s_out_buf);
+        }
+        break;
+    }
     case DKS_CMD_LINE_TOO_LONG:
         write_str("error: line_too_long\r\n");
         break;

@@ -102,7 +102,7 @@ dks_console_cmd_kind_t dks_console_parse(
     }
 
     const char *cmd = toks[0];
-    if (ascii_eq_ci(cmd, "help")) {
+    if (ascii_eq_ci(cmd, "help") || strcmp(cmd, "?") == 0) {
         local.kind = (ntok == 1U) ? DKS_CMD_HELP : DKS_CMD_INVALID_ARGS;
     } else if (ascii_eq_ci(cmd, "id")) {
         local.kind = (ntok == 1U) ? DKS_CMD_ID : DKS_CMD_INVALID_ARGS;
@@ -149,6 +149,26 @@ dks_console_cmd_kind_t dks_console_parse(
             } else {
                 local.kind = DKS_CMD_INVALID_ARGS;
             }
+        } else if (ascii_eq_ci(toks[1], "mdns")) {
+            if (ntok >= 3U && ascii_eq_ci(toks[2], "hostname")) {
+                if (ntok == 3U) {
+                    local.args.net_mdns_hostname.hostname[0] = '\0';
+                    local.kind = DKS_CMD_NET_MDNS_HOSTNAME;
+                } else if (ntok == 4U &&
+                    copy_str(local.args.net_mdns_hostname.hostname,
+                             sizeof(local.args.net_mdns_hostname.hostname),
+                             toks[3])) {
+                    local.kind = DKS_CMD_NET_MDNS_HOSTNAME;
+                } else {
+                    local.kind = DKS_CMD_INVALID_ARGS;
+                }
+            } else if (ntok == 3U && ascii_eq_ci(toks[2], "enable")) {
+                local.kind = DKS_CMD_NET_MDNS_ENABLE;
+            } else if (ntok == 3U && ascii_eq_ci(toks[2], "disable")) {
+                local.kind = DKS_CMD_NET_MDNS_DISABLE;
+            } else {
+                local.kind = DKS_CMD_INVALID_ARGS;
+            }
         } else {
             local.kind = DKS_CMD_INVALID_ARGS;
         }
@@ -159,20 +179,18 @@ dks_console_cmd_kind_t dks_console_parse(
             local.kind = DKS_CMD_WIFI_SHOW;
         } else if (ntok == 2U && ascii_eq_ci(toks[1], "off")) {
             local.kind = DKS_CMD_WIFI_OFF;
+        } else if (ntok == 2U && ascii_eq_ci(toks[1], "setup")) {
+            local.kind = DKS_CMD_WIFI_SETUP;
         } else {
             local.kind = DKS_CMD_INVALID_ARGS;
-        }
-    } else if (ascii_eq_ci(cmd, "setup-wifi")) {
-        if (!wireless_enabled) {
-            local.kind = DKS_CMD_UNKNOWN;
-        } else {
-            local.kind = (ntok == 1U) ? DKS_CMD_SETUP_WIFI : DKS_CMD_INVALID_ARGS;
         }
     } else if (ascii_eq_ci(cmd, "ble")) {
         if (!wireless_enabled) {
             local.kind = DKS_CMD_UNKNOWN;
         } else if (ntok == 2U && ascii_eq_ci(toks[1], "start")) {
             local.kind = DKS_CMD_BLE_START;
+        } else if (ntok == 2U && ascii_eq_ci(toks[1], "stop")) {
+            local.kind = DKS_CMD_BLE_STOP;
         } else {
             local.kind = DKS_CMD_INVALID_ARGS;
         }
@@ -241,6 +259,50 @@ dks_console_cmd_kind_t dks_console_parse(
         }
     } else if (ascii_eq_ci(cmd, "login")) {
         local.kind = (ntok == 1U) ? DKS_CMD_LOGIN : DKS_CMD_INVALID_ARGS;
+    } else if (ascii_eq_ci(cmd, "ntp")) {
+        if (ntok == 1U) {
+            local.kind = DKS_CMD_NTP_STATUS;
+        } else if (ascii_eq_ci(toks[1], "status")) {
+            local.kind = (ntok == 2U) ? DKS_CMD_NTP_STATUS : DKS_CMD_INVALID_ARGS;
+        } else if (ascii_eq_ci(toks[1], "clear")) {
+            if (ntok == 2U) {
+                local.args.ntp_server[0] = '\0';
+                local.kind = DKS_CMD_NTP_SERVER;
+            } else {
+                local.kind = DKS_CMD_INVALID_ARGS;
+            }
+        } else if (ascii_eq_ci(toks[1], "server") || ascii_eq_ci(toks[1], "set")) {
+            if (ntok == 3U) {
+                if (ascii_eq_ci(toks[1], "server") && ascii_eq_ci(toks[2], "default")) {
+                    local.args.ntp_server[0] = '\0';
+                    local.kind = DKS_CMD_NTP_SERVER;
+                } else if (copy_str(local.args.ntp_server, sizeof(local.args.ntp_server), toks[2])) {
+                    local.kind = DKS_CMD_NTP_SERVER;
+                } else {
+                    local.kind = DKS_CMD_INVALID_ARGS;
+                }
+            } else {
+                local.kind = DKS_CMD_INVALID_ARGS;
+            }
+        } else if (ascii_eq_ci(toks[1], "enable")) {
+            local.kind = (ntok == 2U) ? DKS_CMD_NTP_ENABLE : DKS_CMD_INVALID_ARGS;
+        } else if (ascii_eq_ci(toks[1], "disable")) {
+            local.kind = (ntok == 2U) ? DKS_CMD_NTP_DISABLE : DKS_CMD_INVALID_ARGS;
+        } else if (ascii_eq_ci(toks[1], "sync")) {
+            local.kind = (ntok == 2U) ? DKS_CMD_NTP_SYNC : DKS_CMD_INVALID_ARGS;
+        } else if (ascii_eq_ci(toks[1], "tz")) {
+            if (ntok == 2U) {
+                local.args.ntp_tz[0] = '\0';
+                local.kind = DKS_CMD_NTP_TZ;
+            } else if (ntok == 3U &&
+                       copy_str(local.args.ntp_tz, sizeof(local.args.ntp_tz), toks[2])) {
+                local.kind = DKS_CMD_NTP_TZ;
+            } else {
+                local.kind = DKS_CMD_INVALID_ARGS;
+            }
+        } else {
+            local.kind = DKS_CMD_INVALID_ARGS;
+        }
     } else {
         local.kind = DKS_CMD_UNKNOWN;
     }

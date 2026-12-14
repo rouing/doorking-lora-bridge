@@ -21,12 +21,17 @@ typedef struct {
     char wifi_ssid[33];
     char wifi_pass[65];
     char hostname[33];
+    char mdns_hostname[33];
+    bool mdns_enabled;
     bool eth_use_static;
     char eth_ip[16];
     char eth_netmask[16];
     char eth_gateway[16];
     char eth_dns[16];
     char server_url[CONFIG_SERVER_URL_MAX];
+    char ntp_server[65];
+    bool ntp_enabled;
+    char timezone[65];
     uint8_t data_bits;   /* 8 */
     uint8_t parity;      /* 0=None */
     uint8_t stop_bits;   /* 0=1 stop bit (USB CDC bCharFormat) */

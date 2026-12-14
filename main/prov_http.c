@@ -110,7 +110,12 @@ static bool validate_host_and_origin(httpd_req_t *req)
     eth_mgr_get_status(&eth);
     wifi_mgr_get_status(&wifi);
 
-    const char *hostname = (cfg.hostname[0] != '\0') ? cfg.hostname : CONFIG_DEFAULT_HOSTNAME;
+    const char *hostname = NULL;
+    if (cfg.mdns_enabled) {
+        hostname = (cfg.mdns_hostname[0] != '\0')
+            ? cfg.mdns_hostname
+            : ((cfg.hostname[0] != '\0') ? cfg.hostname : CONFIG_DEFAULT_HOSTNAME);
+    }
     char bare_host[128] = {0};
 
     bool host_ok = dks_http_check_host(

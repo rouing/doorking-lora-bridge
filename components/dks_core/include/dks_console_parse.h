@@ -24,10 +24,14 @@ typedef enum {
     DKS_CMD_NET_DHCP,
     DKS_CMD_NET_STATIC,
     DKS_CMD_NET_HOSTNAME,
+    DKS_CMD_NET_MDNS_HOSTNAME,
+    DKS_CMD_NET_MDNS_ENABLE,
+    DKS_CMD_NET_MDNS_DISABLE,
     DKS_CMD_WIFI_SHOW,
     DKS_CMD_WIFI_OFF,
-    DKS_CMD_SETUP_WIFI,
+    DKS_CMD_WIFI_SETUP,
     DKS_CMD_BLE_START,
+    DKS_CMD_BLE_STOP,
     DKS_CMD_SERVER_SHOW,
     DKS_CMD_SERVER_SET,
     DKS_CMD_SERVER_CLEAR,
@@ -40,6 +44,12 @@ typedef enum {
     DKS_CMD_LOG_ON,
     DKS_CMD_LOG_OFF,
     DKS_CMD_LOGIN,
+    DKS_CMD_NTP_STATUS,
+    DKS_CMD_NTP_SERVER,
+    DKS_CMD_NTP_ENABLE,
+    DKS_CMD_NTP_DISABLE,
+    DKS_CMD_NTP_SYNC,
+    DKS_CMD_NTP_TZ,
 } dks_console_cmd_kind_t;
 
 typedef struct {
@@ -57,6 +67,9 @@ typedef struct {
             char hostname[64];
         } net_hostname;
         struct {
+            char hostname[64];
+        } net_mdns_hostname;
+        struct {
             char url[DKS_CONSOLE_LINE_MAX + 1];
         } server_set;
         struct {
@@ -66,6 +79,8 @@ typedef struct {
         struct {
             bool yes;
         } reset;
+        char ntp_server[65];
+        char ntp_tz[65];
     } args;
 } dks_console_cmd_t;
 
@@ -74,7 +89,7 @@ typedef struct {
  * - Lines > 256 chars -> DKS_CMD_LINE_TOO_LONG.
  * - Empty/whitespace-only -> DKS_CMD_EMPTY.
  * - First non-whitespace '{' -> DKS_CMD_NDJSON.
- * - Wireless commands (wifi, wifi off, setup-wifi, ble start) return DKS_CMD_UNKNOWN
+ * - Wireless commands (wifi, wifi off, wifi setup, ble start, ble stop) return DKS_CMD_UNKNOWN
  *   when wireless_enabled is false.
  */
 dks_console_cmd_kind_t dks_console_parse(

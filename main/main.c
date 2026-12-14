@@ -201,13 +201,20 @@ static void dks_nvs_init(void)
 
 static void init_mdns(const bridge_config_t *cfg)
 {
+    if (cfg && !cfg->mdns_enabled) {
+        ESP_LOGI(TAG, "mDNS disabled by configuration");
+        return;
+    }
+
     esp_err_t err = mdns_init();
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "mdns_init failed: %s", esp_err_to_name(err));
         return;
     }
 
-    const char *host = (cfg && cfg->hostname[0] != '\0') ? cfg->hostname : CONFIG_DEFAULT_HOSTNAME;
+    const char *host = (cfg && cfg->mdns_hostname[0] != '\0')
+        ? cfg->mdns_hostname
+        : ((cfg && cfg->hostname[0] != '\0') ? cfg->hostname : CONFIG_DEFAULT_HOSTNAME);
     err = mdns_hostname_set(host);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "mdns_hostname_set(%s) failed: %s", host, esp_err_to_name(err));
@@ -471,6 +478,7 @@ void app_main(void)
     ota_mgr_init();
     ESP_ERROR_CHECK(usb_serial_host_init(&cfg));
     clock_trust_boot();
+    clock_trust_start_sntp();
     ESP_ERROR_CHECK(admin_init());
     ESP_ERROR_CHECK(sec2_mgr_init());
     ESP_ERROR_CHECK(ws_bridge_init(&cfg));

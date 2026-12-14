@@ -69,6 +69,8 @@ void config_store_defaults(bridge_config_t *cfg)
     }
     memset(cfg, 0, sizeof(*cfg));
     fill_default_hostname(cfg->hostname, sizeof(cfg->hostname));
+    cfg->mdns_hostname[0] = '\0';
+    cfg->mdns_enabled = true;
     cfg->eth_use_static = false;
     cfg->eth_ip[0] = '\0';
     strncpy(cfg->eth_netmask, CONFIG_DEFAULT_ETH_NETMASK, sizeof(cfg->eth_netmask) - 1);
@@ -76,6 +78,9 @@ void config_store_defaults(bridge_config_t *cfg)
     cfg->eth_dns[0] = '\0';
     strncpy(cfg->server_url, CONFIG_DKS_DEFAULT_SERVER_URL, sizeof(cfg->server_url) - 1);
     cfg->server_url[sizeof(cfg->server_url) - 1] = '\0';
+    cfg->ntp_server[0] = '\0';
+    cfg->ntp_enabled = true;
+    strlcpy(cfg->timezone, "UTC0", sizeof(cfg->timezone));
     cfg->data_bits = CONFIG_DEFAULT_DATA_BITS;
     cfg->parity = CONFIG_DEFAULT_PARITY;
     cfg->stop_bits = CONFIG_DEFAULT_STOP_BITS;
@@ -86,6 +91,52 @@ void config_store_defaults(bridge_config_t *cfg)
 bool config_store_is_host_allowed(const char *server_url)
 {
     return dks_url_is_valid_wss(server_url);
+}
+
+static bool is_valid_ntp_server(const char *s)
+{
+    if (!s) {
+        return false;
+    }
+    if (s[0] == '\0') {
+        return true;
+    }
+    size_t len = strnlen(s, 65U);
+    if (len == 0U || len > 64U) {
+        return false;
+    }
+    if (s[0] == '-' || s[0] == '.' || s[len - 1U] == '-' || s[len - 1U] == '.') {
+        return false;
+    }
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        bool ok = (c >= 'a' && c <= 'z') ||
+                  (c >= 'A' && c <= 'Z') ||
+                  (c >= '0' && c <= '9') ||
+                  c == '.' || c == '-';
+        if (!ok) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool is_valid_tz_str(const char *s)
+{
+    if (!s || s[0] == '\0') {
+        return false;
+    }
+    size_t len = strnlen(s, 65U);
+    if (len == 0U || len > 64U) {
+        return false;
+    }
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c < 0x21U || c > 0x7EU || c == '/') {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool config_store_validate(const bridge_config_t *cfg)
@@ -106,7 +157,19 @@ bool config_store_validate(const bridge_config_t *cfg)
         .parity = cfg->parity,
         .stop_bits = cfg->stop_bits,
     };
-    return dks_cfg_validate(&fields);
+    if (!dks_cfg_validate(&fields)) {
+        return false;
+    }
+    if (cfg->mdns_hostname[0] != '\0' && !dks_hostname_valid(cfg->mdns_hostname)) {
+        return false;
+    }
+    if (!is_valid_ntp_server(cfg->ntp_server)) {
+        return false;
+    }
+    if (!is_valid_tz_str(cfg->timezone)) {
+        return false;
+    }
+    return true;
 }
 
 static void read_nvs_str(nvs_handle_t h, const char *key, char *dst, size_t dst_size)
@@ -149,6 +212,11 @@ esp_err_t config_store_load(void)
     if (loaded.hostname[0] == '\0' || strcmp(loaded.hostname, CONFIG_DEFAULT_HOSTNAME) == 0) {
         fill_default_hostname(loaded.hostname, sizeof(loaded.hostname));
     }
+    read_nvs_str(h, "mdns_host", loaded.mdns_hostname, sizeof(loaded.mdns_hostname));
+    uint8_t mdns_en = 1;
+    if (nvs_get_u8(h, "mdns_en", &mdns_en) == ESP_OK) {
+        loaded.mdns_enabled = (mdns_en != 0);
+    }
 
     uint8_t eth_static = 0;
     if (nvs_get_u8(h, "eth_static", &eth_static) == ESP_OK) {
@@ -160,6 +228,15 @@ esp_err_t config_store_load(void)
     read_nvs_str(h, "eth_dns", loaded.eth_dns, sizeof(loaded.eth_dns));
 
     read_nvs_str(h, "server_url", loaded.server_url, sizeof(loaded.server_url));
+    read_nvs_str(h, "ntp_srv", loaded.ntp_server, sizeof(loaded.ntp_server));
+    uint8_t ntp_en = 1;
+    if (nvs_get_u8(h, "ntp_en", &ntp_en) == ESP_OK) {
+        loaded.ntp_enabled = (ntp_en != 0);
+    }
+    read_nvs_str(h, "tz", loaded.timezone, sizeof(loaded.timezone));
+    if (loaded.timezone[0] == '\0') {
+        strlcpy(loaded.timezone, "UTC0", sizeof(loaded.timezone));
+    }
     (void)nvs_get_u8(h, "data_bits", &loaded.data_bits);
     (void)nvs_get_u8(h, "parity", &loaded.parity);
     (void)nvs_get_u8(h, "stop_bits", &loaded.stop_bits);
@@ -279,12 +356,17 @@ static esp_err_t write_cfg_keys(nvs_handle_t h, const bridge_config_t *cfg)
     if ((err = nvs_set_str(h, "wifi_ssid", cfg->wifi_ssid)) != ESP_OK ||
         (err = nvs_set_str(h, "wifi_pass", cfg->wifi_pass)) != ESP_OK ||
         (err = nvs_set_str(h, "hostname", cfg->hostname)) != ESP_OK ||
+        (err = nvs_set_str(h, "mdns_host", cfg->mdns_hostname)) != ESP_OK ||
+        (err = nvs_set_u8(h, "mdns_en", cfg->mdns_enabled ? 1 : 0)) != ESP_OK ||
         (err = nvs_set_u8(h, "eth_static", cfg->eth_use_static ? 1 : 0)) != ESP_OK ||
         (err = nvs_set_str(h, "eth_ip", cfg->eth_ip)) != ESP_OK ||
         (err = nvs_set_str(h, "eth_mask", cfg->eth_netmask)) != ESP_OK ||
         (err = nvs_set_str(h, "eth_gw", cfg->eth_gateway)) != ESP_OK ||
         (err = nvs_set_str(h, "eth_dns", cfg->eth_dns)) != ESP_OK ||
         (err = nvs_set_str(h, "server_url", cfg->server_url)) != ESP_OK ||
+        (err = nvs_set_str(h, "ntp_srv", cfg->ntp_server)) != ESP_OK ||
+        (err = nvs_set_u8(h, "ntp_en", cfg->ntp_enabled ? 1 : 0)) != ESP_OK ||
+        (err = nvs_set_str(h, "tz", cfg->timezone)) != ESP_OK ||
         (err = nvs_set_u8(h, "data_bits", cfg->data_bits)) != ESP_OK ||
         (err = nvs_set_u8(h, "parity", cfg->parity)) != ESP_OK ||
         (err = nvs_set_u8(h, "stop_bits", cfg->stop_bits)) != ESP_OK ||
