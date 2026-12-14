@@ -26,10 +26,11 @@
 #include "mbedtls/platform_util.h"
 #include "mdns.h"
 #include "nvs_flash.h"
+#include "prov_http.h"
 #include "prov_mgr.h"
 #include "prov_serial.h"
+#include "restart_gate.h"
 #include "usb_serial_host.h"
-#include "web_server.h"
 #include "wifi_mgr.h"
 #include "ws_bridge.h"
 
@@ -85,7 +86,6 @@ static const char *TAG = "main";
 #define FULL_KEY_RESET_HOLD_TICKS 150 /* 150 * 100 ms = 15 s */
 #endif
 
-static bool s_mdns_ready = false;
 #if CONFIG_DKS_EXT_LED_GPIO >= 0
 static TaskHandle_t s_led_task = NULL;
 #endif
@@ -152,15 +152,13 @@ static void dks_nvs_init(void)
         } else if (kact == DKS_NVS_KEY_ACT_RESTART) {
             ESP_LOGE(TAG, "Unrecoverable nvs_keys error (%d); restarting", (int)kerr);
             mbedtls_platform_zeroize(&sec_cfg, sizeof(sec_cfg));
-            /* shortcut: migrate to dks_restart() in Wave F3 (AD-38) */
-            esp_restart();
+            (void)dks_restart(DKS_RESTART_REASON_RESET_SETTINGS, DKS_RESTART_LOCAL_RESET);
         }
 
         if (key_res != ESP_OK) {
             ESP_LOGE(TAG, "nvs_keys setup failed (%s); restarting", esp_err_to_name(key_res));
             mbedtls_platform_zeroize(&sec_cfg, sizeof(sec_cfg));
-            /* shortcut: migrate to dks_restart() in Wave F3 (AD-38) */
-            esp_restart();
+            (void)dks_restart(DKS_RESTART_REASON_RESET_SETTINGS, DKS_RESTART_LOCAL_RESET);
         }
     }
 
@@ -180,16 +178,14 @@ static void dks_nvs_init(void)
                 ESP_LOGE(TAG, "nvs_flash_erase_partition failed (%s); restarting",
                          esp_err_to_name(erase_err));
                 mbedtls_platform_zeroize(&sec_cfg, sizeof(sec_cfg));
-                /* shortcut: migrate to dks_restart() in Wave F3 (AD-38) */
-                esp_restart();
+                (void)dks_restart(DKS_RESTART_REASON_RESET_SETTINGS, DKS_RESTART_LOCAL_RESET);
             }
             continue;
         }
         ESP_LOGE(TAG, "NVS mount failed (%s, attempt=%u); restarting",
                  esp_err_to_name(err), (unsigned)attempt);
         mbedtls_platform_zeroize(&sec_cfg, sizeof(sec_cfg));
-        /* shortcut: migrate to dks_restart() in Wave F3 (AD-38) */
-        esp_restart();
+        (void)dks_restart(DKS_RESTART_REASON_RESET_SETTINGS, DKS_RESTART_LOCAL_RESET);
     }
 }
 
@@ -233,35 +229,6 @@ static void ext_led_status_task(void *arg)
 }
 #endif
 
-static void update_mdns_bridge_txt(bool prov_open, bool provisioned)
-{
-    if (!s_mdns_ready) {
-        return;
-    }
-
-    mdns_txt_item_t txt[] = {
-        { "id", device_identity_get_id() },
-        { "fw", esp_app_get_description()->version },
-        { "state", provisioned ? "provisioned" : "unprovisioned" },
-        { "prov", prov_open ? "open" : "closed" },
-    };
-
-    esp_err_t err = mdns_service_txt_set("_dks-bridge", "_tcp", txt, sizeof(txt) / sizeof(txt[0]));
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "mdns_service_txt_set(_dks-bridge._tcp) failed: %s", esp_err_to_name(err));
-    }
-}
-
-static void on_prov_state_changed(bool prov_open, bool provisioned)
-{
-    update_mdns_bridge_txt(prov_open, provisioned);
-#if CONFIG_DKS_EXT_LED_GPIO >= 0
-    if (s_led_task != NULL) {
-        xTaskNotifyGive(s_led_task);
-    }
-#endif
-}
-
 static void init_mdns(const bridge_config_t *cfg)
 {
     esp_err_t err = mdns_init();
@@ -276,33 +243,52 @@ static void init_mdns(const bridge_config_t *cfg)
         ESP_LOGW(TAG, "mdns_hostname_set(%s) failed: %s", host, esp_err_to_name(err));
     }
 
-    err = mdns_instance_name_set("DoorKing LoRa USB Bridge");
+    char suffix[5];
+    device_identity_get_short_suffix(suffix);
+    char inst_name[24];
+    snprintf(inst_name, sizeof(inst_name), "DKS-Bridge-%s", suffix);
+
+    err = mdns_instance_name_set(inst_name);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "mdns_instance_name_set failed: %s", esp_err_to_name(err));
     }
 
-    err = mdns_service_add("DoorKing LoRa USB Bridge", "_http", "_tcp", 80, NULL, 0);
+    err = mdns_service_add(inst_name, "_http", "_tcp", 80, NULL, 0);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "mdns_service_add(_http._tcp) failed: %s", esp_err_to_name(err));
     }
 
-    bool provisioned = config_store_is_provisioned(cfg);
     mdns_txt_item_t bridge_txt[] = {
         { "id", device_identity_get_id() },
         { "fw", esp_app_get_description()->version },
-        { "state", provisioned ? "provisioned" : "unprovisioned" },
-        { "prov", prov_mgr_is_open() ? "open" : "closed" },
+        { "variant", CONFIG_DKS_BOARD_VARIANT },
     };
-    err = mdns_service_add("DoorKing LoRa USB Bridge", "_dks-bridge", "_tcp", 80,
+    err = mdns_service_add(inst_name, "_dks-bridge", "_tcp", 80,
                            bridge_txt, sizeof(bridge_txt) / sizeof(bridge_txt[0]));
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "mdns_service_add(_dks-bridge._tcp) failed: %s", esp_err_to_name(err));
-    } else {
-        s_mdns_ready = true;
     }
 
-    ESP_LOGI(TAG, "mDNS initialized: http://%s.local (_http._tcp + _dks-bridge._tcp)", host);
+    ESP_LOGI(TAG, "mDNS initialized: http://%s.local (%s, _http._tcp + _dks-bridge._tcp)",
+             host, inst_name);
 }
+
+#if CONFIG_DKS_EXT_BTN_GPIO >= 0
+static void settings_reset_hook(void)
+{
+    (void)config_store_reset();
+    ws_bridge_zeroize_claim_code();
+    ws_bridge_clear_rtc_backoff();
+}
+
+static void factory_reset_hook(void)
+{
+    (void)config_store_reset();
+    (void)device_identity_wipe_for_factory_key_reset();
+    ws_bridge_zeroize_claim_code();
+    ws_bridge_clear_rtc_backoff();
+}
+#endif
 
 static void supervisor_task(void *arg)
 {
@@ -348,30 +334,27 @@ static void supervisor_task(void *arg)
             btn_hold_ticks++;
             if (btn_hold_ticks >= FULL_KEY_RESET_HOLD_TICKS) {
                 ESP_LOGW(TAG, "Full factory reset triggered via external button");
-                (void)config_store_reset();
-                (void)device_identity_wipe_for_factory_key_reset();
-                ws_bridge_zeroize_claim_code();
-                esp_restart();
+                (void)dks_restart_with_hook(DKS_RESTART_REASON_FACTORY_RESET,
+                                            DKS_RESTART_LOCAL_RESET,
+                                            factory_reset_hook);
             } else if (btn_hold_ticks == SETTINGS_RESET_HOLD_TICKS) {
                 ESP_LOGW(TAG, "External button held >= 5s: release before 15s for settings wipe");
             }
         } else {
             if (btn_hold_ticks >= SETTINGS_RESET_HOLD_TICKS && btn_hold_ticks < FULL_KEY_RESET_HOLD_TICKS) {
                 ESP_LOGW(TAG, "Settings reset triggered via external button");
-                (void)config_store_reset();
-                ws_bridge_zeroize_claim_code();
-                esp_restart();
+                (void)dks_restart_with_hook(DKS_RESTART_REASON_RESET_SETTINGS,
+                                            DKS_RESTART_LOCAL_RESET,
+                                            settings_reset_hook);
             } else if (btn_hold_ticks >= PROV_SHORT_MIN_TICKS && btn_hold_ticks <= PROV_SHORT_MAX_TICKS) {
-                ESP_LOGI(TAG, "External button short press detected; kicking reconnect and opening %ds provisioning window",
-                         BRIDGE_PROV_BUTTON_WINDOW_S);
+                ESP_LOGI(TAG, "External button short press detected; kicking reconnect");
                 ws_bridge_note_button_press();
-                prov_mgr_open(BRIDGE_PROV_BUTTON_WINDOW_S);
             }
             btn_hold_ticks = 0;
         }
 #endif
 
-        /* Auto-recovery check once per second */
+        /* Auto-recovery check once per second (never armed during a mandated wait) */
         if (++recovery_check_ticks >= 10) {
             recovery_check_ticks = 0;
 
@@ -390,7 +373,7 @@ static void supervisor_task(void *arg)
             bool net_expected = eth.link_up;
 #endif
 
-            if (ws.connected || !ws_configured || !net_expected) {
+            if (ws.connected || !ws_configured || !net_expected || ws_bridge_is_mandated_wait()) {
                 disconn_start_us = 0;
             } else {
                 int64_t now_us = esp_timer_get_time();
@@ -400,8 +383,9 @@ static void supervisor_task(void *arg)
                     ESP_LOGW(TAG,
                              "WebSocket continuously disconnected for >= %ds; triggering auto-recovery reboot",
                              BRIDGE_AUTO_RECOVERY_S);
-                    vTaskDelay(pdMS_TO_TICKS(200));
-                    esp_restart();
+                    if (dks_restart(DKS_RESTART_REASON_AUTO_RECOVERY, DKS_RESTART_TIMER) == ESP_OK) {
+                        disconn_start_us = 0;
+                    }
                 }
             }
         }
@@ -472,9 +456,9 @@ void app_main(void)
     init_mdns(&cfg);
     ESP_ERROR_CHECK(usb_serial_host_init(&cfg));
     ESP_ERROR_CHECK(ws_bridge_init(&cfg));
-    ESP_ERROR_CHECK(prov_mgr_init(on_prov_state_changed));
+    ESP_ERROR_CHECK(prov_mgr_init());
     ESP_ERROR_CHECK(prov_serial_init());
-    ESP_ERROR_CHECK(web_server_start());
+    ESP_ERROR_CHECK(prov_http_start());
 
 #if CONFIG_DKS_EXT_LED_GPIO >= 0
     xTaskCreate(ext_led_status_task, "ext_led", 2048, NULL, 3, &s_led_task);

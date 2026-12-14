@@ -39,21 +39,13 @@ void config_store_defaults(bridge_config_t *cfg)
     cfg->data_bits = CONFIG_DEFAULT_DATA_BITS;
     cfg->parity = CONFIG_DEFAULT_PARITY;
     cfg->stop_bits = CONFIG_DEFAULT_STOP_BITS;
-    cfg->usb_vid = 0;
-    cfg->usb_pid = 0;
+    cfg->configured = false;
+    cfg->linked = false;
 }
 
 bool config_store_is_host_allowed(const char *server_url)
 {
     return dks_url_is_valid_wss(server_url);
-}
-
-bool config_store_is_provisioned(const bridge_config_t *cfg)
-{
-    if (!cfg || cfg->server_url[0] == '\0') {
-        return false;
-    }
-    return config_store_is_host_allowed(cfg->server_url);
 }
 
 bool config_store_validate(const bridge_config_t *cfg)
@@ -128,8 +120,14 @@ esp_err_t config_store_load(void)
     (void)nvs_get_u8(h, "data_bits", &loaded.data_bits);
     (void)nvs_get_u8(h, "parity", &loaded.parity);
     (void)nvs_get_u8(h, "stop_bits", &loaded.stop_bits);
-    (void)nvs_get_u16(h, "usb_vid", &loaded.usb_vid);
-    (void)nvs_get_u16(h, "usb_pid", &loaded.usb_pid);
+    uint8_t u8v = 0;
+    if (nvs_get_u8(h, "configured", &u8v) == ESP_OK) {
+        loaded.configured = (u8v != 0);
+    }
+    u8v = 0;
+    if (nvs_get_u8(h, "linked", &u8v) == ESP_OK) {
+        loaded.linked = (u8v != 0);
+    }
 
     nvs_close(h);
 
@@ -147,15 +145,15 @@ esp_err_t config_store_load(void)
     s_cfg = loaded;
     xSemaphoreGive(s_cfg_mutex);
 
-    ESP_LOGI(TAG, "Config loaded: host=%s server=%s baud=%u %u%c%u vid=0x%04X pid=0x%04X",
+    ESP_LOGI(TAG, "Config loaded: host=%s server=%s baud=%u %u%c%u configured=%d linked=%d",
              loaded.hostname,
              loaded.server_url[0] ? loaded.server_url : "(unset)",
              (unsigned)DKS_FIXED_BAUD_RATE,
              loaded.data_bits,
              loaded.parity == 0 ? 'N' : (loaded.parity == 1 ? 'O' : 'E'),
              loaded.stop_bits == 2 ? 2 : 1,
-             loaded.usb_vid,
-             loaded.usb_pid);
+             loaded.configured ? 1 : 0,
+             loaded.linked ? 1 : 0);
     return ESP_OK;
 }
 
@@ -193,8 +191,8 @@ esp_err_t config_store_save(const bridge_config_t *cfg)
         (err = nvs_set_u8(h, "data_bits", cfg->data_bits)) != ESP_OK ||
         (err = nvs_set_u8(h, "parity", cfg->parity)) != ESP_OK ||
         (err = nvs_set_u8(h, "stop_bits", cfg->stop_bits)) != ESP_OK ||
-        (err = nvs_set_u16(h, "usb_vid", cfg->usb_vid)) != ESP_OK ||
-        (err = nvs_set_u16(h, "usb_pid", cfg->usb_pid)) != ESP_OK ||
+        (err = nvs_set_u8(h, "configured", cfg->configured ? 1 : 0)) != ESP_OK ||
+        (err = nvs_set_u8(h, "linked", cfg->linked ? 1 : 0)) != ESP_OK ||
         (err = nvs_commit(h)) != ESP_OK) {
         ESP_LOGE(TAG, "Failed saving config to NVS: %s", esp_err_to_name(err));
         nvs_close(h);

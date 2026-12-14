@@ -20,6 +20,7 @@
 #include "mbedtls/base64.h"
 #include "psa/crypto.h"
 #include "prov_mgr.h"
+#include "restart_gate.h"
 #include "sdkconfig.h"
 #include "usb_serial_host.h"
 
@@ -97,9 +98,17 @@ void ws_msg_claim_init(void)
     generate_new_claim_code();
 }
 
-const char *ws_bridge_get_claim_code(void)
+bool ws_bridge_get_claim_code(char out[10])
 {
-    return s_claim_ready ? s_claim_code : "";
+    if (!out) {
+        return false;
+    }
+    if (!s_claim_ready) {
+        out[0] = '\0';
+        return false;
+    }
+    memcpy(out, s_claim_code, DKS_CLAIM_CODE_BUF_SIZE);
+    return true;
 }
 
 void ws_bridge_zeroize_claim_code(void)
@@ -271,6 +280,10 @@ void send_hello_msg(void)
 
     cJSON *root = dks_proto_build_hello(&params);
     if (root) {
+        cJSON *features = cJSON_GetObjectItemCaseSensitive(root, "features");
+        if (cJSON_IsArray(features)) {
+            cJSON_AddItemToArray(features, cJSON_CreateString("local_setup_page"));
+        }
         (void)ws_msg_enqueue_cjson(DKS_TEXT_PRIO_1_AUTH_HELLO_ACK, root);
         cJSON_Delete(root);
     }
@@ -654,10 +667,10 @@ void handle_control_json(const char *json_str)
             }
 #if CONFIG_DKS_EXT_BTN_GPIO >= 0
             xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-            int64_t press_us = s_pending_button_press_us;
-            s_pending_button_press_us = 0;
+            int64_t deadline_us = s_pending_button_deadline_us;
+            s_pending_button_deadline_us = 0;
             xSemaphoreGive(s_state_mutex);
-            if (dks_button_press_is_fresh(press_us, esp_timer_get_time())) {
+            if (deadline_us > 0 && esp_timer_get_time() <= deadline_us) {
                 static const char k_btn_msg[] = "{\"type\":\"button\",\"press\":\"short\"}";
                 (void)ws_msg_enqueue_text(DKS_TEXT_PRIO_4_TELEMETRY, k_btn_msg, sizeof(k_btn_msg) - 1);
             }
@@ -723,15 +736,20 @@ void handle_control_json(const char *json_str)
 
         if (cJSON_IsString(state_item) && state_item->valuestring) {
             if (strcmp(state_item->valuestring, "open") == 0) {
-                if (usb_serial_host_txn_active()) {
-                    ESP_LOGW(TAG, "Session open received while serial transaction is active");
-                    report_data_loss(ERR_KIND_SERIAL_UNAVAILABLE, 0);
-                }
-
-                tx_rb_clear();
-                ws_msg_drop_pending_credit();
                 int64_t now_us = esp_timer_get_time();
                 xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+                if (dks_restart_gate_is_pending()) {
+                    xSemaphoreGive(s_state_mutex);
+                    cJSON *ack = dks_proto_build_session_ack(req_id, "busy");
+                    if (ack) {
+                        cJSON_AddStringToObject(ack, "reason", "restarting");
+                        (void)ws_msg_enqueue_cjson(DKS_TEXT_PRIO_1_AUTH_HELLO_ACK, ack);
+                        cJSON_Delete(ack);
+                    }
+                    ESP_LOGW(TAG, "Session open refused: restart pending (id=%" PRIu32 ")", req_id);
+                    cJSON_Delete(root);
+                    return;
+                }
                 s_session_id = req_id;
                 s_session_written = 0;
                 dks_credit_pacer_on_session_open(&s_credit_pacer, req_id, now_us);
@@ -741,6 +759,14 @@ void handle_control_json(const char *json_str)
                 s_session_open = true;
                 s_session_closing = false;
                 xSemaphoreGive(s_state_mutex);
+
+                if (usb_serial_host_txn_active()) {
+                    ESP_LOGW(TAG, "Session open received while serial transaction is active");
+                    report_data_loss(ERR_KIND_SERIAL_UNAVAILABLE, 0);
+                }
+
+                tx_rb_clear();
+                ws_msg_drop_pending_credit();
 
                 send_session_ack(req_id, "open");
                 ESP_LOGI(TAG, "Session opened (id=%" PRIu32 ", buffers flushed)", req_id);

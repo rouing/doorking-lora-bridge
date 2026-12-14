@@ -48,7 +48,18 @@ static char s_ble_name[24];
 static char s_rx_buf[BLE_RX_BUF_SIZE];
 static size_t s_rx_len = 0;
 
+static char s_cached_info[BLE_RESP_BUF_SIZE];
+static size_t s_cached_info_len = 0;
+static bool s_cached_info_valid = false;
+
 static void start_advertising(void);
+
+static void clear_cached_info(void)
+{
+    s_cached_info_valid = false;
+    s_cached_info_len = 0;
+    s_cached_info[0] = '\0';
+}
 
 static bool is_complete_json_object(const char *buf, size_t len)
 {
@@ -104,12 +115,14 @@ static void send_notify_chunked(const char *data, size_t len)
         }
         struct os_mbuf *om = ble_hs_mbuf_from_flat(data + off, (uint16_t)chunk);
         if (!om) {
-            ESP_LOGW(TAG, "Failed allocating notify mbuf");
+            ESP_LOGW(TAG, "Failed allocating notify mbuf; terminating connection");
+            (void)ble_gap_terminate(s_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
             return;
         }
         int rc = ble_gatts_notify_custom(s_conn_handle, s_ctrl_val_handle, om);
         if (rc != 0) {
-            ESP_LOGW(TAG, "ble_gatts_notify_custom failed (rc=%d)", rc);
+            ESP_LOGW(TAG, "ble_gatts_notify_custom failed (rc=%d); terminating connection", rc);
+            (void)ble_gap_terminate(s_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
             return;
         }
         off += chunk;
@@ -119,7 +132,7 @@ static void send_notify_chunked(const char *data, size_t len)
 static void process_rx_command(const char *cmd_str)
 {
     char resp[BLE_RESP_BUF_SIZE];
-    esp_err_t err = prov_mgr_handle_json(cmd_str, resp, sizeof(resp) - 2);
+    esp_err_t err = prov_mgr_handle_json(PROV_CARRIER_BLE, cmd_str, resp, sizeof(resp) - 2);
     if (err != ESP_OK) {
         snprintf(resp, sizeof(resp) - 2, "{\"ok\":false,\"error\":\"internal_error\"}");
     }
@@ -140,11 +153,16 @@ static int gatt_info_access_cb(uint16_t conn_handle, uint16_t attr_handle,
         return BLE_ATT_ERR_UNLIKELY;
     }
 
-    char info[BLE_RESP_BUF_SIZE];
-    if (prov_mgr_build_info_json(info, sizeof(info)) != ESP_OK) {
-        return BLE_ATT_ERR_UNLIKELY;
+    if (!s_cached_info_valid) {
+        if (prov_mgr_build_info_json(s_cached_info, sizeof(s_cached_info)) != ESP_OK) {
+            clear_cached_info();
+            return BLE_ATT_ERR_UNLIKELY;
+        }
+        s_cached_info_len = strlen(s_cached_info);
+        s_cached_info_valid = true;
     }
-    int rc = os_mbuf_append(ctxt->om, info, (uint16_t)strlen(info));
+
+    int rc = os_mbuf_append(ctxt->om, s_cached_info, (uint16_t)s_cached_info_len);
     return (rc == 0) ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
 }
 
@@ -225,7 +243,7 @@ static const struct ble_gatt_svc_def s_gatt_svcs[] = {
                 .uuid = &k_chr_ctrl_uuid.u,
                 .access_cb = gatt_ctrl_access_cb,
                 .val_handle = &s_ctrl_val_handle,
-                .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_NOTIFY,
+                .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC | BLE_GATT_CHR_F_NOTIFY,
             },
             { 0 },
         },
@@ -244,10 +262,13 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
             s_conn_mtu = ble_att_mtu(s_conn_handle);
             s_notify_enabled = false;
             s_rx_len = 0;
+            clear_cached_info();
             ESP_LOGI(TAG, "BLE client connected (handle=%u, mtu=%u)", s_conn_handle, s_conn_mtu);
         } else {
             ESP_LOGW(TAG, "BLE connect failed (status=%d); resuming advertising", event->connect.status);
-            start_advertising();
+            if (s_ble_running) {
+                start_advertising();
+            }
         }
         break;
 
@@ -257,7 +278,8 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
         s_conn_mtu = 23;
         s_notify_enabled = false;
         s_rx_len = 0;
-        if (s_ble_running && prov_mgr_is_open()) {
+        clear_cached_info();
+        if (s_ble_running) {
             start_advertising();
         }
         break;
@@ -275,7 +297,7 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
         break;
 
     case BLE_GAP_EVENT_ADV_COMPLETE:
-        if (s_ble_running && prov_mgr_is_open() && s_conn_handle == BLE_HS_CONN_HANDLE_NONE) {
+        if (s_ble_running && s_conn_handle == BLE_HS_CONN_HANDLE_NONE) {
             start_advertising();
         }
         break;
@@ -347,7 +369,7 @@ static void ble_on_sync(void)
         return;
     }
 
-    if (s_ble_running && prov_mgr_is_open()) {
+    if (s_ble_running) {
         start_advertising();
     }
 }
@@ -373,7 +395,9 @@ esp_err_t prov_ble_start(void)
     s_conn_mtu = 23;
     s_notify_enabled = false;
     s_rx_len = 0;
+    clear_cached_info();
 
+    /* Hosted VHCI stack is initialized by esp_hosted_bt_host_stack_setup() in app_main() */
     esp_err_t err = nimble_port_init();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "nimble_port_init failed: %s", esp_err_to_name(err));
@@ -382,6 +406,10 @@ esp_err_t prov_ble_start(void)
 
     ble_hs_cfg.reset_cb = ble_on_reset;
     ble_hs_cfg.sync_cb = ble_on_sync;
+    ble_hs_cfg.sm_sc = 1;
+    ble_hs_cfg.sm_sc_only = 1;
+    ble_hs_cfg.sm_bonding = 0;
+    ble_hs_cfg.sm_io_cap = BLE_HS_IO_NO_INPUT_OUTPUT;
     (void)ble_att_set_preferred_mtu(517);
 
     ble_svc_gap_init();
@@ -431,5 +459,6 @@ void prov_ble_stop(void)
     s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
     s_notify_enabled = false;
     s_rx_len = 0;
+    clear_cached_info();
     ESP_LOGI(TAG, "NimBLE GATT provisioning stopped and freed");
 }

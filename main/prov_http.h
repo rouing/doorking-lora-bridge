@@ -6,7 +6,7 @@
 extern "C" {
 #endif
 
-esp_err_t web_server_start(void);
+esp_err_t prov_http_start(void);
 
 #ifdef __cplusplus
 }

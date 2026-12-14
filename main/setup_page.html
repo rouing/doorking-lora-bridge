@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DKS Bridge Setup</title>
+<style>
+:root{--bg:#0f172a;--card:#1e293b;--border:#334155;--text:#e2e8f0;--muted:#94a3b8;--accent:#38bdf8;--ok:#22c55e;--err:#ef4444}
+*{box-sizing:border-box}
+body{margin:0;padding:16px;font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--text);line-height:1.45}
+.wrap{max-width:640px;margin:0 auto}
+h1{font-size:1.3rem;margin:0 0 12px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px;margin-bottom:14px}
+.card h2{font-size:1rem;margin:0 0 10px}
+.kv{display:flex;justify-content:space-between;gap:12px;padding:4px 0;border-bottom:1px solid rgba(51,65,85,.5);font-size:.88rem}
+.kv:last-child{border-bottom:none}
+.kv span:first-child{color:var(--muted)}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all}
+label{display:block;font-size:.82rem;color:var(--muted);margin:10px 0 4px}
+input[type=text],input[type=url]{width:100%;padding:8px 10px;border-radius:6px;border:1px solid var(--border);background:#0f172a;color:var(--text);font-size:.9rem}
+.chk{display:flex;align-items:center;gap:8px;margin:12px 0 6px;font-size:.88rem;color:var(--text)}
+.chk input{width:auto}
+button{margin-top:12px;border:none;border-radius:6px;padding:9px 16px;font-size:.9rem;font-weight:600;cursor:pointer;background:var(--accent);color:#0f172a}
+button:disabled{opacity:.5;cursor:not-allowed}
+.notice{font-size:.84rem;color:var(--accent);margin:8px 0 0;min-height:1.2em}
+.msg{font-size:.86rem;margin:10px 0 0;min-height:1.2em}
+.msg.ok{color:var(--ok)}
+.msg.err{color:var(--err)}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>DKS Serial Bridge Setup</h1>
+  <div class="card">
+    <h2>Device Information</h2>
+    <div class="kv"><span>Device ID</span><span id="deviceId" class="mono">-</span></div>
+    <div class="kv" id="claimRow"><span>Claim Code</span><span id="claimCode" class="mono">-</span></div>
+    <div class="kv"><span>Board Variant</span><span id="boardVariant">-</span></div>
+    <div class="kv"><span>Chip Revision</span><span id="chipRev">-</span></div>
+    <div class="kv"><span>Network</span><span id="network">-</span></div>
+    <div class="kv"><span>Server</span><span id="server" class="mono">-</span></div>
+  </div>
+  <div class="card hidden" id="linkedCard">
+    <h2>Device Linked</h2>
+    <p>This bridge is linked to a server. Plain HTTP configuration is disabled.</p>
+  </div>
+  <div class="card" id="setupCard">
+    <h2>First-Time Setup</h2>
+    <form id="setupForm">
+      <label for="serverUrl">Server WebSocket URL (wss://.../api/bridge/v1)</label>
+      <input id="serverUrl" type="url" autocomplete="off" placeholder="wss://example.com/api/bridge/v1">
+      <p id="targetHost" class="notice"></p>
+      <label for="hostname">Hostname (a-z, 0-9, -)</label>
+      <input id="hostname" type="text" autocomplete="off" placeholder="dks-lora-bridge">
+      <label class="chk"><input id="ethUseStatic" type="checkbox"> Use Static Ethernet IP</label>
+      <div id="staticFields" class="hidden">
+        <label for="ethIp">IPv4 Address</label>
+        <input id="ethIp" type="text" autocomplete="off">
+        <label for="ethNetmask">Netmask</label>
+        <input id="ethNetmask" type="text" autocomplete="off" placeholder="255.255.255.0">
+        <label for="ethGateway">Gateway</label>
+        <input id="ethGateway" type="text" autocomplete="off">
+        <label for="ethDns">DNS Server</label>
+        <input id="ethDns" type="text" autocomplete="off">
+      </div>
+      <button id="saveBtn" type="submit">Save &amp; Restart</button>
+      <p id="statusMsg" class="msg"></p>
+    </form>
+  </div>
+</div>
+<script>
+(function () {
+  "use strict";
+  var SERVER_URL_RE = /^wss:\/\/[A-Za-z0-9.-]{1,253}(:443)?\/api\/bridge\/v1$/;
+
+  function byId(id) {
+    return document.getElementById(id);
+  }
+
+  function extractHost(url) {
+    if (!SERVER_URL_RE.test(url)) {
+      return "";
+    }
+    var rest = url.slice(6);
+    var slash = rest.indexOf("/");
+    var hostPort = slash >= 0 ? rest.slice(0, slash) : rest;
+    return hostPort.replace(/:443$/, "");
+  }
+
+  function updateTargetNotice(url) {
+    var el = byId("targetHost");
+    if (!el) {
+      return;
+    }
+    var host = extractHost(url);
+    if (host) {
+      el.textContent = "Target server host: " + host + " (review before Save).";
+    } else {
+      el.textContent = "";
+    }
+  }
+
+  function formatNetwork(net) {
+    if (!net || typeof net !== "object") {
+      return "-";
+    }
+    var parts = [];
+    if (net.link) { parts.push(String(net.link)); }
+    if (net.ipv4Mode) { parts.push(String(net.ipv4Mode)); }
+    if (net.hostname) { parts.push(String(net.hostname) + ".local"); }
+    if (net.ip) { parts.push(String(net.ip)); }
+    return parts.length > 0 ? parts.join(" / ") : "-";
+  }
+
+  function formatServer(srv) {
+    if (!srv || typeof srv !== "object") {
+      return "-";
+    }
+    var url = srv.url ? String(srv.url) : "(none)";
+    var stage = srv.stage ? String(srv.stage) : "unknown";
+    var state = srv.state ? String(srv.state) : "unknown";
+    return url + " [" + stage + ", " + state + "]";
+  }
+
+  function setStatus(text, isErr) {
+    var el = byId("statusMsg");
+    if (!el) {
+      return;
+    }
+    el.textContent = text;
+    el.className = isErr ? "msg err" : "msg ok";
+  }
+
+  function syncStaticVisibility() {
+    var chk = byId("ethUseStatic");
+    var box = byId("staticFields");
+    if (!chk || !box) {
+      return;
+    }
+    if (chk.checked) {
+      box.classList.remove("hidden");
+    } else {
+      box.classList.add("hidden");
+    }
+  }
+
+  function init() {
+    var params = new URLSearchParams(location.search || "");
+    var rawServerUrl = params.get("serverUrl");
+    if (location.search) {
+      history.replaceState(null, "", location.pathname || "/");
+    }
+    var handedOffUrl = (rawServerUrl && SERVER_URL_RE.test(rawServerUrl)) ? rawServerUrl : "";
+    var loadedServerUrl = "";
+
+    var ethChk = byId("ethUseStatic");
+    if (ethChk) {
+      ethChk.addEventListener("change", syncStaticVisibility);
+    }
+
+    var srvInput = byId("serverUrl");
+    if (srvInput) {
+      srvInput.addEventListener("input", function () {
+        updateTargetNotice(srvInput.value.trim());
+      });
+    }
+
+    var form = byId("setupForm");
+    if (form) {
+      form.addEventListener("submit", function (ev) {
+        ev.preventDefault();
+        var urlVal = byId("serverUrl").value.trim();
+        if (urlVal && !SERVER_URL_RE.test(urlVal)) {
+          setStatus("Invalid serverUrl (must be wss://<host>/api/bridge/v1).", true);
+          return;
+        }
+        var payload = {
+          op: "configure",
+          hostname: byId("hostname").value.trim(),
+          ethUseStatic: Boolean(byId("ethUseStatic").checked)
+        };
+        if (urlVal && urlVal !== loadedServerUrl) {
+          payload.serverUrl = urlVal;
+        }
+        if (payload.ethUseStatic) {
+          payload.ethIp = byId("ethIp").value.trim();
+          payload.ethNetmask = byId("ethNetmask").value.trim();
+          payload.ethGateway = byId("ethGateway").value.trim();
+          payload.ethDns = byId("ethDns").value.trim();
+        }
+        var btn = byId("saveBtn");
+        if (btn) { btn.disabled = true; }
+        setStatus("Saving configuration...", false);
+        fetch("/api/prov/cmd", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-DKS-Bridge": "1"
+          },
+          body: JSON.stringify(payload)
+        })
+          .then(function (res) { return res.json(); })
+          .then(function (data) {
+            if (data && data.ok) {
+              setStatus(data.restart ? "Saved. Bridge is restarting..." : "Saved.", false);
+            } else {
+              setStatus("Error: " + (data && data.error ? String(data.error) : "save_failed"), true);
+              if (btn) { btn.disabled = false; }
+            }
+          })
+          .catch(function () {
+            setStatus("Request failed.", true);
+            if (btn) { btn.disabled = false; }
+          });
+      });
+    }
+
+    fetch("/api/prov/info", { cache: "no-store" })
+      .then(function (res) { return res.json(); })
+      .then(function (info) {
+        if (!info || !info.ok) {
+          setStatus("Failed to load device info.", true);
+          return;
+        }
+        byId("deviceId").textContent = info.deviceId ? String(info.deviceId) : "-";
+        byId("boardVariant").textContent = info.boardVariant ? String(info.boardVariant) : "-";
+        byId("chipRev").textContent = info.chipRev ? String(info.chipRev) : "-";
+        byId("network").textContent = formatNetwork(info.network);
+        byId("server").textContent = formatServer(info.server);
+
+        if (info.linked === true) {
+          byId("claimCode").textContent = "(linked)";
+          byId("setupCard").classList.add("hidden");
+          byId("linkedCard").classList.remove("hidden");
+          return;
+        }
+
+        byId("claimCode").textContent = info.claimCode ? String(info.claimCode) : "-";
+        byId("setupCard").classList.remove("hidden");
+        byId("linkedCard").classList.add("hidden");
+
+        if (info.network && typeof info.network === "object") {
+          if (info.network.hostname) {
+            byId("hostname").value = String(info.network.hostname);
+          }
+          if (info.network.ipv4Mode === "static") {
+            byId("ethUseStatic").checked = true;
+            syncStaticVisibility();
+          }
+        }
+
+        if (info.server && info.server.url) {
+          loadedServerUrl = String(info.server.url);
+        }
+        if (handedOffUrl) {
+          byId("serverUrl").value = handedOffUrl;
+          updateTargetNotice(handedOffUrl);
+        } else if (loadedServerUrl) {
+          byId("serverUrl").value = loadedServerUrl;
+          updateTargetNotice(loadedServerUrl);
+        }
+      })
+      .catch(function () {
+        setStatus("Unable to reach /api/prov/info.", true);
+      });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();
+</script>
+</body>
+</html>

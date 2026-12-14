@@ -3,163 +3,97 @@
 #include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
+#include "sdkconfig.h"
 #include "bridge_proto.h"
 #include "cJSON.h"
 #include "config_store.h"
 #include "device_identity.h"
+#include "dks_carrier_fields.h"
+#include "dks_info_json.h"
+#include "dks_url_host.h"
 #include "esp_app_desc.h"
+#include "esp_chip_info.h"
 #include "esp_log.h"
-#include "esp_system.h"
 #include "esp_timer.h"
+#include "eth_mgr.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
-#include "prov_ble.h"
+#include "restart_gate.h"
 #include "usb_serial_host.h"
 #include "ws_bridge.h"
+
+#ifdef CONFIG_DKS_ENABLE_WIRELESS
+#include "prov_ble.h"
+#include "wifi_mgr.h"
+#endif
 
 static const char *TAG = "prov_mgr";
 
 static SemaphoreHandle_t s_mutex = NULL;
+#ifdef CONFIG_DKS_ENABLE_WIRELESS
 static TaskHandle_t s_worker_task = NULL;
-static prov_state_cb_t s_state_cb = NULL;
-
-static bool s_open = false;
-static bool s_boot_window_active = false;
 static bool s_ble_active = false;
-static int64_t s_window_end_us = 0;
+#endif
 static int64_t s_identify_end_us = 0;
-static int64_t s_deferred_close_us = 0;
-static int64_t s_deferred_reboot_us = 0;
 
-static void notify_state_cb(bool prov_open)
+static dks_prov_carrier_t to_core_carrier(prov_carrier_t carrier)
 {
-    if (!s_state_cb) {
-        return;
+    switch (carrier) {
+    case PROV_CARRIER_BLE:
+        return DKS_CARRIER_BLE;
+    case PROV_CARRIER_LAN:
+        return DKS_CARRIER_LAN;
+    case PROV_CARRIER_LAN_SEC2:
+        return DKS_CARRIER_LAN_SEC2;
+    case PROV_CARRIER_BLE_SEC2:
+        return DKS_CARRIER_BLE_SEC2;
+    case PROV_CARRIER_UART:
+        return DKS_CARRIER_UART;
+    default:
+        return DKS_CARRIER_LAN;
     }
-    bridge_config_t cfg;
-    config_store_get(&cfg);
-    s_state_cb(prov_open, config_store_is_provisioned(&cfg));
 }
 
+#ifdef CONFIG_DKS_ENABLE_WIRELESS
 static void prov_mgr_worker_task(void *arg)
 {
     (void)arg;
+    uint32_t wait_ms = 500U;
 
     while (true) {
-        (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(200));
+        (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wait_ms));
 
-        int64_t now_us = esp_timer_get_time();
-        bool want_open = false;
+        bridge_config_t cfg;
+        config_store_get(&cfg);
+
         bool need_start_ble = false;
-        bool need_stop_ble = false;
-        bool need_reboot = false;
-        bool state_changed = false;
-
         xSemaphoreTake(s_mutex, portMAX_DELAY);
-
-        if (s_deferred_close_us > 0 && now_us >= s_deferred_close_us) {
-            s_deferred_close_us = 0;
-            if (s_open) {
-                s_open = false;
-                s_window_end_us = 0;
-                state_changed = true;
-            }
-        }
-
-        if (s_open && s_window_end_us > 0 && now_us >= s_window_end_us) {
-            ESP_LOGI(TAG, "Provisioning window expired");
-            s_open = false;
-            s_boot_window_active = false;
-            s_window_end_us = 0;
-            state_changed = true;
-        }
-
-        bool check_boot_close = (s_open && s_boot_window_active);
-        xSemaphoreGive(s_mutex);
-
-        if (check_boot_close) {
-            ws_bridge_status_t ws;
-            ws_bridge_get_status(&ws);
-            if (ws.server_reached && ws.authenticated &&
-                (ws.server_state == BRIDGE_SERVER_STATE_UNASSIGNED ||
-                 ws.server_state == BRIDGE_SERVER_STATE_ASSIGNED)) {
-                xSemaphoreTake(s_mutex, portMAX_DELAY);
-                if (s_open && s_boot_window_active) {
-                    ESP_LOGI(TAG, "Server reached (state=%s); closing boot provisioning window",
-                             ws_bridge_server_state_str(ws.server_state));
-                    s_open = false;
-                    s_boot_window_active = false;
-                    s_window_end_us = 0;
-                    state_changed = true;
-                }
-                xSemaphoreGive(s_mutex);
-            }
-        }
-
-        xSemaphoreTake(s_mutex, portMAX_DELAY);
-        want_open = s_open;
-#ifdef CONFIG_DKS_ENABLE_WIRELESS
-        if (want_open && !s_ble_active) {
+        if (!cfg.linked && !s_ble_active) {
             need_start_ble = true;
-        } else if (!want_open && s_ble_active) {
-            need_stop_ble = true;
         }
-#endif
-
-        if (s_deferred_reboot_us > 0 && now_us >= s_deferred_reboot_us) {
-            s_deferred_reboot_us = 0;
-            need_reboot = true;
-        }
-
         xSemaphoreGive(s_mutex);
 
-#ifdef CONFIG_DKS_ENABLE_WIRELESS
         if (need_start_ble) {
             esp_err_t err = prov_ble_start();
             if (err == ESP_OK) {
                 xSemaphoreTake(s_mutex, portMAX_DELAY);
                 s_ble_active = true;
                 xSemaphoreGive(s_mutex);
-                notify_state_cb(true);
+                wait_ms = 500U;
             } else {
-                ESP_LOGE(TAG, "prov_ble_start failed: %s", esp_err_to_name(err));
-                if (state_changed) {
-                    notify_state_cb(want_open);
-                }
+                ESP_LOGE(TAG, "prov_ble_start failed: %s (backing off 30s)", esp_err_to_name(err));
+                wait_ms = 30000U;
             }
-        } else if (need_stop_ble) {
-            prov_ble_stop();
-            xSemaphoreTake(s_mutex, portMAX_DELAY);
-            s_ble_active = false;
-            xSemaphoreGive(s_mutex);
-            notify_state_cb(false);
-        } else if (state_changed) {
-            notify_state_cb(want_open);
-        }
-#else
-        (void)need_start_ble;
-        (void)need_stop_ble;
-        if (state_changed) {
-            notify_state_cb(want_open);
-        }
-#endif
-
-        if (need_reboot) {
-            if (s_ble_active) {
-                prov_ble_stop();
-                s_ble_active = false;
-            }
-            ESP_LOGW(TAG, "Provisioning rebooting device to apply configuration...");
-            vTaskDelay(pdMS_TO_TICKS(100));
-            esp_restart();
+        } else {
+            wait_ms = 500U;
         }
     }
 }
+#endif
 
-esp_err_t prov_mgr_init(prov_state_cb_t state_cb)
+esp_err_t prov_mgr_init(void)
 {
-    s_state_cb = state_cb;
     if (!s_mutex) {
         s_mutex = xSemaphoreCreateMutex();
         if (!s_mutex) {
@@ -167,97 +101,16 @@ esp_err_t prov_mgr_init(prov_state_cb_t state_cb)
         }
     }
 
+#ifdef CONFIG_DKS_ENABLE_WIRELESS
     if (!s_worker_task) {
         if (xTaskCreate(prov_mgr_worker_task, "prov_mgr", 4096, NULL, 5, &s_worker_task) != pdPASS) {
             return ESP_ERR_NO_MEM;
         }
     }
-
-    /* Open 10-minute boot provisioning window while server has not been reached or state is pending */
-    int64_t now_us = esp_timer_get_time();
-    xSemaphoreTake(s_mutex, portMAX_DELAY);
-    s_open = true;
-    s_boot_window_active = true;
-    s_deferred_close_us = 0;
-    s_window_end_us = now_us + (int64_t)BRIDGE_PROV_BOOT_WINDOW_S * 1000000LL;
-    xSemaphoreGive(s_mutex);
-
-    ESP_LOGI(TAG, "Opened %ds boot provisioning window", BRIDGE_PROV_BOOT_WINDOW_S);
-    if (s_worker_task) {
-        xTaskNotifyGive(s_worker_task);
-    }
+    xTaskNotifyGive(s_worker_task);
+#endif
 
     return ESP_OK;
-}
-
-void prov_mgr_open(uint32_t duration_s)
-{
-    if (!s_mutex || duration_s == 0) {
-        return;
-    }
-
-    int64_t now_us = esp_timer_get_time();
-    int64_t new_end_us = now_us + (int64_t)duration_s * 1000000LL;
-
-    xSemaphoreTake(s_mutex, portMAX_DELAY);
-    s_open = true;
-    s_boot_window_active = false;
-    s_deferred_close_us = 0;
-    if (new_end_us > s_window_end_us) {
-        s_window_end_us = new_end_us;
-    }
-    xSemaphoreGive(s_mutex);
-
-    ESP_LOGI(TAG, "Provisioning window opened for %" PRIu32 "s", duration_s);
-    if (s_worker_task) {
-        xTaskNotifyGive(s_worker_task);
-    }
-}
-
-void prov_mgr_close(void)
-{
-    if (!s_mutex) {
-        return;
-    }
-
-    xSemaphoreTake(s_mutex, portMAX_DELAY);
-    s_open = false;
-    s_boot_window_active = false;
-    s_window_end_us = 0;
-    s_deferred_close_us = 0;
-    xSemaphoreGive(s_mutex);
-
-    ESP_LOGI(TAG, "Provisioning window closed");
-    if (s_worker_task) {
-        xTaskNotifyGive(s_worker_task);
-    }
-}
-
-bool prov_mgr_is_open(void)
-{
-    if (!s_mutex) {
-        return false;
-    }
-    int64_t now_us = esp_timer_get_time();
-    xSemaphoreTake(s_mutex, portMAX_DELAY);
-    bool open = s_open && (s_window_end_us == 0 || now_us < s_window_end_us);
-    xSemaphoreGive(s_mutex);
-    return open;
-}
-
-uint32_t prov_mgr_remaining_s(void)
-{
-    if (!s_mutex) {
-        return 0;
-    }
-    int64_t now_us = esp_timer_get_time();
-    xSemaphoreTake(s_mutex, portMAX_DELAY);
-    uint32_t rem = 0;
-    if (s_open && s_window_end_us > now_us) {
-        rem = (uint32_t)((s_window_end_us - now_us + 999999LL) / 1000000LL);
-    }
-    xSemaphoreGive(s_mutex);
-    return rem;
 }
 
 void prov_mgr_trigger_identify_s(uint32_t seconds)
@@ -273,10 +126,8 @@ void prov_mgr_trigger_identify_s(uint32_t seconds)
     int64_t now_us = esp_timer_get_time();
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     s_identify_end_us = now_us + (int64_t)seconds * 1000000LL;
-    bool open = s_open;
     xSemaphoreGive(s_mutex);
-    ESP_LOGI(TAG, "Identify LED blink triggered (%" PRIu32 "s)", seconds);
-    notify_state_cb(open);
+    ESP_LOGI(TAG, "Identify triggered (%" PRIu32 "s)", seconds);
 }
 
 void prov_mgr_trigger_identify(void)
@@ -296,25 +147,6 @@ bool prov_mgr_is_identifying(void)
     return active;
 }
 
-static esp_err_t write_cjson_to_buf(cJSON *root, char *out, size_t out_size)
-{
-    if (!root || !out || out_size == 0) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    char *printed = cJSON_PrintUnformatted(root);
-    if (!printed) {
-        return ESP_ERR_NO_MEM;
-    }
-    size_t len = strlen(printed);
-    if (len + 1 > out_size) {
-        cJSON_free(printed);
-        return ESP_ERR_NO_MEM;
-    }
-    memcpy(out, printed, len + 1);
-    cJSON_free(printed);
-    return ESP_OK;
-}
-
 static esp_err_t write_error_json(const char *err_code, char *out, size_t out_size)
 {
     int n = snprintf(out, out_size, "{\"ok\":false,\"error\":\"%s\"}", err_code);
@@ -322,6 +154,40 @@ static esp_err_t write_error_json(const char *err_code, char *out, size_t out_si
         return ESP_ERR_NO_MEM;
     }
     return ESP_OK;
+}
+
+static esp_err_t write_field_not_allowed_json(const char *field, char *out, size_t out_size)
+{
+    cJSON *obj = cJSON_CreateObject();
+    if (!obj) {
+        return write_error_json("field_not_allowed", out, out_size);
+    }
+    cJSON_AddBoolToObject(obj, "ok", false);
+    cJSON_AddStringToObject(obj, "error", "field_not_allowed");
+    cJSON_AddStringToObject(obj, "field", field ? field : "");
+    bool ok = cJSON_PrintPreallocated(obj, out, (int)out_size, false);
+    cJSON_Delete(obj);
+    return ok ? ESP_OK : ESP_ERR_NO_MEM;
+}
+
+static const char *derive_server_stage(const ws_bridge_status_t *ws)
+{
+    if (!ws->net_up) {
+        return "no_network";
+    }
+    if (!ws->dns_ok) {
+        return "dns";
+    }
+    if (!ws->tls_ok) {
+        return "tls";
+    }
+    if (!ws->server_reached) {
+        return "upgrade";
+    }
+    if (!ws->authenticated) {
+        return "auth";
+    }
+    return "connected";
 }
 
 esp_err_t prov_mgr_build_info_json(char *out, size_t out_size)
@@ -332,55 +198,123 @@ esp_err_t prov_mgr_build_info_json(char *out, size_t out_size)
 
     bridge_config_t cfg;
     ws_bridge_status_t ws;
+    eth_status_t eth;
     config_store_get(&cfg);
     ws_bridge_get_status(&ws);
+    eth_mgr_get_status(&eth);
 
-    bool provisioned = config_store_is_provisioned(&cfg);
-    bool prov_open = prov_mgr_is_open();
-    uint32_t rem_s = prov_mgr_remaining_s();
+    bool is_wifi = false;
+#ifdef CONFIG_DKS_ENABLE_WIRELESS
+    wifi_status_t wsts;
+    wifi_mgr_get_status(&wsts);
+    is_wifi = wsts.connected;
+    const bool wireless_enabled = true;
+#else
+    const bool wireless_enabled = false;
+#endif
 
-    cJSON *root = cJSON_CreateObject();
-    if (!root) {
-        return ESP_ERR_NO_MEM;
+    const char *net_link = "none";
+    if (is_wifi) {
+        net_link = "wifi";
+    } else if (eth.link_up || eth.has_ip) {
+        net_link = "ethernet";
     }
 
-    cJSON_AddBoolToObject(root, "ok", true);
-    cJSON_AddStringToObject(root, "deviceId", device_identity_get_id());
-    cJSON_AddStringToObject(root, "publicKeySpkiB64", device_identity_get_pubkey_spki_b64());
-    cJSON_AddStringToObject(root, "firmware", esp_app_get_description()->version);
-    cJSON_AddStringToObject(root, "state", provisioned ? "provisioned" : "unprovisioned");
-    cJSON_AddBoolToObject(root, "provOpen", prov_open);
-    cJSON_AddNumberToObject(root, "provRemainingS", (double)rem_s);
+    esp_chip_info_t chip_info;
+    esp_chip_info(&chip_info);
+    char chip_rev[16];
+    snprintf(chip_rev, sizeof(chip_rev), "%u.%u",
+             (unsigned)(chip_info.revision / 100U),
+             (unsigned)(chip_info.revision % 100U));
 
-    cJSON *st = cJSON_AddObjectToObject(root, "status");
-    if (st) {
-        cJSON_AddBoolToObject(st, "netUp", ws.net_up);
-        cJSON_AddBoolToObject(st, "dnsOk", ws.dns_ok);
-        cJSON_AddBoolToObject(st, "tlsOk", ws.tls_ok);
-        cJSON_AddBoolToObject(st, "serverReached", ws.server_reached);
-        cJSON_AddBoolToObject(st, "authenticated", ws.authenticated);
-        cJSON_AddStringToObject(st, "serverState", ws_bridge_server_state_str(ws.server_state));
-        cJSON_AddBoolToObject(st, "serialReady", ws.serial_ready);
-        cJSON_AddStringToObject(st, "lastError", ws.last_error);
-    }
-
-    esp_err_t err = write_cjson_to_buf(root, out, out_size);
-    cJSON_Delete(root);
-    return err;
-}
-
-static void copy_optional_str(const cJSON *json, const char *key, char *dst, size_t dst_size, bool allow_empty)
-{
-    const cJSON *it = cJSON_GetObjectItemCaseSensitive(json, key);
-    if (it != NULL && cJSON_IsString(it) && it->valuestring != NULL) {
-        if (allow_empty || it->valuestring[0] != '\0') {
-            strncpy(dst, it->valuestring, dst_size - 1);
-            dst[dst_size - 1] = '\0';
+    const char *ble_reason = NULL;
+#ifdef CONFIG_DKS_ENABLE_WIRELESS
+    if (s_mutex) {
+        xSemaphoreTake(s_mutex, portMAX_DELAY);
+        bool ble_on = s_ble_active;
+        xSemaphoreGive(s_mutex);
+        if (ble_on) {
+            ble_reason = cfg.linked ? "offline" : "unlinked";
         }
     }
+#endif
+
+    char claim_buf[10] = {0};
+    const char *claim_code = (!cfg.linked && ws_bridge_get_claim_code(claim_buf)) ? claim_buf : NULL;
+
+    const dks_info_params_t params = {
+        .device_id = device_identity_get_id(),
+        .firmware = esp_app_get_description()->version,
+        .board_variant = CONFIG_DKS_BOARD_VARIANT,
+        .chip_rev = chip_rev,
+        .key_source = device_identity_get_key_source(),
+        .configured = cfg.configured,
+        .linked = cfg.linked,
+        .sec2_required = cfg.linked,
+        .identifying = prov_mgr_is_identifying(),
+        .ble_reason = ble_reason,
+        .claim_code = claim_code,
+        .wireless_enabled = wireless_enabled,
+        .ext_led_gpio = CONFIG_DKS_EXT_LED_GPIO,
+        .ext_btn_gpio = CONFIG_DKS_EXT_BTN_GPIO,
+        .net_link = net_link,
+        .eth_use_static = cfg.eth_use_static,
+        .hostname = cfg.hostname,
+        .server_url = cfg.server_url,
+        .server_stage = derive_server_stage(&ws),
+        .server_state = ws_bridge_server_state_str(ws.server_state),
+        .serial_ready = ws.serial_ready,
+    };
+
+    return dks_info_format_json(&params, out, out_size) ? ESP_OK : ESP_ERR_NO_MEM;
 }
 
-esp_err_t prov_mgr_handle_json(const char *req_json, char *resp_buf, size_t resp_size)
+static bool is_valid_hostname_str(const char *s)
+{
+    if (!s) {
+        return false;
+    }
+    size_t len = strlen(s);
+    if (len < 1U || len > 32U) {
+        return false;
+    }
+    if (s[0] == '-' || s[len - 1U] == '-') {
+        return false;
+    }
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool copy_ipv4_field(const cJSON *item, char *dst, size_t dst_size, bool allow_empty)
+{
+    if (!cJSON_IsString(item) || !item->valuestring) {
+        return false;
+    }
+    size_t len = strlen(item->valuestring);
+    if (len >= dst_size) {
+        return false;
+    }
+    if (len == 0U) {
+        if (!allow_empty) {
+            return false;
+        }
+        dst[0] = '\0';
+        return true;
+    }
+    if (!dks_ipv4_parse(item->valuestring, NULL)) {
+        return false;
+    }
+    memcpy(dst, item->valuestring, len + 1U);
+    return true;
+}
+
+esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json,
+                               char *resp_buf, size_t resp_size)
 {
     if (!req_json || !resp_buf || resp_size < 64) {
         return ESP_ERR_INVALID_ARG;
@@ -407,11 +341,6 @@ esp_err_t prov_mgr_handle_json(const char *req_json, char *resp_buf, size_t resp
         return prov_mgr_build_info_json(resp_buf, resp_size);
     }
 
-    if (!prov_mgr_is_open()) {
-        cJSON_Delete(root);
-        return write_error_json("provisioning_window_closed", resp_buf, resp_size);
-    }
-
     if (strcmp(op, "identify") == 0) {
         uint32_t seconds = BRIDGE_IDENTIFY_BLINK_MS / 1000;
         const cJSON *sec_item = cJSON_GetObjectItemCaseSensitive(root, "seconds");
@@ -425,6 +354,27 @@ esp_err_t prov_mgr_handle_json(const char *req_json, char *resp_buf, size_t resp
     }
 
     if (strcmp(op, "configure") == 0) {
+#ifdef CONFIG_DKS_ENABLE_WIRELESS
+        const bool wireless_enabled = true;
+#else
+        const bool wireless_enabled = false;
+#endif
+        const dks_prov_carrier_t core_carrier = to_core_carrier(carrier);
+
+        for (const cJSON *child = root->child; child != NULL; child = child->next) {
+            if (!child->string) {
+                continue;
+            }
+            if (strcmp(child->string, "op") == 0) {
+                continue;
+            }
+            if (!dks_carrier_field_allowed(core_carrier, wireless_enabled, child->string)) {
+                esp_err_t err = write_field_not_allowed_json(child->string, resp_buf, resp_size);
+                cJSON_Delete(root);
+                return err;
+            }
+        }
+
         bridge_config_t cur;
         config_store_get(&cur);
         bridge_config_t next = cur;
@@ -435,68 +385,143 @@ esp_err_t prov_mgr_handle_json(const char *req_json, char *resp_buf, size_t resp
                 cJSON_Delete(root);
                 return write_error_json("invalid_server_url", resp_buf, resp_size);
             }
-            if (srv->valuestring[0] != '\0' && !config_store_is_host_allowed(srv->valuestring)) {
+            size_t srv_len = strlen(srv->valuestring);
+            if (srv_len >= sizeof(next.server_url) ||
+                (srv_len > 0U && !dks_url_is_valid_wss(srv->valuestring))) {
                 cJSON_Delete(root);
-                return write_error_json("server_host_not_allowed", resp_buf, resp_size);
+                return write_error_json("invalid_server_url", resp_buf, resp_size);
             }
-            strncpy(next.server_url, srv->valuestring, sizeof(next.server_url) - 1);
-            next.server_url[sizeof(next.server_url) - 1] = '\0';
+            memcpy(next.server_url, srv->valuestring, srv_len + 1U);
         }
 
         const cJSON *eth_static = cJSON_GetObjectItemCaseSensitive(root, "ethUseStatic");
-        if (eth_static != NULL && cJSON_IsBool(eth_static)) {
+        if (eth_static != NULL) {
+            if (!cJSON_IsBool(eth_static)) {
+                cJSON_Delete(root);
+                return write_error_json("invalid_ipv4", resp_buf, resp_size);
+            }
             next.eth_use_static = cJSON_IsTrue(eth_static);
         }
 
-        copy_optional_str(root, "wifiSsid", next.wifi_ssid, sizeof(next.wifi_ssid), true);
-        copy_optional_str(root, "wifiPass", next.wifi_pass, sizeof(next.wifi_pass), false);
-        copy_optional_str(root, "ethIp", next.eth_ip, sizeof(next.eth_ip), true);
-        copy_optional_str(root, "ethNetmask", next.eth_netmask, sizeof(next.eth_netmask), true);
-        copy_optional_str(root, "ethGateway", next.eth_gateway, sizeof(next.eth_gateway), true);
-        copy_optional_str(root, "ethDns", next.eth_dns, sizeof(next.eth_dns), true);
-        copy_optional_str(root, "hostname", next.hostname, sizeof(next.hostname), false);
+        const cJSON *it = NULL;
+        if ((it = cJSON_GetObjectItemCaseSensitive(root, "ethIp")) != NULL &&
+            !copy_ipv4_field(it, next.eth_ip, sizeof(next.eth_ip), true)) {
+            cJSON_Delete(root);
+            return write_error_json("invalid_ipv4", resp_buf, resp_size);
+        }
+        if ((it = cJSON_GetObjectItemCaseSensitive(root, "ethNetmask")) != NULL &&
+            !copy_ipv4_field(it, next.eth_netmask, sizeof(next.eth_netmask), true)) {
+            cJSON_Delete(root);
+            return write_error_json("invalid_ipv4", resp_buf, resp_size);
+        }
+        if ((it = cJSON_GetObjectItemCaseSensitive(root, "ethGateway")) != NULL &&
+            !copy_ipv4_field(it, next.eth_gateway, sizeof(next.eth_gateway), true)) {
+            cJSON_Delete(root);
+            return write_error_json("invalid_ipv4", resp_buf, resp_size);
+        }
+        if ((it = cJSON_GetObjectItemCaseSensitive(root, "ethDns")) != NULL &&
+            !copy_ipv4_field(it, next.eth_dns, sizeof(next.eth_dns), true)) {
+            cJSON_Delete(root);
+            return write_error_json("invalid_ipv4", resp_buf, resp_size);
+        }
+        if (next.eth_use_static) {
+            if (!dks_ipv4_parse(next.eth_ip, NULL) ||
+                !dks_ipv4_parse(next.eth_netmask, NULL) ||
+                (next.eth_gateway[0] != '\0' && !dks_ipv4_parse(next.eth_gateway, NULL)) ||
+                (next.eth_dns[0] != '\0' && !dks_ipv4_parse(next.eth_dns, NULL))) {
+                cJSON_Delete(root);
+                return write_error_json("invalid_ipv4", resp_buf, resp_size);
+            }
+        }
+
+        if ((it = cJSON_GetObjectItemCaseSensitive(root, "hostname")) != NULL) {
+            if (!cJSON_IsString(it) || !it->valuestring || !is_valid_hostname_str(it->valuestring)) {
+                cJSON_Delete(root);
+                return write_error_json("invalid_hostname", resp_buf, resp_size);
+            }
+            size_t hlen = strlen(it->valuestring);
+            memcpy(next.hostname, it->valuestring, hlen + 1U);
+        }
+
+        const cJSON *wifi_clear = cJSON_GetObjectItemCaseSensitive(root, "wifiClear");
+        if (wifi_clear != NULL) {
+            if (!cJSON_IsBool(wifi_clear)) {
+                cJSON_Delete(root);
+                return write_error_json("invalid_wifi", resp_buf, resp_size);
+            }
+            if (cJSON_IsTrue(wifi_clear)) {
+                next.wifi_ssid[0] = '\0';
+                next.wifi_pass[0] = '\0';
+            }
+        }
+        if ((it = cJSON_GetObjectItemCaseSensitive(root, "wifiSsid")) != NULL) {
+            if (!cJSON_IsString(it) || !it->valuestring) {
+                cJSON_Delete(root);
+                return write_error_json("invalid_wifi", resp_buf, resp_size);
+            }
+            size_t slen = strlen(it->valuestring);
+            if (slen < 1U || slen > 32U || slen >= sizeof(next.wifi_ssid)) {
+                cJSON_Delete(root);
+                return write_error_json("invalid_wifi", resp_buf, resp_size);
+            }
+            memcpy(next.wifi_ssid, it->valuestring, slen + 1U);
+        }
+        if ((it = cJSON_GetObjectItemCaseSensitive(root, "wifiPass")) != NULL) {
+            if (!cJSON_IsString(it) || !it->valuestring) {
+                cJSON_Delete(root);
+                return write_error_json("invalid_wifi", resp_buf, resp_size);
+            }
+            size_t plen = strlen(it->valuestring);
+            if ((plen != 0U && (plen < 8U || plen > 63U)) || plen >= sizeof(next.wifi_pass)) {
+                cJSON_Delete(root);
+                return write_error_json("invalid_wifi", resp_buf, resp_size);
+            }
+            memcpy(next.wifi_pass, it->valuestring, plen + 1U);
+        }
 
         cJSON_Delete(root);
 
         if (!config_store_validate(&next)) {
-            return write_error_json("invalid_config", resp_buf, resp_size);
+            return write_error_json("invalid_hostname", resp_buf, resp_size);
         }
 
+        bool restart_required = (cur.eth_use_static != next.eth_use_static) ||
+                                (strcmp(cur.eth_ip, next.eth_ip) != 0) ||
+                                (strcmp(cur.eth_netmask, next.eth_netmask) != 0) ||
+                                (strcmp(cur.eth_gateway, next.eth_gateway) != 0) ||
+                                (strcmp(cur.eth_dns, next.eth_dns) != 0) ||
+                                (strcmp(cur.wifi_ssid, next.wifi_ssid) != 0) ||
+                                (strcmp(cur.wifi_pass, next.wifi_pass) != 0) ||
+                                (strcmp(cur.hostname, next.hostname) != 0) ||
+                                (strcmp(cur.server_url, next.server_url) != 0);
+
+        if (restart_required) {
+            dks_restart_action_t action = dks_restart_gate_reserve(DKS_RESTART_COMMAND);
+            if (action != DKS_RESTART_PROCEED) {
+                const char *err_code = dks_restart_refusal_code(action);
+                return write_error_json(err_code ? err_code : "busy", resp_buf, resp_size);
+            }
+        }
+
+        next.configured = true;
         esp_err_t save_err = config_store_save(&next);
         if (save_err != ESP_OK) {
+            if (restart_required) {
+                dks_restart_gate_release();
+            }
             return write_error_json("save_failed", resp_buf, resp_size);
         }
 
-        bool provisioned = config_store_is_provisioned(&next);
-        bool reboot_required = (cur.eth_use_static != next.eth_use_static) ||
-                               (strcmp(cur.eth_ip, next.eth_ip) != 0) ||
-                               (strcmp(cur.eth_netmask, next.eth_netmask) != 0) ||
-                               (strcmp(cur.eth_gateway, next.eth_gateway) != 0) ||
-                               (strcmp(cur.eth_dns, next.eth_dns) != 0) ||
-                               (strcmp(cur.wifi_ssid, next.wifi_ssid) != 0) ||
-                               (strcmp(cur.wifi_pass, next.wifi_pass) != 0) ||
-                               (strcmp(cur.hostname, next.hostname) != 0) ||
-                               (strcmp(cur.server_url, next.server_url) != 0);
-
-        int64_t now_us = esp_timer_get_time();
-        xSemaphoreTake(s_mutex, portMAX_DELAY);
-        if (provisioned && s_open) {
-            /* Defer window close slightly so the response flushes over BLE/Serial/HTTP first */
-            s_deferred_close_us = now_us + 500000LL;
-        }
-        if (reboot_required) {
-            s_deferred_reboot_us = now_us + 1200000LL;
-        }
-        xSemaphoreGive(s_mutex);
-
-        if (s_worker_task) {
-            xTaskNotifyGive(s_worker_task);
+        if (restart_required) {
+            esp_err_t r_err = dks_restart_gate_commit_ms(DKS_RESTART_REASON_CONFIGURE, 1200);
+            if (r_err != ESP_OK) {
+                return write_error_json("internal_error", resp_buf, resp_size);
+            }
         }
 
         int n = snprintf(resp_buf, resp_size,
-                         "{\"ok\":true,\"op\":\"configure\",\"provisioned\":%s,\"rebootRequired\":%s}",
-                         provisioned ? "true" : "false",
-                         reboot_required ? "true" : "false");
+                         "{\"ok\":true,\"op\":\"configure\",\"configured\":true,\"restart\":%s}",
+                         restart_required ? "true" : "false");
         return (n > 0 && (size_t)n < resp_size) ? ESP_OK : ESP_ERR_NO_MEM;
     }
 

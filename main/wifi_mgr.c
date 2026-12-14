@@ -115,7 +115,12 @@ esp_err_t wifi_mgr_init(const bridge_config_t *cfg)
     }
 
     wifi_init_config_t wifi_init_cfg = WIFI_INIT_CONFIG_DEFAULT();
+    wifi_init_cfg.nvs_enable = 0;
     esp_err_t err = esp_wifi_init(&wifi_init_cfg);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = esp_wifi_set_storage(WIFI_STORAGE_RAM);
     if (err != ESP_OK) {
         return err;
     }

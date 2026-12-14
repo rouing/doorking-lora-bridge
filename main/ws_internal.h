@@ -76,6 +76,7 @@ extern bool s_invalid_id_logged;
 extern uint16_t s_last_close_code;
 extern int s_last_http_status;
 extern uint32_t s_backoff_s;
+extern bool s_in_mandated_wait;
 extern uint64_t s_rx_bytes;
 extern uint64_t s_tx_bytes;
 extern uint64_t s_dropped;
@@ -84,7 +85,7 @@ extern int64_t s_last_rx_us;
 extern int64_t s_last_err_us[ERR_KIND_MAX];
 
 #if CONFIG_DKS_EXT_BTN_GPIO >= 0
-extern int64_t s_pending_button_press_us;
+extern int64_t s_pending_button_deadline_us;
 #endif
 
 extern dks_conn_guard_t s_conn_guard;

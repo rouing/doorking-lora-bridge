@@ -48,7 +48,7 @@ static void prov_serial_task(void *arg)
                         p++;
                     }
                     if (*p == '{') {
-                        if (prov_mgr_handle_json(p, resp, sizeof(resp) - 2) != ESP_OK) {
+                        if (prov_mgr_handle_json(PROV_CARRIER_UART, p, resp, sizeof(resp) - 2) != ESP_OK) {
                             snprintf(resp, sizeof(resp) - 2, "{\"ok\":false,\"error\":\"internal_error\"}");
                         }
                         size_t rlen = strlen(resp);

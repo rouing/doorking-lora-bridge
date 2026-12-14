@@ -104,6 +104,51 @@ PY
     }
 }
 
+check_no_raw_esp_restart() {
+    local matches
+    matches="$(python3 - "$ROOT_DIR" <<'PY'
+import os, re, sys
+
+root = sys.argv[1]
+scan_roots = ["main", "components"]
+call_re = re.compile(r"\besp_restart\s*\(")
+block_comment_re = re.compile(r"/\*.*?\*/", re.DOTALL)
+line_comment_re = re.compile(r"//.*")
+hits = []
+
+for rel_root in scan_roots:
+    base = os.path.join(root, rel_root)
+    if not os.path.isdir(base):
+        continue
+    for dirpath, _dirnames, filenames in os.walk(base):
+        for fn in filenames:
+            if not fn.endswith((".c", ".h", ".cpp", ".hpp", ".cc")):
+                continue
+            path = os.path.join(dirpath, fn)
+            rel_path = os.path.relpath(path, root)
+            if rel_path == os.path.join("main", "restart_gate.c"):
+                continue
+            with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                text = f.read()
+            stripped = block_comment_re.sub(
+                lambda m: "\n" * m.group(0).count("\n"), text
+            )
+            for idx, line in enumerate(stripped.splitlines(), 1):
+                code = line_comment_re.sub("", line)
+                if call_re.search(code):
+                    hits.append(f"{rel_path}:{idx}: {line.strip()}")
+
+if hits:
+    print("\n".join(hits))
+    sys.exit(1)
+PY
+)" || {
+        echo "error: raw esp_restart() call detected outside main/restart_gate.c (use dks_restart):" >&2
+        echo "$matches" >&2
+        exit 1
+    }
+}
+
 build_one() {
     local v="$1"
     local rel_bdir="build/$v"
@@ -163,6 +208,7 @@ for v in "${VARIANTS[@]}"; do
 done
 
 check_no_stock_nvs_flash_init
+check_no_raw_esp_restart
 
 PIN_FILES=(
     "managed_components/espressif__esp_websocket_client/esp_websocket_client.c"

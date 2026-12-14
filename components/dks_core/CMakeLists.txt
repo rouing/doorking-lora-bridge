@@ -11,5 +11,10 @@ idf_component_register(
         "src/text_pacer.c"
         "src/close_drain.c"
         "src/claim_code.c"
+        "src/http_check.c"
+        "src/backoff_persist.c"
+        "src/restart_policy.c"
+        "src/carrier_fields.c"
+        "src/info_json.c"
     INCLUDE_DIRS "include"
 )

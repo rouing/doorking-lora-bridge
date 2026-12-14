@@ -32,10 +32,6 @@ static int64_t s_at_last_rx_us = 0;
 
 static cdc_acm_dev_hdl_t s_cdc_dev = NULL;
 static bool s_connected = false;
-static uint16_t s_cfg_vid = 0;
-static uint16_t s_cfg_pid = 0;
-static uint16_t s_last_seen_vid = 0;
-static uint16_t s_last_seen_pid = 0;
 static uint16_t s_active_vid = 0;
 static uint16_t s_active_pid = 0;
 
@@ -51,11 +47,15 @@ static void new_dev_cb(usb_device_handle_t usb_dev)
 {
     const usb_device_desc_t *dev_desc = NULL;
     if (usb_host_get_device_descriptor(usb_dev, &dev_desc) == ESP_OK && dev_desc != NULL) {
-        portENTER_CRITICAL(&s_stats_lock);
-        s_last_seen_vid = dev_desc->idVendor;
-        s_last_seen_pid = dev_desc->idProduct;
-        portEXIT_CRITICAL(&s_stats_lock);
-        ESP_LOGI(TAG, "USB device attached: VID=0x%04X PID=0x%04X", dev_desc->idVendor, dev_desc->idProduct);
+        if (dev_desc->idVendor == CONFIG_DKS_USB_VID &&
+            dev_desc->idProduct == CONFIG_DKS_USB_PID) {
+            ESP_LOGI(TAG, "USB device attached (allowlisted): VID=0x%04X PID=0x%04X",
+                     dev_desc->idVendor, dev_desc->idProduct);
+        } else {
+            ESP_LOGW(TAG, "Ignoring non-allowlisted USB device: VID=0x%04X PID=0x%04X (expected 0x%04X:0x%04X)",
+                     dev_desc->idVendor, dev_desc->idProduct,
+                     (unsigned)CONFIG_DKS_USB_VID, (unsigned)CONFIG_DKS_USB_PID);
+        }
     }
 }
 
@@ -148,11 +148,8 @@ static void usb_device_task(void *arg)
     };
 
     while (true) {
-        uint16_t target_vid = s_cfg_vid ? s_cfg_vid : CDC_HOST_ANY_VID;
-        uint16_t target_pid = s_cfg_pid ? s_cfg_pid : CDC_HOST_ANY_PID;
-
         cdc_acm_dev_hdl_t dev = NULL;
-        esp_err_t err = cdc_acm_host_open(target_vid, target_pid, 0, &dev_cfg, &dev);
+        esp_err_t err = cdc_acm_host_open(CONFIG_DKS_USB_VID, CONFIG_DKS_USB_PID, 0, &dev_cfg, &dev);
         if (err != ESP_OK) {
             vTaskDelay(pdMS_TO_TICKS(500));
             continue;
@@ -164,14 +161,8 @@ static void usb_device_task(void *arg)
         xSemaphoreTake(s_dev_mutex, portMAX_DELAY);
         s_cdc_dev = dev;
         s_connected = true;
-
-        portENTER_CRITICAL(&s_stats_lock);
-        uint16_t seen_vid = s_last_seen_vid;
-        uint16_t seen_pid = s_last_seen_pid;
-        portEXIT_CRITICAL(&s_stats_lock);
-
-        s_active_vid = s_cfg_vid ? s_cfg_vid : seen_vid;
-        s_active_pid = s_cfg_pid ? s_cfg_pid : seen_pid;
+        s_active_vid = CONFIG_DKS_USB_VID;
+        s_active_pid = CONFIG_DKS_USB_PID;
 
         cdc_acm_line_coding_t lc = {
             .dwDTERate = s_baud_rate,
@@ -221,9 +212,6 @@ esp_err_t usb_serial_host_init(const bridge_config_t *cfg)
     if (!cfg) {
         return ESP_ERR_INVALID_ARG;
     }
-
-    s_cfg_vid = cfg->usb_vid;
-    s_cfg_pid = cfg->usb_pid;
 
     s_dev_mutex = xSemaphoreCreateMutex();
     s_disconn_sem = xSemaphoreCreateBinary();

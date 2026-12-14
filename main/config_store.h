@@ -30,13 +30,12 @@ typedef struct {
     uint8_t data_bits;   /* 8 */
     uint8_t parity;      /* 0=None */
     uint8_t stop_bits;   /* 0=1 stop bit (USB CDC bCharFormat) */
-    uint16_t usb_vid;    /* 0 = any CDC-ACM device */
-    uint16_t usb_pid;    /* 0 = any CDC-ACM device */
+    bool configured;     /* explicit NVS flag set by first successful configure */
+    bool linked;         /* explicit NVS flag set once registered/linked */
 } bridge_config_t;
 
 void config_store_defaults(bridge_config_t *cfg);
 bool config_store_is_host_allowed(const char *server_url);
-bool config_store_is_provisioned(const bridge_config_t *cfg);
 bool config_store_validate(const bridge_config_t *cfg);
 esp_err_t config_store_load(void);
 esp_err_t config_store_save(const bridge_config_t *cfg);

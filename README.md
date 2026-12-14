@@ -38,9 +38,54 @@ stty -F /dev/ttyACM0 115200 cs8 -cstopb -parenb -crtscts -hupcl raw -echo
 - **PuTTY:** Under *Connection -> Serial*, set Speed to `115200`, Data bits `8`, Stop bits `1`, Parity `None`, and **Flow control: `None`** (ensure DTR/RTS are not asserted by your serial profile).
 - **Web Serial clients:** Call `await port.setSignals({ dataTerminalReady: false, requestToSend: false })` immediately after `port.open()`.
 
+## Setting it up
+
+By default, `CONFIG_DKS_DEFAULT_SERVER_URL` is `""` (empty) in git so a newly flashed or reset bridge does not dial anywhere until configured locally (`PC-11`). All local provisioning carriers share one JSON command contract (`info`, `identify`, `configure`) documented in [`docs/PROTOCOL.md`](docs/PROTOCOL.md) (`PC-1` through `PC-15` and `PC-21`).
+
+### 1. Minimal Embedded Local Setup Page (`GET /`, `PC-21`)
+Both `p4-eth` and `p4-wifi6` serve a self-contained setup page on LAN HTTP port `80` and advertise `_http._tcp` + `_dks-bridge._tcp` (`id`, `fw`, `variant`) over mDNS (`PC-4`):
+
+- **Direct browser access:** Open `http://192.0.2.10/` (the bridge's LAN IPv4 address) or `http://dks-bridge-cdef.local/` in any desktop or mobile browser (Chrome, Safari, iOS Safari, Firefox, Edge).
+- **`?serverUrl=` handoff from the DoorKing web app:** Navigating to `http://192.0.2.10/?serverUrl=wss%3A%2F%2Fbridge.example.test%2Fapi%2Fbridge%2Fv1` validates the URL against `DC-1`, pre-fills the server address input without auto-submitting, and strips the query string from the address bar via `history.replaceState`. Clicking **Save** sends a same-origin `POST /api/prov/cmd` (`X-DKS-Bridge: 1`), after which the bridge restarts in `1.2 s` (`PC-7`).
+- **Hardened HTTP & CSP (`PC-14`, `PC-21`):** Requests must carry a `Host` header matching the bridge's IPv4 literal or `<hostname>.local`, an `Origin` header that is either absent or exact same-origin `http://<Host>`, and `X-DKS-Bridge: 1` on `POST`. The page is served with `Cache-Control: no-store`, zero CORS headers, and a strict Content-Security-Policy (`default-src 'none'; script-src 'sha256-...'; style-src 'sha256-...'; connect-src 'self'; ...`) whose SHA-256 script and style hashes are generated and linted at build time by `tools/gen_setup_csp.py`.
+- **No Wi-Fi over plain HTTP (`PC-7`):** Plain LAN HTTP configures `serverUrl`, `hostname`, and Ethernet DHCP/static IPv4 settings. Wi-Fi credentials are never accepted over unencrypted HTTP (`field_not_allowed`).
+
+### 2. Dedicated USB-C CH343P UART0 & Web Serial (`PC-3`)
+Connect the board's **USB-C UART0** port (`GPIO37/38`, `115200 8N1`) to a computer for direct serial provisioning (used by both the human console and Chromium **Web Serial** in `web-ui/`):
+
+- **Non-reset open rule:** Always de-assert both `DTR` and `RTS` immediately on open (`picocom -b 115200 --noreset --lower-dtr --lower-rts /dev/ttyACM0`, or `await port.setSignals({ dataTerminalReady: false, requestToSend: false })` right after `await port.open({ baudRate: 115200 })` in Web Serial) so `RTS` does not reset `EN` and `DTR` does not pull `GPIO35` (`RMII TXD1`) low.
+- **NDJSON provisioning lines:** Any line starting with `{` is handled as a provisioning command without echoing the input line (keeping `wifiPass` off the serial echo) and answered with one JSON line:
+  ```json
+  {"op":"info"}
+  {"op":"configure","serverUrl":"wss://bridge.example.test/api/bridge/v1","hostname":"dks-bridge-cdef"}
+  ```
+- On `p4-wifi6`, UART0 also accepts `wifiSsid`, `wifiPass`, and `wifiClear: true`. On `p4-eth`, any Wi-Fi field returns `field_not_allowed`.
+
+### 3. Bluetooth Low Energy First-Time Setup (`p4-wifi6` only, `PC-2`)
+On `p4-wifi6` (`ESP32-P4-NANO-WIFI6-DB`, `CONFIG_DKS_ENABLE_WIRELESS=y`), NimBLE runs host-only over `esp_hosted` SDIO VHCI to the onboard `ESP32-C5-MINI-1U` (compiled out completely on `p4-eth`):
+
+- **Always on while unlinked (`linked == 0`):** Advertises as `DKS-Bridge-XXXX` with GATT service `d9a40000-7b3c-4f2e-9a1d-6c8e5f102b00`.
+- **Characteristics:**
+  - **Info (`d9a40001-7b3c-4f2e-9a1d-6c8e5f102b00`, Read):** Returns the cached per-connection `info` JSON (`PC-5`), with `claimCode` omitted so an unauthenticated bystander in radio range cannot read the claim code over the air (`UD-F27 = B`).
+  - **Control (`d9a40002-7b3c-4f2e-9a1d-6c8e5f102b00`, Write + Notify):** Requires BLE link encryption (`BLE_GATT_CHR_F_WRITE_ENC`, LE Secure Connections Just Works, no bonding) so `wifiPass` and `serverUrl` are encrypted over the air during first-time setup. Uses `\n`-delimited JSON frames (`MTU 517`, up to `2,048`-byte reassembly) and disconnects immediately if a notification fails.
+
+### 4. Unlinked Local Claim Code (`XXXX-XXXX`, `DC-15`, `PC-5`)
+Because `GPIO35` (`BOOT`) is shared with Ethernet RMII `TXD1`, local possession proof for claiming an unlinked bridge (`linked == 0`) uses an 8-character Crockford Base32 **Local Claim Code** (`XXXX-XXXX`, 40-bit entropy):
+
+- **Where to read it:** Displayed on the embedded `GET /` setup page, returned in `claimCode` by LAN HTTP `GET /api/prov/info` and USB-C UART0 `{"op":"info"}`, and printed on the USB-C UART0 console at boot (`Claim Code: XXXX-XXXX`). Never included in BLE `info` replies.
+- **Survives software restarts (`UD-F27 = B`):** Held in `RTC_NOINIT_ATTR` memory with a CRC-32 so the code stays valid across the `1.2 s` restart triggered by `configure`. Regenerated on power-on reset, `reset-settings`, `factory-reset`, or when the server closes a pending connection with WebSocket code `4004` after 5 failed claim attempts.
+- **Wire hash & zeroization on link:** Only `claimCodeHash = sha256("dks-claim-v1\n" + deviceId + "\n" + claimCode)` is sent in `hello` (`DC-6`). Once the bridge is linked (`linked == 1`, Wave F10), the claim code is zeroized in RAM and omitted from `info`, `GET /`, and `hello`.
+
+### 5. What Is Never Local (`FW-1` – `FW-3`, `LS-1`, `PC-21`)
+The local surface is strictly for provisioning:
+- **No local firmware / OTA upload** (`/api/ota` is removed; signed HTTPS OTA updates are delivered solely from the linked server in Wave F12).
+- **No AT-command HTTP endpoint** (`/api/lora/at` is removed; radio AT commands never run over local HTTP).
+- **No local log viewer, reboot, or factory-reset HTTP routes** (`/api/logs`, `/api/reboot`, `/api/factory-reset`, and `/api/config` are removed; local resets use the physical USB-C UART0 console).
+- **No Wi-Fi SoftAP hotspot** (no fallback AP is ever started, and Wi-Fi credentials on `p4-wifi6` use `WIFI_STORAGE_RAM` in the driver).
+
 ## How It Talks to the Server
 
-Full wire specification, message schemas, and state machines are documented in [`docs/PROTOCOL.md`](docs/PROTOCOL.md) (`DC-1` through `DC-21` and `DC-27`).
+Full wire specification, message schemas, and state machines are documented in [`docs/PROTOCOL.md`](docs/PROTOCOL.md) (`DC-1` through `DC-21`, `DC-27`, `PC-1` through `PC-15`, and `PC-21`).
 
 - **Outbound TLS WebSocket (`DC-1`, `DC-4`, `DC-20`):** Dials `wss://<host>/api/bridge/v1` on port `443` (any valid hostname, no compiled-in allow-list) with CA-bundle TLS verification, `Authorization: DKS-Bridge <deviceId>`, and `User-Agent: dks-bridge/<version>`. Built on ESP-IDF v6.1.1, which delivers WebSocket frames coalesced into the same TLS record as the HTTP `101 Switching Protocols` response.
 - **ECDSA P-256 Challenge / Auth (`DC-2`, `DC-3`, `DC-5`):** On connect, the server sends a `challenge` nonce; within 10 s the bridge signs `dks-bridge-auth-v1\n<host>\n<deviceId>\n<nonce>` (`<host>` lowercase without `:443`) using its hardware eFuse key (`ecdsa_efuse` in `BLOCK_KEY5`) or bench NVS key (`nvs_sw`) and replies with `auth` carrying its 91-byte SPKI DER public key and ASN.1 DER ECDSA-SHA256 signature.

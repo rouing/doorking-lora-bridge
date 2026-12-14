@@ -12,9 +12,11 @@
 #include "bridge_proto.h"
 #include "device_identity.h"
 #include "dks_backoff.h"
+#include "dks_backoff_persist.h"
 #include "dks_proto_msg.h"
 #include "dks_url_host.h"
 #include "esp_app_desc.h"
+#include "esp_attr.h"
 #include "esp_crt_bundle.h"
 #include "esp_log.h"
 #include "esp_random.h"
@@ -23,6 +25,7 @@
 #include "esp_timer.h"
 #include "eth_mgr.h"
 #include "freertos/task.h"
+#include "restart_gate.h"
 #include "usb_serial_host.h"
 #include "wifi_mgr.h"
 
@@ -63,6 +66,7 @@ bool s_invalid_id_logged = false;
 uint16_t s_last_close_code = 0;
 int s_last_http_status = 0;
 uint32_t s_backoff_s = 0;
+bool s_in_mandated_wait = false;
 uint64_t s_rx_bytes = 0;
 uint64_t s_tx_bytes = 0;
 uint64_t s_dropped = 0;
@@ -71,8 +75,12 @@ int64_t s_last_rx_us = 0;
 int64_t s_last_err_us[ERR_KIND_MAX] = {0};
 
 #if CONFIG_DKS_EXT_BTN_GPIO >= 0
-int64_t s_pending_button_press_us = 0;
+int64_t s_pending_button_deadline_us = 0;
 #endif
+
+static RTC_NOINIT_ATTR dks_backoff_rtc_record_t s_backoff_rtc;
+static uint32_t s_url_hash = 0;
+static uint32_t s_initial_backoff_s = 0;
 
 dks_conn_guard_t s_conn_guard;
 dks_credit_pacer_t s_credit_pacer;
@@ -175,7 +183,9 @@ static void ws_event_handler(void *handler_args, esp_event_base_t base, int32_t 
         s_last_close_code = 0;
         s_last_http_status = 0;
         s_backoff_s = 0;
+        s_in_mandated_wait = false;
         xSemaphoreGive(s_state_mutex);
+        dks_backoff_persist_clear(&s_backoff_rtc);
         break;
 
     case WEBSOCKET_EVENT_DATA: {
@@ -362,17 +372,67 @@ static void watchdog_safe_destroy_client(esp_websocket_client_handle_t client, b
     }
 
     ESP_LOGE(TAG, "WebSocket client teardown hung >60s; restarting");
-    esp_restart();
+    (void)dks_restart(DKS_RESTART_REASON_AUTO_RECOVERY, DKS_RESTART_TIMER);
+}
+
+static uint32_t get_pending_btn_remaining_s(void)
+{
+#if CONFIG_DKS_EXT_BTN_GPIO >= 0
+    int64_t deadline_us = s_pending_button_deadline_us;
+    if (deadline_us <= 0) {
+        return 0U;
+    }
+    int64_t rem_us = deadline_us - esp_timer_get_time();
+    if (rem_us <= 0) {
+        return 0U;
+    }
+    uint32_t rem_s = (uint32_t)((rem_us + 999999LL) / 1000000LL);
+    return (rem_s > DKS_BACKOFF_PERSIST_MAX_BTN_S) ? DKS_BACKOFF_PERSIST_MAX_BTN_S : rem_s;
+#else
+    return 0U;
+#endif
+}
+
+static bool is_mandated_wait_code(uint16_t close_code, int http_status)
+{
+    switch (close_code) {
+    case 1008U:
+    case 1009U:
+    case 1013U:
+    case 4001U:
+    case 4002U:
+    case 4003U:
+    case 4004U:
+    case 4009U:
+        return true;
+    default:
+        break;
+    }
+    if (http_status >= 300 && http_status <= 399) {
+        return true;
+    }
+    switch (http_status) {
+    case 400:
+    case 403:
+    case 404:
+    case 429:
+    case 503:
+        return true;
+    default:
+        return false;
+    }
 }
 
 static void sleep_backoff(uint32_t delay_s, bool wdt_subscribed)
 {
     int64_t end_us = esp_timer_get_time() + (int64_t)delay_s * 1000000LL;
+    int64_t last_rtc_flush_us = 0;
     while (true) {
         if (wdt_subscribed) {
             (void)esp_task_wdt_reset();
         }
-        int64_t rem_us = end_us - esp_timer_get_time();
+        int64_t now_us = esp_timer_get_time();
+        int64_t rem_us = end_us - now_us;
         if (rem_us <= 0) {
             break;
         }
@@ -380,6 +440,11 @@ static void sleep_backoff(uint32_t delay_s, bool wdt_subscribed)
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
         s_backoff_s = rem_s;
         xSemaphoreGive(s_state_mutex);
+
+        if (last_rtc_flush_us == 0 || (now_us - last_rtc_flush_us) >= 10000000LL) {
+            last_rtc_flush_us = now_us;
+            ws_bridge_flush_rtc_state();
+        }
 
         uint32_t slice_ms = 250U;
         if (rem_us < 250000LL) {
@@ -395,7 +460,9 @@ static void sleep_backoff(uint32_t delay_s, bool wdt_subscribed)
     }
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
     s_backoff_s = 0;
+    s_in_mandated_wait = false;
     xSemaphoreGive(s_state_mutex);
+    ws_bridge_flush_rtc_state();
 }
 
 static bool probe_dns_for_url(const char *url)
@@ -441,6 +508,16 @@ static void ws_supervisor_task(void *arg)
     char auth_header[128];
     char user_agent[64];
     snprintf(user_agent, sizeof(user_agent), "dks-bridge/%s", esp_app_get_description()->version);
+
+    if (s_initial_backoff_s >= DKS_BACKOFF_PERSIST_MIN_WAIT_S) {
+        uint32_t wait_s = s_initial_backoff_s;
+        s_initial_backoff_s = 0;
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        s_in_mandated_wait = true;
+        xSemaphoreGive(s_state_mutex);
+        ESP_LOGW(TAG, "Resuming persisted server wait (%" PRIu32 "s remaining)", wait_s);
+        sleep_backoff(wait_s, wdt_subscribed);
+    }
 
     while (true) {
         while (!ws_link_is_network_up()) {
@@ -668,6 +745,11 @@ static void ws_supervisor_task(void *arg)
         watchdog_safe_destroy_client(client, wdt_subscribed);
 
         uint32_t delay_s = compute_reconnect_backoff_s(close_code, http_status, &exp_backoff_s);
+        bool mandated = is_mandated_wait_code(close_code, http_status);
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        s_in_mandated_wait = mandated;
+        xSemaphoreGive(s_state_mutex);
+
         if (close_code != 0) {
             ESP_LOGW(TAG, "Disconnected (WS %u); reconnecting in %" PRIu32 "s", close_code, delay_s);
         } else if (http_status != 0) {
@@ -707,6 +789,25 @@ esp_err_t ws_bridge_init(const bridge_config_t *cfg)
     dks_close_drain_init(&s_close_drain);
     dks_text_pacer_init(&s_text_pacer, esp_timer_get_time());
     ws_msg_claim_init();
+
+    s_url_hash = dks_backoff_persist_url_hash(s_server_url);
+    s_initial_backoff_s = 0;
+    if (esp_reset_reason() != ESP_RST_POWERON && s_server_url[0] != '\0') {
+        uint32_t wait_s = 0;
+        uint32_t btn_s = 0;
+        if (dks_backoff_persist_decode(&s_backoff_rtc, s_url_hash, &wait_s, &btn_s)) {
+            s_initial_backoff_s = wait_s;
+#if CONFIG_DKS_EXT_BTN_GPIO >= 0
+            if (btn_s > 0U) {
+                s_pending_button_deadline_us = esp_timer_get_time() + (int64_t)btn_s * 1000000LL;
+            }
+#else
+            (void)btn_s;
+#endif
+        }
+    } else {
+        dks_backoff_persist_clear(&s_backoff_rtc);
+    }
 
     esp_err_t rb_err = ws_session_init_ringbuf();
     if (rb_err != ESP_OK) {
@@ -776,14 +877,111 @@ bool ws_bridge_is_session_open(void)
     return open;
 }
 
+bool ws_bridge_is_session_active(void)
+{
+    if (!s_state_mutex) {
+        return false;
+    }
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    bool active = s_session_open || s_session_closing;
+    xSemaphoreGive(s_state_mutex);
+    return active;
+}
+
+const char *ws_bridge_get_server_stage(void)
+{
+    if (!ws_link_is_network_up()) {
+        return "no_network";
+    }
+    if (!s_state_mutex) {
+        return "dns";
+    }
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    bool conn = s_connected;
+    bool authed = s_authenticated;
+    bool dns_ok = s_dns_ok;
+    bool tls_ok = s_tls_ok;
+    xSemaphoreGive(s_state_mutex);
+
+    if (conn && authed) {
+        return "connected";
+    }
+    if (conn) {
+        return "auth";
+    }
+    if (!dns_ok) {
+        return "dns";
+    }
+    if (!tls_ok) {
+        return "tls";
+    }
+    return "upgrade";
+}
+
+const char *ws_bridge_get_server_state(void)
+{
+    if (!s_state_mutex) {
+        return "unknown";
+    }
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    bridge_server_state_t st = s_server_state;
+    xSemaphoreGive(s_state_mutex);
+    return ws_bridge_server_state_str(st);
+}
+
+bool ws_bridge_is_mandated_wait(void)
+{
+    if (!s_state_mutex) {
+        return false;
+    }
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    bool m = s_in_mandated_wait;
+    xSemaphoreGive(s_state_mutex);
+    return m;
+}
+
+void ws_bridge_flush_rtc_state(void)
+{
+    if (!s_state_mutex) {
+        return;
+    }
+    if (s_url_hash == 0U && s_server_url[0] != '\0') {
+        s_url_hash = dks_backoff_persist_url_hash(s_server_url);
+    }
+    uint32_t wait_s = 0U;
+    uint32_t btn_s = 0U;
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    wait_s = s_backoff_s;
+    btn_s = get_pending_btn_remaining_s();
+    xSemaphoreGive(s_state_mutex);
+    (void)dks_backoff_persist_encode(s_url_hash, wait_s, btn_s, &s_backoff_rtc);
+}
+
+void ws_bridge_clear_rtc_backoff(void)
+{
+    if (s_state_mutex) {
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        s_backoff_s = 0U;
+        s_in_mandated_wait = false;
+#if CONFIG_DKS_EXT_BTN_GPIO >= 0
+        s_pending_button_deadline_us = 0;
+#endif
+        xSemaphoreGive(s_state_mutex);
+    }
+    s_initial_backoff_s = 0U;
+    dks_backoff_persist_clear(&s_backoff_rtc);
+}
+
 #if CONFIG_DKS_EXT_BTN_GPIO >= 0
 void ws_bridge_note_button_press(void)
 {
     if (s_state_mutex) {
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-        s_pending_button_press_us = esp_timer_get_time();
+        s_pending_button_deadline_us =
+            esp_timer_get_time() + (int64_t)DKS_BACKOFF_PERSIST_MAX_BTN_S * 1000000LL;
         xSemaphoreGive(s_state_mutex);
     }
+    ws_bridge_flush_rtc_state();
     if (s_kick_sem) {
         xSemaphoreGive(s_kick_sem);
     }

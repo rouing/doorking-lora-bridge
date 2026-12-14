@@ -22,8 +22,6 @@ typedef struct {
     wifi_mgr_mode_t mode;
     bool connected;
     char ip_str[16];
-    char ap_ip_str[16];
-    char ap_ssid[33];
     char sta_ssid[33];
     int8_t rssi;
 } wifi_status_t;

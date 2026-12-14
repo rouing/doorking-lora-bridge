@@ -42,10 +42,18 @@ typedef struct {
 esp_err_t ws_bridge_init(const bridge_config_t *cfg);
 void ws_bridge_get_status(ws_bridge_status_t *out);
 bool ws_bridge_is_session_open(void);
+bool ws_bridge_is_session_active(void);
 const char *ws_bridge_server_state_str(bridge_server_state_t state);
+const char *ws_bridge_get_server_stage(void);
+const char *ws_bridge_get_server_state(void);
+bool ws_bridge_is_mandated_wait(void);
+
+/* RTC_NOINIT_ATTR persisted backoff & button state (AD-23) */
+void ws_bridge_flush_rtc_state(void);
+void ws_bridge_clear_rtc_backoff(void);
 
 /* Claim code helpers (UD-F27 = B) */
-const char *ws_bridge_get_claim_code(void);
+bool ws_bridge_get_claim_code(char out[10]);
 void ws_bridge_zeroize_claim_code(void);
 void ws_bridge_regenerate_claim_code(void);
 

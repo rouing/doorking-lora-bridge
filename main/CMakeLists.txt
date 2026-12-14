@@ -10,7 +10,8 @@ set(MAIN_SRCS
     "ws_msg.c"
     "prov_mgr.c"
     "prov_serial.c"
-    "web_server.c"
+    "prov_http.c"
+    "restart_gate.c"
 )
 
 if(CONFIG_DKS_ENABLE_WIRELESS)
@@ -31,5 +32,24 @@ endif()
 
 idf_component_register(
     SRCS ${MAIN_SRCS}
-    INCLUDE_DIRS "."
+    INCLUDE_DIRS "." "${CMAKE_CURRENT_BINARY_DIR}"
+    EMBED_TXTFILES "setup_page.html"
 )
+
+if(NOT CMAKE_BUILD_EARLY_EXPANSION)
+    add_custom_command(
+        OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/setup_page_csp.h"
+        COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/../tools/gen_setup_csp.py"
+                --input "${CMAKE_CURRENT_SOURCE_DIR}/setup_page.html"
+                --output "${CMAKE_CURRENT_BINARY_DIR}/setup_page_csp.h"
+        DEPENDS
+            "${CMAKE_CURRENT_SOURCE_DIR}/setup_page.html"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../tools/gen_setup_csp.py"
+        COMMENT "Generating setup_page_csp.h from setup_page.html"
+        VERBATIM
+    )
+    add_custom_target(setup_page_csp_gen
+        DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/setup_page_csp.h"
+    )
+    add_dependencies(${COMPONENT_LIB} setup_page_csp_gen)
+endif()
