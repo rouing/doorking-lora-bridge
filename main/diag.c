@@ -1,6 +1,7 @@
 #include "diag.h"
 
 #include <inttypes.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "device_identity.h"
@@ -162,7 +163,11 @@ size_t diag_stack_report(diag_task_hwm_t *out, size_t max_entries)
 
     size_t count = 0;
     for (size_t i = 0; i < sizeof(k_task_names) / sizeof(k_task_names[0]) && count < max_entries; i++) {
-        TaskHandle_t handle = xTaskGetHandle(k_task_names[i]);
+        /* FreeRTOS xTaskGetHandle() asserts strlen(name) < configMAX_TASK_NAME_LEN
+         * and xTaskCreate() truncates TCB names to configMAX_TASK_NAME_LEN - 1 bytes. */
+        char query[configMAX_TASK_NAME_LEN];
+        snprintf(query, sizeof(query), "%s", k_task_names[i]);
+        TaskHandle_t handle = xTaskGetHandle(query);
         if (handle == NULL) {
             continue;
         }
