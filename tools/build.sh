@@ -208,11 +208,12 @@ build_one() {
     fi
 
     local own_warn_count upstream_warn_count
-    own_warn_count="$(grep 'warning:' "$log_file" | grep -cvE '(/project/managed_components/|/opt/esp/idf/|getpwuid\(\): uid not found)' || true)"
-    upstream_warn_count="$(grep 'warning:' "$log_file" | grep -cE '(/project/managed_components/|/opt/esp/idf/)' || true)"
+    own_warn_count="$(grep 'warning:' "$log_file" | grep -cvE '((^|/)managed_components/|/opt/esp/idf/|getpwuid\(\): uid not found|ccache:)' || true)"
+    upstream_warn_count="$(grep 'warning:' "$log_file" | grep -cE '((^|/)managed_components/|/opt/esp/idf/)' || true)"
     echo "==> [$v] warning count: $own_warn_count first-party ($upstream_warn_count upstream)"
     if [[ "$own_warn_count" -ne 0 ]]; then
-        echo "error: non-zero first-party warning count ($own_warn_count) in $log_file" >&2
+        echo "error: non-zero first-party warning count ($own_warn_count) in $log_file:" >&2
+        grep 'warning:' "$log_file" | grep -vE '((^|/)managed_components/|/opt/esp/idf/|getpwuid\(\): uid not found|ccache:)' >&2 || true
         exit 1
     fi
 
