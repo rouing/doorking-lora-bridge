@@ -71,9 +71,11 @@ function runLanSec2Handshake(device, username, password, nowMs = Date.now(), coo
  */
 export function inspectSetupPageSec2Readiness(htmlPath = SETUP_HTML_PATH) {
   const html = fs.readFileSync(htmlPath, 'utf8');
-  const matches = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)];
-  assert.equal(matches.length, 1, 'expected exact 1 <script> in setup_page.html');
-  const script = matches[0][1];
+  const openIdx = html.indexOf('<script>');
+  const closeIdx = html.indexOf('</script>');
+  assert.ok(openIdx !== -1 && closeIdx > openIdx, 'expected exact 1 <script> in setup_page.html');
+  assert.equal(html.indexOf('<script>', openIdx + 8), -1, 'expected exact 1 <script> in setup_page.html');
+  const script = html.slice(openIdx + '<script>'.length, closeIdx);
   const hasSec2Markers =
     script.includes('/api/prov/sec2/session') && script.includes('/api/prov/sec2/cmd');
 

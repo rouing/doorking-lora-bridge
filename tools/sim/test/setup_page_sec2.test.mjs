@@ -105,9 +105,11 @@ function pbDecode(buf) {
 }
 
 function extractScript(html) {
-  const matches = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)];
-  assert.equal(matches.length, 1);
-  return matches[0][1];
+  const openIdx = html.indexOf("<script>");
+  const closeIdx = html.indexOf("</script>");
+  assert.ok(openIdx !== -1 && closeIdx > openIdx);
+  assert.equal(html.indexOf("<script>", openIdx + 8), -1);
+  return html.slice(openIdx + "<script>".length, closeIdx);
 }
 
 test("setup_page.html size stays <= 32768 bytes", () => {

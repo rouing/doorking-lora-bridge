@@ -10,9 +10,11 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const HTML_PATH = path.resolve(__dirname, "../../../main/setup_page.html");
 
 function extractScript(html) {
-  const matches = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)];
-  assert.equal(matches.length, 1, "expected exact 1 <script> in setup_page.html");
-  return matches[0][1];
+  const openIdx = html.indexOf("<script>");
+  const closeIdx = html.indexOf("</script>");
+  assert.ok(openIdx !== -1 && closeIdx > openIdx, "expected exact 1 <script> in setup_page.html");
+  assert.equal(html.indexOf("<script>", openIdx + 8), -1, "expected exact 1 <script> in setup_page.html");
+  return html.slice(openIdx + "<script>".length, closeIdx);
 }
 
 function createStubDom(search, infoPayload, postResponse = { ok: true, restart: true }) {
