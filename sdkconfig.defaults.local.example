@@ -1,0 +1,6 @@
+# Optional, untracked build overrides. Copy to sdkconfig.defaults.local to use.
+# Changes take effect only in a clean build (tools/build.sh --clean).
+#
+# Default server URL compiled into the firmware (empty when unset; the device
+# then starts unprovisioned and waits for configuration).
+# CONFIG_DKS_DEFAULT_SERVER_URL="wss://gate.example.com/api/bridge/v1"

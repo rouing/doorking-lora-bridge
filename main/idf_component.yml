@@ -1,0 +1,6 @@
+dependencies:
+  espressif/ip101: "==1.1.0"
+  espressif/esp_websocket_client: "==1.8.0"
+  espressif/mdns: "==1.15.1"
+  espressif/usb_host_cdc_acm: "==2.4.1"
+  espressif/cjson: "==1.7.19~2"

@@ -1,0 +1,67 @@
+cmake_minimum_required(VERSION 3.22)
+project(dks_host_tests C)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+
+if(NOT DEFINED ENV{IDF_PATH} OR "$ENV{IDF_PATH}" STREQUAL "")
+    message(FATAL_ERROR "IDF_PATH must be set (run inside the pinned ESP-IDF Docker image)")
+endif()
+
+set(IDF_PATH "$ENV{IDF_PATH}")
+set(REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../..")
+set(UNITY_DIR "${IDF_PATH}/components/unity/unity/src")
+set(CJSON_DIR "${REPO_ROOT}/managed_components/espressif__cjson/cJSON")
+
+if(NOT EXISTS "${UNITY_DIR}/unity.c")
+    message(FATAL_ERROR "Unity source not found at ${UNITY_DIR}/unity.c")
+endif()
+if(NOT EXISTS "${CJSON_DIR}/cJSON.c")
+    message(FATAL_ERROR "cJSON source not found at ${CJSON_DIR}/cJSON.c; run tools/build.sh first")
+endif()
+
+set(DKS_SAN_FLAGS -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -g)
+set(DKS_WARN_FLAGS -Wall -Wextra -Werror)
+
+add_library(unity STATIC "${UNITY_DIR}/unity.c")
+target_include_directories(unity PUBLIC "${UNITY_DIR}")
+target_compile_options(unity PRIVATE ${DKS_SAN_FLAGS})
+
+add_library(cjson STATIC "${CJSON_DIR}/cJSON.c")
+target_include_directories(cjson PUBLIC "${CJSON_DIR}")
+target_compile_definitions(cjson PUBLIC CJSON_NESTING_LIMIT=1000 CJSON_CIRCULAR_LIMIT=10000)
+target_compile_options(cjson PRIVATE ${DKS_SAN_FLAGS})
+
+add_library(dks_core STATIC
+    "${REPO_ROOT}/components/dks_core/src/trigger_scan.c"
+    "${REPO_ROOT}/components/dks_core/src/url_host.c"
+    "${REPO_ROOT}/components/dks_core/src/backoff.c"
+    "${REPO_ROOT}/components/dks_core/src/cfg_validate.c"
+    "${REPO_ROOT}/components/dks_core/src/nvs_policy.c"
+)
+target_include_directories(dks_core PUBLIC "${REPO_ROOT}/components/dks_core/include")
+target_link_libraries(dks_core PUBLIC cjson)
+target_compile_options(dks_core PRIVATE ${DKS_WARN_FLAGS} ${DKS_SAN_FLAGS})
+
+add_executable(dks_host_tests
+    test_main.c
+    test_trigger_scan.c
+    test_url_host.c
+    test_backoff.c
+    test_cfg_validate.c
+    test_nvs_policy.c
+)
+target_link_libraries(dks_host_tests PRIVATE dks_core unity cjson)
+target_compile_options(dks_host_tests PRIVATE ${DKS_WARN_FLAGS} ${DKS_SAN_FLAGS})
+target_link_options(dks_host_tests PRIVATE ${DKS_SAN_FLAGS})
+
+add_executable(dks_selftest_asan selftest_asan.c)
+target_compile_options(dks_selftest_asan PRIVATE ${DKS_SAN_FLAGS} -O0)
+target_link_options(dks_selftest_asan PRIVATE ${DKS_SAN_FLAGS})
+
+add_executable(dks_selftest_ubsan selftest_ubsan.c)
+target_compile_options(dks_selftest_ubsan PRIVATE ${DKS_SAN_FLAGS} -O0)
+target_link_options(dks_selftest_ubsan PRIVATE ${DKS_SAN_FLAGS})
+
+enable_testing()
+add_test(NAME dks_host_tests COMMAND dks_host_tests)

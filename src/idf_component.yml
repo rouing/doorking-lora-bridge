@@ -1,5 +1,0 @@
-dependencies:
-  espressif/usb_host_cdc_acm: "^2.0.0"
-  espressif/led_strip: "^2.5.0"
-  espressif/esp_websocket_client: "^1.2.3"
-  espressif/mdns: "^1.8.0"

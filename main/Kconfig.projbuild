@@ -1,0 +1,58 @@
+menu "DKS RS-232 USB Bridge"
+
+    config DKS_ENABLE_WIRELESS
+        bool "Enable wireless (ESP32-C5 Wi-Fi 6 + BLE 5 via ESP-Hosted)"
+        default n
+        help
+            Enable Wi-Fi 6 and BLE 5 over 4-bit SDIO to the onboard ESP32-C5-MINI-1U
+            (Waveshare ESP32-P4-NANO-WIFI6-DB / p4-wifi6). Leave disabled for wired-only
+            Waveshare ESP32-P4-POE-ETH (p4-eth).
+
+    config DKS_BOARD_VARIANT
+        string
+        default "p4-wifi6" if DKS_ENABLE_WIRELESS
+        default "p4-eth"
+
+    config DKS_DEFAULT_SERVER_URL
+        string "Default server URL"
+        default ""
+        help
+            Optional wss:// server URL compiled in as the default server_url
+            (wss://<host>/api/bridge/v1). Empty means the device starts
+            unprovisioned and waits for configuration.
+
+    config DKS_EXT_BTN_GPIO
+        int "Optional external header button GPIO (-1 to disable)"
+        default -1
+        range -1 54
+        help
+            Optional external push-button GPIO (active-low with internal pull-up).
+            Set to -1 to disable. GPIO35 (BOOT) is shared with Ethernet RMII TXD1
+            and cannot be used at runtime.
+
+    config DKS_EXT_LED_GPIO
+        int "Optional external header status LED GPIO (-1 to disable)"
+        default -1
+        range -1 54
+        help
+            Optional external status LED GPIO (active-high). Set to -1 to disable.
+
+    config DKS_USB_VID
+        hex "USB vendor ID of the radio stick"
+        default 0x1A86
+        help
+            USB vendor ID of the CDC-ACM radio stick.
+
+    config DKS_USB_PID
+        hex "USB product ID of the radio stick"
+        default 0x55D3
+        help
+            USB product ID of the CDC-ACM radio stick.
+
+    config DKS_RADIO_PROFILE_VERIFIED
+        bool "Radio profile verified on the bench"
+        default n
+        help
+            Enable only after bench check B-2 has verified the stick's replies.
+
+endmenu

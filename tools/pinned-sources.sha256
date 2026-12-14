@@ -1,0 +1,3 @@
+18041ec37d3456bc1ecb3275a78c3ae64679f57f049b5b05af169ef6b1857c77  managed_components/espressif__esp_websocket_client/esp_websocket_client.c
+133320d4e867ee5671804a8ecab706f125d3db57d8445c310129fcf909ef5075  /opt/esp/idf/components/tcp_transport/transport_ws.c
+f800de765340129ceb16fd7699357508ce772e41eff78dc9987e4d78b1b1c0cc  /opt/esp/idf/components/mbedtls/esp_crt_bundle/esp_crt_bundle.c
