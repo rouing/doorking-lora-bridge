@@ -11,7 +11,7 @@ menu "DKS RS-232 USB Bridge"
 
     config DKS_BOARD_VARIANT
         string
-        default "p4-nano" if SLAVE_IDF_TARGET_ESP32C6
+        default "p4-nano" if DKS_ENABLE_WIRELESS && SLAVE_IDF_TARGET_ESP32C6
         default "p4-wifi6" if DKS_ENABLE_WIRELESS
         default "p4-eth"
         help
