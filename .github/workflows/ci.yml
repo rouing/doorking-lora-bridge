@@ -14,7 +14,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.tag.outputs.skip }}
+    steps:
+      - name: Checkout tags
+        if: github.event_name == 'push'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Skip CI when commit is tagged for Release
+        id: tag
+        run: |
+          if [ "${{ github.event_name }}" = "push" ] && git tag --points-at HEAD | grep -q '^v'; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping CI because a v* release tag points at HEAD (covered by release.yml)."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
   ci:
+    needs: check
+    if: needs.check.outputs.skip != 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
