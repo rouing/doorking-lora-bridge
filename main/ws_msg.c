@@ -1,0 +1,765 @@
+#include "ws_internal.h"
+
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/time.h>
+#include <time.h>
+#include "bridge_proto.h"
+#include "dks_proto_msg.h"
+#include "dks_url_host.h"
+#include "esp_app_desc.h"
+#include "esp_attr.h"
+#include "esp_chip_info.h"
+#include "esp_log.h"
+#include "esp_random.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "device_identity.h"
+#include "mbedtls/base64.h"
+#include "psa/crypto.h"
+#include "prov_mgr.h"
+#include "sdkconfig.h"
+#include "usb_serial_host.h"
+
+static const char *TAG = "ws_msg";
+
+static const char *const k_err_codes[ERR_KIND_MAX] = {
+    [ERR_KIND_OVERFLOW] = "overflow",
+    [ERR_KIND_SERIAL_UNAVAILABLE] = "serial_unavailable",
+    [ERR_KIND_SERIAL_WRITE_TIMEOUT] = "serial_write_timeout",
+    [ERR_KIND_USB_DISCONNECTED] = "usb_disconnected",
+    [ERR_KIND_RADIO_COMMAND_MODE] = "radio_command_mode",
+};
+
+/* UD-F27 = B: Local Claim Code persisted across software restarts in RTC_NOINIT_ATTR */
+static RTC_NOINIT_ATTR dks_claim_rtc_record_t s_claim_rtc;
+static char s_claim_code[DKS_CLAIM_CODE_BUF_SIZE];
+static char s_claim_hash[DKS_CLAIM_HASH_BUF_SIZE];
+static bool s_claim_ready = false;
+
+/* Pending serverTime from challenge, applied only after welcome (F2.3 / DC-5) */
+static bool s_has_pending_server_time = false;
+static bool s_pending_st_is_num = false;
+static double s_pending_st_num = 0.0;
+static char s_pending_st_str[40];
+
+static bool psa_sha256_cb(void *ctx, const uint8_t *data, size_t len, uint8_t digest[32])
+{
+    (void)ctx;
+    size_t out_len = 0;
+    psa_status_t st = psa_hash_compute(PSA_ALG_SHA_256, data, len, digest, 32, &out_len);
+    return (st == PSA_SUCCESS && out_len == 32U);
+}
+
+static void generate_new_claim_code(void)
+{
+    uint8_t rand5[5];
+    esp_fill_random(rand5, sizeof(rand5));
+    (void)dks_claim_code_encode(rand5, s_claim_code);
+    dks_claim_code_zeroize(rand5, sizeof(rand5));
+    (void)dks_claim_rtc_encode(s_claim_code, &s_claim_rtc);
+    if (!dks_claim_code_hash(device_identity_get_id(),
+                             s_claim_code,
+                             psa_sha256_cb,
+                             NULL,
+                             s_claim_hash)) {
+        ESP_LOGE(TAG, "Failed to compute claim code hash");
+        s_claim_ready = false;
+        dks_claim_code_zeroize(s_claim_hash, sizeof(s_claim_hash));
+        return;
+    }
+    s_claim_ready = true;
+    printf("Claim Code: %s\n", s_claim_code);
+    fflush(stdout);
+}
+
+void ws_msg_claim_init(void)
+{
+    if (esp_reset_reason() != ESP_RST_POWERON &&
+        dks_claim_rtc_decode(&s_claim_rtc, s_claim_code)) {
+        if (!dks_claim_code_hash(device_identity_get_id(),
+                                 s_claim_code,
+                                 psa_sha256_cb,
+                                 NULL,
+                                 s_claim_hash)) {
+            ESP_LOGE(TAG, "Failed to compute claim code hash");
+            s_claim_ready = false;
+            dks_claim_code_zeroize(s_claim_hash, sizeof(s_claim_hash));
+            return;
+        }
+        s_claim_ready = true;
+        printf("Claim Code: %s\n", s_claim_code);
+        fflush(stdout);
+        return;
+    }
+    generate_new_claim_code();
+}
+
+const char *ws_bridge_get_claim_code(void)
+{
+    return s_claim_ready ? s_claim_code : "";
+}
+
+void ws_bridge_zeroize_claim_code(void)
+{
+    s_claim_ready = false;
+    dks_claim_code_zeroize(s_claim_code, sizeof(s_claim_code));
+    dks_claim_code_zeroize(s_claim_hash, sizeof(s_claim_hash));
+    dks_claim_rtc_clear(&s_claim_rtc);
+}
+
+void ws_bridge_regenerate_claim_code(void)
+{
+    generate_new_claim_code();
+}
+
+bool ws_send_text_locked(const char *text, size_t len)
+{
+    if (!text || len == 0 || !s_ws_send_mutex) {
+        return false;
+    }
+
+    bool ok = false;
+    if (xSemaphoreTake(s_ws_send_mutex, pdMS_TO_TICKS(WS_SEND_TIMEOUT_MS)) == pdTRUE) {
+        esp_websocket_client_handle_t client = s_client;
+        if (client != NULL && esp_websocket_client_is_connected(client)) {
+            int sent = esp_websocket_client_send_text(
+                client, text, (int)len, pdMS_TO_TICKS(WS_SEND_TIMEOUT_MS));
+            ok = (sent == (int)len);
+        }
+        xSemaphoreGive(s_ws_send_mutex);
+    }
+    return ok;
+}
+
+bool ws_send_bin_locked(const uint8_t *data, size_t len)
+{
+    if (!data || len == 0 || !s_ws_send_mutex) {
+        return false;
+    }
+
+    bool ok = false;
+    if (xSemaphoreTake(s_ws_send_mutex, pdMS_TO_TICKS(WS_SEND_TIMEOUT_MS)) == pdTRUE) {
+        esp_websocket_client_handle_t client = s_client;
+        if (client != NULL && esp_websocket_client_is_connected(client)) {
+            int sent = esp_websocket_client_send_bin(
+                client, (const char *)data, (int)len, pdMS_TO_TICKS(WS_SEND_TIMEOUT_MS));
+            ok = (sent == (int)len);
+        }
+        xSemaphoreGive(s_ws_send_mutex);
+    }
+    return ok;
+}
+
+bool ws_msg_enqueue_text(dks_text_prio_t prio, const char *text, size_t len)
+{
+    if (!text || len == 0 || !s_text_pacer_mutex || !s_text_pacer_sem) {
+        return false;
+    }
+    xSemaphoreTake(s_text_pacer_mutex, portMAX_DELAY);
+    bool ok = dks_text_pacer_enqueue(&s_text_pacer, prio, text, len);
+    xSemaphoreGive(s_text_pacer_mutex);
+    if (ok) {
+        xSemaphoreGive(s_text_pacer_sem);
+    }
+    return ok;
+}
+
+bool ws_msg_enqueue_cjson(dks_text_prio_t prio, cJSON *root)
+{
+    if (!root) {
+        return false;
+    }
+    char *printed = cJSON_PrintUnformatted(root);
+    if (!printed) {
+        return false;
+    }
+    bool ok = ws_msg_enqueue_text(prio, printed, strlen(printed));
+    cJSON_free(printed);
+    return ok;
+}
+
+void ws_text_tx_task(void *arg)
+{
+    (void)arg;
+    static char tx_buf[DKS_TEXT_PACER_MAX_MSG + 1U];
+
+    while (true) {
+        size_t len = 0;
+        int64_t next_token_us = INT64_MAX;
+        int64_t now_us = esp_timer_get_time();
+
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        bool allow_app = dks_conn_guard_can_send_app_msg(&s_conn_guard);
+        xSemaphoreGive(s_state_mutex);
+
+        xSemaphoreTake(s_text_pacer_mutex, portMAX_DELAY);
+        bool have_msg = dks_text_pacer_dequeue_gated(
+            &s_text_pacer, now_us, allow_app, tx_buf, sizeof(tx_buf), &len, &next_token_us);
+        xSemaphoreGive(s_text_pacer_mutex);
+
+        if (have_msg) {
+            (void)ws_send_text_locked(tx_buf, len);
+            continue;
+        }
+
+        TickType_t wait_ticks = pdMS_TO_TICKS(1000);
+        if (next_token_us != INT64_MAX) {
+            int64_t rem_us = next_token_us - now_us;
+            if (rem_us <= 0) {
+                continue;
+            }
+            uint32_t wait_ms = (uint32_t)((rem_us + 999LL) / 1000LL);
+            if (wait_ms < 1U) {
+                wait_ms = 1U;
+            }
+            wait_ticks = pdMS_TO_TICKS(wait_ms);
+            if (wait_ticks == 0) {
+                wait_ticks = 1;
+            }
+        }
+        (void)xSemaphoreTake(s_text_pacer_sem, wait_ticks);
+    }
+}
+
+void ws_msg_on_connected(void)
+{
+    s_has_pending_server_time = false;
+    s_pending_st_is_num = false;
+    s_pending_st_num = 0.0;
+    s_pending_st_str[0] = '\0';
+}
+
+void send_hello_msg(void)
+{
+    usb_host_status_t usb;
+    usb_serial_host_get_status(&usb);
+
+    bool is_wifi = false;
+    ws_link_get_active_link(&is_wifi, NULL);
+
+    esp_chip_info_t chip_info;
+    esp_chip_info(&chip_info);
+    char chip_rev[16];
+    snprintf(chip_rev, sizeof(chip_rev), "%u.%u",
+             (unsigned)(chip_info.revision / 100U),
+             (unsigned)(chip_info.revision % 100U));
+
+#ifdef CONFIG_DKS_ENABLE_WIRELESS
+    const bool wireless_enabled = true;
+#else
+    const bool wireless_enabled = false;
+#endif
+
+    const dks_hello_params_t params = {
+        .firmware = esp_app_get_description()->version,
+        .board = BRIDGE_BOARD_NAME,
+        .board_variant = CONFIG_DKS_BOARD_VARIANT,
+        .chip_rev = chip_rev,
+        .key_source = device_identity_get_key_source(),
+        .link = is_wifi ? "wifi" : "ethernet",
+        .serial_ready = usb.connected,
+        .linked = false,
+        .local_user_gen = 0,
+        .claim_code_hash = s_claim_ready ? s_claim_hash : NULL,
+        .wireless_enabled = wireless_enabled,
+        .ext_led_gpio = CONFIG_DKS_EXT_LED_GPIO,
+        .ext_btn_gpio = CONFIG_DKS_EXT_BTN_GPIO,
+    };
+
+    cJSON *root = dks_proto_build_hello(&params);
+    if (root) {
+        (void)ws_msg_enqueue_cjson(DKS_TEXT_PRIO_1_AUTH_HELLO_ACK, root);
+        cJSON_Delete(root);
+    }
+}
+
+void send_status_msg(bool serial_ready)
+{
+    bool is_wifi = false;
+    int wifi_rssi = 0;
+    ws_link_get_active_link(&is_wifi, &wifi_rssi);
+
+    uint64_t rx_bytes = 0;
+    uint64_t tx_bytes = 0;
+    uint64_t dropped = 0;
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    rx_bytes = s_rx_bytes;
+    tx_bytes = s_tx_bytes;
+    dropped = s_dropped;
+    xSemaphoreGive(s_state_mutex);
+
+    const dks_status_params_t params = {
+        .serial_ready = serial_ready,
+        .is_wifi = is_wifi,
+        .wifi_rssi = wifi_rssi,
+        .uptime_s = (uint64_t)(esp_timer_get_time() / 1000000ULL),
+        .rx_bytes = rx_bytes,
+        .tx_bytes = tx_bytes,
+        .dropped = dropped,
+        .radio = "ok",
+        .linked = false,
+        .local_user_gen = 0,
+    };
+
+    cJSON *root = dks_proto_build_status(&params);
+    if (root) {
+        (void)ws_msg_enqueue_cjson(DKS_TEXT_PRIO_4_TELEMETRY, root);
+        cJSON_Delete(root);
+    }
+}
+
+void send_session_ack(uint32_t session_id, const char *state)
+{
+    cJSON *root = dks_proto_build_session_ack(session_id, state);
+    if (root) {
+        (void)ws_msg_enqueue_cjson(DKS_TEXT_PRIO_1_AUTH_HELLO_ACK, root);
+        cJSON_Delete(root);
+    }
+}
+
+void send_credit_msg(uint32_t session_id, uint32_t written)
+{
+    cJSON *root = dks_proto_build_credit(session_id, written);
+    if (root) {
+        (void)ws_msg_enqueue_cjson(DKS_TEXT_PRIO_2_CREDIT, root);
+        cJSON_Delete(root);
+    }
+}
+
+void ws_msg_drop_pending_credit(void)
+{
+    if (!s_text_pacer_mutex) {
+        return;
+    }
+    xSemaphoreTake(s_text_pacer_mutex, portMAX_DELAY);
+    dks_text_pacer_drop_credit(&s_text_pacer);
+    xSemaphoreGive(s_text_pacer_mutex);
+}
+
+void send_final_credit_msg(uint32_t session_id, uint32_t written)
+{
+    ws_msg_drop_pending_credit();
+    cJSON *root = dks_proto_build_credit(session_id, written);
+    if (root) {
+        (void)ws_msg_enqueue_cjson(DKS_TEXT_PRIO_1_AUTH_HELLO_ACK, root);
+        cJSON_Delete(root);
+    }
+}
+
+void report_data_loss(bridge_err_kind_t kind, uint64_t lost_bytes)
+{
+    int64_t now_us = esp_timer_get_time();
+    bool should_send = false;
+    bool force_status = false;
+
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    s_dropped += lost_bytes;
+    bool can_send = s_connected && dks_conn_guard_can_send_app_msg(&s_conn_guard);
+    if (kind == ERR_KIND_USB_DISCONNECTED) {
+        if (can_send) {
+            should_send = true;
+            force_status = true;
+            s_status_force_immediate = true;
+        } else {
+            s_usb_disconnected_latched = true;
+        }
+    } else if (s_last_err_us[kind] == 0 || (now_us - s_last_err_us[kind]) >= WS_ERROR_RATE_LIMIT_US) {
+        if (can_send) {
+            s_last_err_us[kind] = now_us;
+            should_send = true;
+        }
+    }
+    xSemaphoreGive(s_state_mutex);
+
+    if (should_send) {
+        char msg[96];
+        int n = snprintf(msg, sizeof(msg),
+                         "{\"type\":\"error\",\"code\":\"%s\"}",
+                         k_err_codes[kind]);
+        if (n > 0 && (size_t)n < sizeof(msg)) {
+            (void)ws_msg_enqueue_text(DKS_TEXT_PRIO_4_TELEMETRY, msg, (size_t)n);
+        }
+        if (force_status) {
+            usb_host_status_t usb;
+            usb_serial_host_get_status(&usb);
+            send_status_msg(usb.connected);
+        }
+    }
+}
+
+/* Convert UTC calendar date/time to Unix epoch seconds (Howard Hinnant algorithm). */
+static int64_t utc_ymdhms_to_epoch(int year, int month, int day, int hour, int minute, int second)
+{
+    int y = year - (month <= 2 ? 1 : 0);
+    int era = (y >= 0 ? y : y - 399) / 400;
+    unsigned yoe = (unsigned)(y - era * 400);
+    unsigned doy = (153U * (unsigned)(month + (month > 2 ? -3 : 9)) + 2U) / 5U + (unsigned)day - 1U;
+    unsigned doe = yoe * 365U + yoe / 4U - yoe / 100U + doy;
+    int64_t days = (int64_t)era * 146097LL + (int64_t)doe - 719468LL;
+    return days * 86400LL + (int64_t)hour * 3600LL + (int64_t)minute * 60LL + (int64_t)second;
+}
+
+static void apply_server_time(bool is_num, double num_val, const char *str_val)
+{
+    int64_t epoch_s = 0;
+    suseconds_t usec = 0;
+
+    if (is_num) {
+        if (num_val > 1e12) {
+            int64_t ms = (int64_t)num_val;
+            epoch_s = ms / 1000LL;
+            usec = (suseconds_t)((ms % 1000LL) * 1000LL);
+        } else if (num_val >= (double)WS_MIN_VALID_EPOCH) {
+            epoch_s = (int64_t)num_val;
+            usec = 0;
+        }
+    } else if (str_val != NULL) {
+        int yr = 0, mo = 0, dy = 0, hr = 0, mn = 0, sc = 0;
+        if (sscanf(str_val, "%4d-%2d-%2dT%2d:%2d:%2d",
+                   &yr, &mo, &dy, &hr, &mn, &sc) == 6 &&
+            yr >= 2024 && mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31 &&
+            hr >= 0 && hr <= 23 && mn >= 0 && mn <= 59 && sc >= 0 && sc <= 60) {
+            epoch_s = utc_ymdhms_to_epoch(yr, mo, dy, hr, mn, sc);
+            usec = 0;
+        }
+    }
+
+    if (epoch_s >= WS_MIN_VALID_EPOCH) {
+        struct timeval tv = {
+            .tv_sec = (time_t)epoch_s,
+            .tv_usec = usec,
+        };
+        if (settimeofday(&tv, NULL) == 0) {
+            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+            s_clock_synced = true;
+            xSemaphoreGive(s_state_mutex);
+            ESP_LOGI(TAG, "System clock synced from serverTime (epoch=%" PRId64 ")", epoch_s);
+        }
+    }
+}
+
+static bridge_server_state_t parse_server_state_str(const char *state_str)
+{
+    if (!state_str) {
+        return BRIDGE_SERVER_STATE_UNKNOWN;
+    }
+    if (strcmp(state_str, "pending") == 0) {
+        return BRIDGE_SERVER_STATE_PENDING;
+    }
+    if (strcmp(state_str, "unassigned") == 0) {
+        return BRIDGE_SERVER_STATE_UNASSIGNED;
+    }
+    if (strcmp(state_str, "assigned") == 0) {
+        return BRIDGE_SERVER_STATE_ASSIGNED;
+    }
+    return BRIDGE_SERVER_STATE_UNKNOWN;
+}
+
+static void handle_challenge_msg(const cJSON *root)
+{
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    bool first_challenge = dks_conn_guard_on_challenge(&s_conn_guard);
+    xSemaphoreGive(s_state_mutex);
+
+    if (!first_challenge) {
+        ESP_LOGW(TAG, "Ignoring duplicate challenge on connection");
+        return;
+    }
+
+    const cJSON *v_item = cJSON_GetObjectItemCaseSensitive(root, "v");
+    if (v_item != NULL && (!cJSON_IsNumber(v_item) || v_item->valueint != BRIDGE_PROTOCOL_VERSION)) {
+        ESP_LOGW(TAG, "Unsupported challenge protocol version");
+        return;
+    }
+
+    const cJSON *nonce_item = cJSON_GetObjectItemCaseSensitive(root, "nonce");
+    if (!cJSON_IsString(nonce_item) || !nonce_item->valuestring || nonce_item->valuestring[0] == '\0') {
+        ESP_LOGW(TAG, "Challenge missing valid nonce");
+        return;
+    }
+
+    /* Save serverTime; apply only after welcome (F2.3 / DC-5) */
+    const cJSON *st_item = cJSON_GetObjectItemCaseSensitive(root, "serverTime");
+    if (st_item != NULL) {
+        if (cJSON_IsNumber(st_item)) {
+            s_has_pending_server_time = true;
+            s_pending_st_is_num = true;
+            s_pending_st_num = st_item->valuedouble;
+        } else if (cJSON_IsString(st_item) && st_item->valuestring != NULL) {
+            s_has_pending_server_time = true;
+            s_pending_st_is_num = false;
+            strncpy(s_pending_st_str, st_item->valuestring, sizeof(s_pending_st_str) - 1);
+            s_pending_st_str[sizeof(s_pending_st_str) - 1] = '\0';
+        }
+    }
+
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    s_challenge_received = true;
+    xSemaphoreGive(s_state_mutex);
+
+    char host_hdr[144];
+    if (!dks_url_signed_host(s_server_url, host_hdr, sizeof(host_hdr))) {
+        ESP_LOGE(TAG, "Failed extracting host header from server_url");
+        return;
+    }
+
+    const char *device_id = device_identity_get_id();
+    const char *spki_b64 = device_identity_get_spki_b64();
+
+    char signed_text[384];
+    int signed_len = snprintf(signed_text, sizeof(signed_text),
+                              "dks-bridge-auth-v1\n%s\n%s\n%s",
+                              host_hdr, device_id, nonce_item->valuestring);
+    if (signed_len <= 0 || (size_t)signed_len >= sizeof(signed_text)) {
+        ESP_LOGE(TAG, "Challenge signed_text buffer overflow");
+        return;
+    }
+
+    uint8_t der_sig[80];
+    size_t der_len = 0;
+    esp_err_t err = device_identity_sign_ecdsa_der(
+        (const uint8_t *)signed_text, (size_t)signed_len, der_sig, sizeof(der_sig), &der_len);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "ECDSA DER signing failed: %s", esp_err_to_name(err));
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        snprintf(s_last_error, sizeof(s_last_error), "ecdsa_sign_failed");
+        xSemaphoreGive(s_state_mutex);
+        return;
+    }
+
+    char sig_b64[128];
+    size_t b64_len = 0;
+    int ret = mbedtls_base64_encode((unsigned char *)sig_b64, sizeof(sig_b64),
+                                    &b64_len, der_sig, der_len);
+    if (ret != 0 || b64_len >= sizeof(sig_b64)) {
+        ESP_LOGE(TAG, "Signature base64 encode failed (-0x%04X)", (unsigned)(-ret));
+        return;
+    }
+    sig_b64[b64_len] = '\0';
+
+    cJSON *auth = cJSON_CreateObject();
+    if (!auth) {
+        return;
+    }
+    cJSON_AddStringToObject(auth, "type", "auth");
+    cJSON_AddNumberToObject(auth, "v", BRIDGE_PROTOCOL_VERSION);
+    cJSON_AddStringToObject(auth, "deviceId", device_id);
+    cJSON_AddStringToObject(auth, "publicKey", spki_b64);
+    cJSON_AddStringToObject(auth, "signature", sig_b64);
+
+    if (ws_msg_enqueue_cjson(DKS_TEXT_PRIO_1_AUTH_HELLO_ACK, auth)) {
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        dks_conn_guard_on_auth_sent(&s_conn_guard);
+        xSemaphoreGive(s_state_mutex);
+        ESP_LOGI(TAG, "Queued challenge auth response (host=%s, der=%u B)", host_hdr, (unsigned)der_len);
+    } else {
+        ESP_LOGW(TAG, "Failed queuing challenge auth response");
+    }
+    cJSON_Delete(auth);
+}
+
+void handle_control_json(const char *json_str)
+{
+    cJSON *root = cJSON_Parse(json_str);
+    if (!root || !cJSON_IsObject(root)) {
+        if (root) {
+            cJSON_Delete(root);
+        }
+        ESP_LOGW(TAG, "Ignoring malformed control JSON");
+        return;
+    }
+
+    const cJSON *type_item = cJSON_GetObjectItemCaseSensitive(root, "type");
+    if (!cJSON_IsString(type_item) || !type_item->valuestring) {
+        cJSON_Delete(root);
+        return;
+    }
+
+    const char *msg_type = type_item->valuestring;
+
+    if (strcmp(msg_type, "challenge") == 0) {
+        handle_challenge_msg(root);
+        cJSON_Delete(root);
+        return;
+    }
+
+    if (strcmp(msg_type, "welcome") == 0) {
+        const cJSON *state_item = cJSON_GetObjectItemCaseSensitive(root, "state");
+        bridge_server_state_t welcome_state =
+            (cJSON_IsString(state_item) && state_item->valuestring)
+                ? parse_server_state_str(state_item->valuestring)
+                : BRIDGE_SERVER_STATE_UNKNOWN;
+
+        uint32_t ping_sec = 0;
+        bool has_ping_sec = false;
+        const cJSON *ping_item = cJSON_GetObjectItemCaseSensitive(root, "pingSec");
+        if (ping_item != NULL && cJSON_IsNumber(ping_item) && ping_item->valueint > 0) {
+            uint32_t v = (uint32_t)ping_item->valueint;
+            if (v > 3600) {
+                v = 3600;
+            }
+            ping_sec = v;
+            has_ping_sec = true;
+        }
+
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        bool welcome_allowed = dks_conn_guard_on_welcome(&s_conn_guard);
+        bool already_auth = s_authenticated;
+        bool latched_usb_disc = false;
+        bridge_server_state_t cur_state = s_server_state;
+        if (welcome_allowed) {
+            s_authenticated = true;
+            if (welcome_state != BRIDGE_SERVER_STATE_UNKNOWN) {
+                s_server_state = welcome_state;
+            }
+            if (has_ping_sec) {
+                s_ping_sec = ping_sec;
+            }
+            cur_state = s_server_state;
+            s_last_error[0] = '\0';
+            if (s_usb_disconnected_latched) {
+                s_usb_disconnected_latched = false;
+                latched_usb_disc = true;
+            }
+        }
+        xSemaphoreGive(s_state_mutex);
+
+        if (!welcome_allowed) {
+            ESP_LOGW(TAG, "Ignoring welcome before auth was sent");
+            cJSON_Delete(root);
+            return;
+        }
+
+        if (s_has_pending_server_time) {
+            apply_server_time(s_pending_st_is_num, s_pending_st_num,
+                              s_pending_st_is_num ? NULL : s_pending_st_str);
+            s_has_pending_server_time = false;
+        }
+
+        if (has_ping_sec) {
+            ESP_LOGI(TAG, "Received welcome; bridge authenticated (state=%s, pingSec=%" PRIu32 ")",
+                     ws_bridge_server_state_str(cur_state), ping_sec);
+        } else {
+            ESP_LOGI(TAG, "Received welcome; bridge authenticated (state=%s)",
+                     ws_bridge_server_state_str(cur_state));
+        }
+
+        if (!already_auth) {
+            send_hello_msg();
+            if (latched_usb_disc) {
+                report_data_loss(ERR_KIND_USB_DISCONNECTED, 0);
+            }
+#if CONFIG_DKS_EXT_BTN_GPIO >= 0
+            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+            int64_t press_us = s_pending_button_press_us;
+            s_pending_button_press_us = 0;
+            xSemaphoreGive(s_state_mutex);
+            if (dks_button_press_is_fresh(press_us, esp_timer_get_time())) {
+                static const char k_btn_msg[] = "{\"type\":\"button\",\"press\":\"short\"}";
+                (void)ws_msg_enqueue_text(DKS_TEXT_PRIO_4_TELEMETRY, k_btn_msg, sizeof(k_btn_msg) - 1);
+            }
+#endif
+        }
+        if (s_text_pacer_sem) {
+            xSemaphoreGive(s_text_pacer_sem);
+        }
+        cJSON_Delete(root);
+        return;
+    }
+
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    bool is_auth = s_authenticated && dks_conn_guard_can_send_app_msg(&s_conn_guard);
+    xSemaphoreGive(s_state_mutex);
+
+    if (!is_auth) {
+        ESP_LOGW(TAG, "Ignoring '%s' message before welcome/authentication", msg_type);
+        cJSON_Delete(root);
+        return;
+    }
+
+    if (strcmp(msg_type, "state") == 0) {
+        const cJSON *state_item = cJSON_GetObjectItemCaseSensitive(root, "state");
+        if (cJSON_IsString(state_item) && state_item->valuestring) {
+            bridge_server_state_t next_state = parse_server_state_str(state_item->valuestring);
+            if (next_state != BRIDGE_SERVER_STATE_UNKNOWN) {
+                xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+                s_server_state = next_state;
+                xSemaphoreGive(s_state_mutex);
+                ESP_LOGI(TAG, "Server state updated: %s", state_item->valuestring);
+            }
+        }
+    } else if (strcmp(msg_type, "identify") == 0) {
+        uint32_t seconds = BRIDGE_IDENTIFY_BLINK_MS / 1000;
+        const cJSON *sec_item = cJSON_GetObjectItemCaseSensitive(root, "seconds");
+        if (sec_item != NULL && cJSON_IsNumber(sec_item)) {
+            if (sec_item->valueint < 1) {
+                seconds = 1;
+            } else if (sec_item->valueint > 60) {
+                seconds = 60;
+            } else {
+                seconds = (uint32_t)sec_item->valueint;
+            }
+        }
+        prov_mgr_trigger_identify_s(seconds);
+    } else if (strcmp(msg_type, "session") == 0) {
+        const cJSON *state_item = cJSON_GetObjectItemCaseSensitive(root, "state");
+        const cJSON *id_item = cJSON_GetObjectItemCaseSensitive(root, "id");
+        uint32_t req_id = 0;
+
+        if (!dks_proto_parse_session_id(id_item, &req_id)) {
+            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+            bool log_once = !s_invalid_id_logged;
+            s_invalid_id_logged = true;
+            xSemaphoreGive(s_state_mutex);
+            if (log_once) {
+                ESP_LOGW(TAG, "Ignoring session message with invalid non-uint32 id");
+            }
+            cJSON_Delete(root);
+            return;
+        }
+
+        if (cJSON_IsString(state_item) && state_item->valuestring) {
+            if (strcmp(state_item->valuestring, "open") == 0) {
+                if (usb_serial_host_txn_active()) {
+                    ESP_LOGW(TAG, "Session open received while serial transaction is active");
+                    report_data_loss(ERR_KIND_SERIAL_UNAVAILABLE, 0);
+                }
+
+                tx_rb_clear();
+                ws_msg_drop_pending_credit();
+                int64_t now_us = esp_timer_get_time();
+                xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+                s_session_id = req_id;
+                s_session_written = 0;
+                dks_credit_pacer_on_session_open(&s_credit_pacer, req_id, now_us);
+                dks_close_drain_init(&s_close_drain);
+                s_flush_rx_pending = true;
+                s_at_matcher_reset = true;
+                s_session_open = true;
+                s_session_closing = false;
+                xSemaphoreGive(s_state_mutex);
+
+                send_session_ack(req_id, "open");
+                ESP_LOGI(TAG, "Session opened (id=%" PRIu32 ", buffers flushed)", req_id);
+            } else if (strcmp(state_item->valuestring, "closed") == 0) {
+                int64_t now_us = esp_timer_get_time();
+                xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+                s_session_id = req_id;
+                s_session_closing = true;
+                s_flush_rx_pending = true;
+                dks_close_drain_start(&s_close_drain, now_us);
+                xSemaphoreGive(s_state_mutex);
+
+                xSemaphoreGive(s_rb_sem);
+                ESP_LOGI(TAG, "Session close requested (draining TX buffer before ack)");
+            }
+        }
+    } else {
+        ESP_LOGD(TAG, "Ignoring unknown control message type: %s", msg_type);
+    }
+
+    cJSON_Delete(root);
+}

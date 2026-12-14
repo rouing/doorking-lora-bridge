@@ -32,8 +32,7 @@ esp_err_t usb_serial_host_write(const uint8_t *data, size_t len, uint32_t timeou
 esp_err_t usb_serial_host_at_transact(const uint8_t *tx, size_t tx_len,
                                       uint8_t *rx_buf, size_t rx_buf_size,
                                       size_t *rx_len_out, uint32_t wait_ms);
-esp_err_t usb_serial_host_apply_line_coding(uint32_t baud, uint8_t data_bits, uint8_t parity, uint8_t stop_bits);
-bool usb_serial_host_is_at_mode(void);
+bool usb_serial_host_txn_active(void);
 void usb_serial_host_get_status(usb_host_status_t *out);
 
 #ifdef __cplusplus

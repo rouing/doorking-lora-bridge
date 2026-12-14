@@ -22,6 +22,13 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/sdkconfig.defaults.local")
     list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_SOURCE_DIR}/sdkconfig.defaults.local")
 endif()
 
+if(DEFINED ENV{DKS_BENCH} AND "$ENV{DKS_BENCH}" STREQUAL "1")
+    if(NOT EXISTS "${CMAKE_SOURCE_DIR}/sdkconfig.defaults.bench")
+        message(FATAL_ERROR "DKS_BENCH=1 requires untracked sdkconfig.defaults.bench (see sdkconfig.defaults.bench.example)")
+    endif()
+    list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_SOURCE_DIR}/sdkconfig.defaults.bench")
+endif()
+
 set(DEPENDENCIES_LOCK "dependencies.lock.${DKS_VARIANT}")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 idf_build_set_property(DEPENDENCIES_LOCK "dependencies.lock.${DKS_VARIANT}")

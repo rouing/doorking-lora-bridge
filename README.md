@@ -35,8 +35,18 @@ picocom -b 115200 --noreset --lower-dtr --lower-rts /dev/ttyACM0
 stty -F /dev/ttyACM0 115200 cs8 -cstopb -parenb -crtscts -hupcl raw -echo
 ```
 
-- **PuTTY:** Under *Connection -> Serial*, set Speed to `115200`, Data bits `8`, Stop bits `1`, Parity `None`, and **Flow control: `None`** ( ensure DTR/RTS are not asserted by your serial profile).
+- **PuTTY:** Under *Connection -> Serial*, set Speed to `115200`, Data bits `8`, Stop bits `1`, Parity `None`, and **Flow control: `None`** (ensure DTR/RTS are not asserted by your serial profile).
 - **Web Serial clients:** Call `await port.setSignals({ dataTerminalReady: false, requestToSend: false })` immediately after `port.open()`.
+
+## How It Talks to the Server
+
+Full wire specification, message schemas, and state machines are documented in [`docs/PROTOCOL.md`](docs/PROTOCOL.md) (`DC-1` through `DC-21` and `DC-27`).
+
+- **Outbound TLS WebSocket (`DC-1`, `DC-4`, `DC-20`):** Dials `wss://<host>/api/bridge/v1` on port `443` (any valid hostname, no compiled-in allow-list) with CA-bundle TLS verification, `Authorization: DKS-Bridge <deviceId>`, and `User-Agent: dks-bridge/<version>`. Built on ESP-IDF v6.1.1, which delivers WebSocket frames coalesced into the same TLS record as the HTTP `101 Switching Protocols` response.
+- **ECDSA P-256 Challenge / Auth (`DC-2`, `DC-3`, `DC-5`):** On connect, the server sends a `challenge` nonce; within 10 s the bridge signs `dks-bridge-auth-v1\n<host>\n<deviceId>\n<nonce>` (`<host>` lowercase without `:443`) using its hardware eFuse key (`ecdsa_efuse` in `BLOCK_KEY5`) or bench NVS key (`nvs_sw`) and replies with `auth` carrying its 91-byte SPKI DER public key and ASN.1 DER ECDSA-SHA256 signature.
+- **`hello` Hardware Metadata & Local Claim Code (`DC-6`, `DC-15`, `DC-27`):** After `welcome`, the bridge sends `hello` with `board`, `boardVariant` (`"p4-eth"` | `"p4-wifi6"`), `chipRev`, `keySource` (`"ecdsa_efuse"` | `"nvs_sw"`), `serialBaud: 19200`, and dynamic `features`. While unlinked (`linked == 0`), firmware keeps a 40-bit Crockford Base32 Local Claim Code (`XXXX-XXXX`) in `RTC_NOINIT_ATTR` across software restarts (`UD-F27 = B`, omitted on BLE `info`, regenerated on power-on reset, `reset-settings`, `factory-reset`, or close code `4004`) and sends only `claimCodeHash = sha256("dks-claim-v1\n" + deviceId + "\n" + claimCode)` on the wire.
+- **Sessions, Credits & Unified Text Pacer (`DC-10`–`DC-12`):** Raw Series 30 RS-232 bytes travel in binary frames (`<= 1,024` bytes) at fixed `19200 8N1` (`DC-18`). Sessions use integer `uint32` IDs, discard stale buffers in both directions before sending `session_ack` (`open`), and bound session close drain to `4,000 ms` (or first serial write timeout). Cumulative `credit` frames (`200 ms` active / `100 ms` min zero-gap) and all other outgoing JSON text frames pass through a single token-bucket pacer at **8 messages/s, burst 16** (`UD-F7 = B`).
+- **Telemetry, Errors & Back-Off (`DC-4`, `DC-7`, `DC-13`, `DC-14`):** Periodic `status` reports `RTC_NOINIT_ATTR`-backed radio state (`"ok"`, `"busy"`, `"unknown"`), byte counters, and `dropped` count. Every dropped byte or USB unplug is reported via `error` (`overflow`, `serial_unavailable`, `serial_write_timeout`, `usb_disconnected`, `radio_command_mode`), and HTTP/WebSocket refusals follow deterministic back-off (`1013 -> 60 s`, `3xx -> 30 min`, `4001 -> 5 min`, `4003 -> 1 h`, `4004 -> 5 min` + claim code rotation). Remote administration (`DC-21`) is reserved for Wave F6.
 
 ## Build, Test, and Release (ESP-IDF v6.1.1 in Docker)
 
@@ -62,11 +72,34 @@ By default, `CONFIG_DKS_DEFAULT_SERVER_URL` is `""` (empty) in git so the bridge
 
 ```bash
 cp sdkconfig.defaults.local.example sdkconfig.defaults.local
-# Edit sdkconfig.defaults.local to set CONFIG_DKS_DEFAULT_SERVER_URL="wss://gate.example.com/api/bridge/v1"
+# Edit sdkconfig.defaults.local to set CONFIG_DKS_DEFAULT_SERVER_URL="wss://bridge.example.test/api/bridge/v1"
 ./tools/build.sh --clean --all
 ```
 
 `sdkconfig.defaults.local` is gitignored and only takes effect on a clean build (`--clean`).
+
+### Bench Builds & Reference Simulator (`tools/sim/`)
+
+`tools/sim/` contains a Node 24 reference implementation of the wire contract (`protocol.mjs`), a programmable test server (`sim-server.mjs`) with fault-injection switches (coalesced `101` + `challenge` in one TLS write for `DC-20`, `302` redirect, `1013` close, withheld acks, message floods, expired certs), a simulated bridge (`sim-device.mjs`), and hand-written golden vectors (`tools/sim/vectors/*.json`) shared with the C host tests.
+
+```bash
+# Run the reference simulator and vector suite inside node:24-slim
+docker run --rm -v "$PWD/tools/sim":/sim -w /sim node:24-slim sh -c "npm ci && node --test"
+```
+
+To build bench firmware that trusts the simulator's local test CA without modifying production code paths:
+
+1. Copy `sdkconfig.defaults.bench.example` to untracked `sdkconfig.defaults.bench`:
+   ```bash
+   cp sdkconfig.defaults.bench.example sdkconfig.defaults.bench
+   ```
+   `sdkconfig.defaults.bench` enables `CONFIG_DKS_BENCH_TRUST_TEST_CA=y` and ESP-IDF's custom certificate bundle (`CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE=y`, `CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE_PATH`) pointing to the untracked test CA in `tools/sim/certs/`, and can optionally set `CONFIG_DKS_DEFAULT_SERVER_URL="wss://bridge.example.test/api/bridge/v1"`.
+2. Run the bench build (`DKS_BENCH=1`):
+   ```bash
+   DKS_BENCH=1 ./tools/build.sh --clean --all
+   ```
+   When `DKS_BENCH=1` is set, `tools/build.sh` appends `sdkconfig.defaults.bench` and writes isolated build outputs to `build-bench-<variant>/`. Any build with custom CA bundle flags without `CONFIG_DKS_BENCH_TRUST_TEST_CA=y` fails at compile time (`#error`), and `tools/release.py` refuses any build with either bench flag enabled.
+3. **Port 443 bench resolution (`DC-1`):** Because `DC-1` permits port `443` only, `sim-server.mjs` listens on TCP port `443` on the bench host (for example `192.0.2.10`). Configure your bench DHCP/DNS server (or router static host entry) so the test hostname (such as `bridge.example.test`) resolves to `192.0.2.10` for the bridge under test.
 
 ### Run Host Unit Tests (`dks_core`)
 

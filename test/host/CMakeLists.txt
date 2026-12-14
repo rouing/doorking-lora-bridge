@@ -38,6 +38,12 @@ add_library(dks_core STATIC
     "${REPO_ROOT}/components/dks_core/src/backoff.c"
     "${REPO_ROOT}/components/dks_core/src/cfg_validate.c"
     "${REPO_ROOT}/components/dks_core/src/nvs_policy.c"
+    "${REPO_ROOT}/components/dks_core/src/proto_msg.c"
+    "${REPO_ROOT}/components/dks_core/src/conn_guard.c"
+    "${REPO_ROOT}/components/dks_core/src/credit_pacer.c"
+    "${REPO_ROOT}/components/dks_core/src/text_pacer.c"
+    "${REPO_ROOT}/components/dks_core/src/close_drain.c"
+    "${REPO_ROOT}/components/dks_core/src/claim_code.c"
 )
 target_include_directories(dks_core PUBLIC "${REPO_ROOT}/components/dks_core/include")
 target_link_libraries(dks_core PUBLIC cjson)
@@ -50,6 +56,16 @@ add_executable(dks_host_tests
     test_backoff.c
     test_cfg_validate.c
     test_nvs_policy.c
+    test_proto_msg.c
+    test_conn_guard.c
+    test_credit_pacer.c
+    test_text_pacer.c
+    test_close_drain.c
+    test_claim_code.c
+    test_vectors.c
+)
+target_compile_definitions(dks_host_tests PRIVATE
+    DKS_VECTORS_DIR="${CMAKE_SOURCE_DIR}/../../tools/sim/vectors"
 )
 target_link_libraries(dks_host_tests PRIVATE dks_core unity cjson)
 target_compile_options(dks_host_tests PRIVATE ${DKS_WARN_FLAGS} ${DKS_SAN_FLAGS})

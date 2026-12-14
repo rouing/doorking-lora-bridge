@@ -5,6 +5,13 @@ void register_url_host_tests(void);
 void register_backoff_tests(void);
 void register_cfg_validate_tests(void);
 void register_nvs_policy_tests(void);
+void register_proto_msg_tests(void);
+void register_conn_guard_tests(void);
+void register_credit_pacer_tests(void);
+void register_text_pacer_tests(void);
+void register_close_drain_tests(void);
+void register_claim_code_tests(void);
+void register_vectors_tests(void);
 
 void setUp(void) {}
 void tearDown(void) {}
@@ -17,5 +24,12 @@ int main(void)
     register_backoff_tests();
     register_cfg_validate_tests();
     register_nvs_policy_tests();
+    register_proto_msg_tests();
+    register_conn_guard_tests();
+    register_credit_pacer_tests();
+    register_text_pacer_tests();
+    register_close_drain_tests();
+    register_claim_code_tests();
+    register_vectors_tests();
     return UNITY_END();
 }

@@ -55,4 +55,11 @@ menu "DKS RS-232 USB Bridge"
         help
             Enable only after bench check B-2 has verified the stick's replies.
 
+    config DKS_BENCH_TRUST_TEST_CA
+        bool "Bench build: allow custom test CA bundle (NEVER enable in release)"
+        default n
+        help
+            Bench-only flag required when CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE=y
+            is set for local simulator testing. Release builds refuse this flag.
+
 endmenu

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Package dual-variant (p4-eth + p4-wifi6) ESP32-P4 release artifacts into dist/<version>/."""
 
+import argparse
 import hashlib
 import json
 import os
@@ -84,6 +85,14 @@ def validate_sdkconfig(variant: str, sdkconfig_path: str, required_flags: list[s
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Package dual-variant ESP32-P4 release artifacts.")
+    parser.add_argument(
+        "--build-dir",
+        default=None,
+        help="Validate a specific build directory (e.g. build-bench-p4-eth) and refuse if forbidden flags are set.",
+    )
+    args = parser.parse_args()
+
     version_path = os.path.join(ROOT_DIR, "version.txt")
     with open(version_path, "r", encoding="utf-8") as f:
         version = f.read().strip()
@@ -91,6 +100,19 @@ def main() -> int:
         sys.exit("error: version.txt is empty")
 
     required_flags = read_nonempty_lines(os.path.join(ROOT_DIR, "tools", "release-flags.txt"))
+
+    if args.build_dir is not None:
+        bdir = args.build_dir if os.path.isabs(args.build_dir) else os.path.join(ROOT_DIR, args.build_dir)
+        sdkconfig_path = os.path.join(bdir, "sdkconfig")
+        if not os.path.isfile(sdkconfig_path):
+            sys.exit(f"error: missing sdkconfig in --build-dir: {sdkconfig_path}")
+        with open(sdkconfig_path, "r", encoding="utf-8") as f:
+            line_set = {line.rstrip("\n") for line in f}
+        variant = "p4-wifi6" if "CONFIG_DKS_ENABLE_WIRELESS=y" in line_set else "p4-eth"
+        validate_sdkconfig(variant, sdkconfig_path, required_flags)
+        print(f"Validated --build-dir {bdir} ({variant})")
+        return 0
+
     dist_dir = os.path.join(ROOT_DIR, "dist", version)
     if os.path.exists(dist_dir):
         shutil.rmtree(dist_dir)

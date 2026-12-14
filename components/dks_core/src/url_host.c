@@ -57,6 +57,11 @@ bool dks_url_parse_wss(const char *url, dks_wss_url_t *out)
         return false;
     }
 
+    /* Strip a single trailing FQDN dot (e.g. "bridge.example.test.") */
+    if (host_len > 1 && authority[host_len - 1] == '.') {
+        host_len--;
+    }
+
     if (authority[0] == '.' || authority[0] == '-' ||
         authority[host_len - 1] == '.' || authority[host_len - 1] == '-') {
         return false;

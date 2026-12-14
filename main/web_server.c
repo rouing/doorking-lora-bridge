@@ -213,15 +213,7 @@ static const char INDEX_HTML[] =
 "<div><label>Wi-Fi Password</label><input id='wifi_pass' type='password' maxlength='64' placeholder='Leave blank to keep existing'></div>"
 "<div><label>Hostname</label><input id='hostname' maxlength='32' required></div>"
 "<div><label>Server URL (wss://...)</label><input id='server_url' maxlength='191' placeholder='wss://host/api/bridge/v1'></div>"
-"<div><label>Baud Rate</label><select id='baud_rate'>"
-"<option value='1200'>1200</option><option value='2400'>2400</option>"
-"<option value='4800'>4800</option><option value='9600'>9600</option>"
-"<option value='19200'>19200 (DoorKing)</option><option value='38400'>38400</option>"
-"<option value='57600'>57600</option><option value='115200'>115200 (Waveshare)</option>"
-"</select></div>"
-"<div><label>Data Bits</label><select id='data_bits'><option value='8'>8</option><option value='7'>7</option></select></div>"
-"<div><label>Parity</label><select id='parity'><option value='0'>None</option><option value='1'>Odd</option><option value='2'>Even</option></select></div>"
-"<div><label>Stop Bits</label><select id='stop_bits'><option value='0'>1</option><option value='2'>2</option></select></div>"
+"<div><label>Serial Line</label><input value='19200 8N1 (Fixed)' disabled></div>"
 "<div><label>USB VID (hex, 0000=Auto)</label><input id='usb_vid' maxlength='4' placeholder='0000'></div>"
 "<div><label>USB PID (hex, 0000=Auto)</label><input id='usb_pid' maxlength='4' placeholder='0000'></div>"
 "</div>"
@@ -318,16 +310,12 @@ static const char INDEX_HTML[] =
 "$('wifi_ssid').value=c.wifi_ssid||'';"
 "$('wifi_pass').placeholder=c.has_wifi_pass?'Saved (leave blank to keep)':'No password set';"
 "$('hostname').value=c.hostname||'';$('server_url').value=c.server_url||'';"
-"$('baud_rate').value=String(c.baud_rate||19200);$('data_bits').value=String(c.data_bits||8);"
-"$('parity').value=String(c.parity||0);$('stop_bits').value=String(c.stop_bits||0);"
 "$('usb_vid').value=hex4(c.usb_vid);$('usb_pid').value=hex4(c.usb_pid);}catch(e){}}"
 "$('cfgForm').addEventListener('submit',async e=>{e.preventDefault();const m=$('cfgMsg');m.className='msg';m.textContent='Saving...';"
 "const payload={eth_use_static:$('eth_use_static').value==='1',eth_ip:$('eth_ip').value.trim(),"
 "eth_netmask:$('eth_netmask').value.trim(),eth_gateway:$('eth_gateway').value.trim(),eth_dns:$('eth_dns').value.trim(),"
 "wifi_ssid:$('wifi_ssid').value.trim(),wifi_pass:$('wifi_pass').value,"
 "hostname:$('hostname').value.trim(),server_url:$('server_url').value.trim(),"
-"baud_rate:Number($('baud_rate').value),data_bits:Number($('data_bits').value),"
-"parity:Number($('parity').value),stop_bits:Number($('stop_bits').value),"
 "usb_vid:$('usb_vid').value.trim()||'0000',usb_pid:$('usb_pid').value.trim()||'0000'};"
 "try{const r=await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});"
 "const j=await r.json();if(!r.ok||!j.ok){m.className='msg err';m.textContent=j.error||'Save failed';return;}"
@@ -485,7 +473,7 @@ static esp_err_t handle_config_get(httpd_req_t *req)
     cJSON_AddBoolToObject(root, "has_wifi_pass", cfg.wifi_pass[0] != '\0');
     cJSON_AddStringToObject(root, "hostname", cfg.hostname);
     cJSON_AddStringToObject(root, "server_url", cfg.server_url);
-    cJSON_AddNumberToObject(root, "baud_rate", (double)cfg.baud_rate);
+    cJSON_AddNumberToObject(root, "baud_rate", (double)DKS_FIXED_BAUD_RATE);
     cJSON_AddNumberToObject(root, "data_bits", cfg.data_bits);
     cJSON_AddNumberToObject(root, "parity", cfg.parity);
     cJSON_AddNumberToObject(root, "stop_bits", cfg.stop_bits);
@@ -573,13 +561,6 @@ static esp_err_t handle_config_post(httpd_req_t *req)
         strncpy(next.server_url, it->valuestring, sizeof(next.server_url) - 1);
         next.server_url[sizeof(next.server_url) - 1] = '\0';
     }
-    if ((it = cJSON_GetObjectItemCaseSensitive(json, "baud_rate")) != NULL && cJSON_IsNumber(it)) {
-        if (it->valueint < CONFIG_MIN_BAUD_RATE || it->valueint > CONFIG_MAX_BAUD_RATE) {
-            cJSON_Delete(json);
-            return send_error_json(req, HTTPD_400, "baud_rate must be 1200..115200");
-        }
-        next.baud_rate = (uint32_t)it->valueint;
-    }
     if ((it = cJSON_GetObjectItemCaseSensitive(json, "data_bits")) != NULL && cJSON_IsNumber(it)) {
         next.data_bits = (uint8_t)it->valueint;
     }
@@ -611,8 +592,6 @@ static esp_err_t handle_config_post(httpd_req_t *req)
     if (err != ESP_OK) {
         return send_error_json(req, HTTPD_500, "Failed to persist configuration");
     }
-
-    (void)usb_serial_host_apply_line_coding(next.baud_rate, next.data_bits, next.parity, next.stop_bits);
 
     bool reboot_required = (cur.eth_use_static != next.eth_use_static) ||
                            (strcmp(cur.eth_ip, next.eth_ip) != 0) ||
@@ -798,6 +777,8 @@ static esp_err_t handle_factory_reset_post(httpd_req_t *req)
     if (reset_err != ESP_OK) {
         return send_error_json(req, HTTPD_500, "Factory reset failed");
     }
+
+    ws_bridge_zeroize_claim_code();
 
     cJSON *resp = cJSON_CreateObject();
     cJSON_AddBoolToObject(resp, "ok", true);

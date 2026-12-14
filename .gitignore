@@ -1,5 +1,5 @@
 build/
-build-bench/
+build-bench*/
 build-host/
 dist/
 managed_components/

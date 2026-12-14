@@ -39,10 +39,10 @@ static uint16_t s_last_seen_pid = 0;
 static uint16_t s_active_vid = 0;
 static uint16_t s_active_pid = 0;
 
-static uint32_t s_baud_rate = CONFIG_DEFAULT_BAUD_RATE;
-static uint8_t s_data_bits = CONFIG_DEFAULT_DATA_BITS;
-static uint8_t s_parity = CONFIG_DEFAULT_PARITY;
-static uint8_t s_stop_bits = CONFIG_DEFAULT_STOP_BITS;
+static const uint32_t s_baud_rate = DKS_FIXED_BAUD_RATE;
+static const uint8_t s_data_bits = CONFIG_DEFAULT_DATA_BITS;
+static const uint8_t s_parity = CONFIG_DEFAULT_PARITY;
+static const uint8_t s_stop_bits = CONFIG_DEFAULT_STOP_BITS;
 
 static uint64_t s_rx_bytes = 0;
 static uint64_t s_tx_bytes = 0;
@@ -224,10 +224,6 @@ esp_err_t usb_serial_host_init(const bridge_config_t *cfg)
 
     s_cfg_vid = cfg->usb_vid;
     s_cfg_pid = cfg->usb_pid;
-    s_baud_rate = cfg->baud_rate;
-    s_data_bits = cfg->data_bits;
-    s_parity = cfg->parity;
-    s_stop_bits = cfg->stop_bits;
 
     s_dev_mutex = xSemaphoreCreateMutex();
     s_disconn_sem = xSemaphoreCreateBinary();
@@ -448,42 +444,7 @@ esp_err_t usb_serial_host_at_transact(const uint8_t *tx, size_t tx_len,
     return ESP_OK;
 }
 
-esp_err_t usb_serial_host_apply_line_coding(uint32_t baud, uint8_t data_bits, uint8_t parity, uint8_t stop_bits)
-{
-    if (!s_dev_mutex) {
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    xSemaphoreTake(s_dev_mutex, portMAX_DELAY);
-    s_baud_rate = baud;
-    s_data_bits = data_bits;
-    s_parity = parity;
-    s_stop_bits = stop_bits;
-
-    esp_err_t err = ESP_OK;
-    if (s_cdc_dev != NULL) {
-        cdc_acm_line_coding_t lc = {
-            .dwDTERate = baud,
-            .bCharFormat = stop_bits,
-            .bParityType = parity,
-            .bDataBits = data_bits,
-        };
-        err = cdc_acm_host_line_coding_set(s_cdc_dev, &lc);
-        if (err == ESP_OK) {
-            ESP_LOGI(TAG, "Updated live line coding: %" PRIu32 " %u%c%u",
-                     baud,
-                     data_bits,
-                     parity == 0 ? 'N' : (parity == 1 ? 'O' : 'E'),
-                     stop_bits == 2 ? 2 : 1);
-        } else {
-            ESP_LOGW(TAG, "Failed updating live line coding: %s", esp_err_to_name(err));
-        }
-    }
-    xSemaphoreGive(s_dev_mutex);
-    return err;
-}
-
-bool usb_serial_host_is_at_mode(void)
+bool usb_serial_host_txn_active(void)
 {
     portENTER_CRITICAL(&s_stats_lock);
     bool active = s_at_mode;

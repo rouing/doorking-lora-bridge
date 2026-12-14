@@ -106,23 +106,28 @@ PY
 
 build_one() {
     local v="$1"
-    local bdir="$ROOT_DIR/build/$v"
+    local rel_bdir="build/$v"
+    if [[ "${DKS_BENCH:-0}" == "1" ]]; then
+        rel_bdir="build-bench-$v"
+    fi
+    local bdir="$ROOT_DIR/$rel_bdir"
     if [[ $CLEAN -eq 1 ]]; then
         rm -rf "$bdir"
     fi
     mkdir -p "$bdir"
 
-    echo "==> Building variant '$v' with $IMAGE"
+    echo "==> Building variant '$v' (DKS_BENCH=${DKS_BENCH:-0}, dir=$rel_bdir) with $IMAGE"
     local log_file="$bdir/build.log"
     docker run --rm \
         -u "$(id -u):$(id -g)" \
         --tmpfs /opt/esp/root_managed_components:rw,mode=1777 \
         -e HOME=/tmp \
         -e DKS_VARIANT="$v" \
+        -e DKS_BENCH="${DKS_BENCH:-0}" \
         -v "$ROOT_DIR:/project" \
         -w /project \
         "$IMAGE" \
-        idf.py -B "build/$v" build 2>&1 | tee "$log_file"
+        idf.py -B "$rel_bdir" build 2>&1 | tee "$log_file"
 
     if [[ ! -s "$log_file" ]]; then
         echo "error: build log $log_file is missing or empty" >&2
@@ -146,9 +151,9 @@ build_one() {
         -v "$ROOT_DIR:/project" \
         -w /project \
         "$IMAGE" \
-        riscv32-esp-elf-nm "build/$v/dks-bridge-$v.elf")"
+        riscv32-esp-elf-nm "$rel_bdir/dks-bridge-$v.elf")"
     if printf '%s\n' "$nm_out" | grep -q ' nvs_flash_init$'; then
-        echo "error: banned symbol nvs_flash_init linked into build/$v/dks-bridge-$v.elf" >&2
+        echo "error: banned symbol nvs_flash_init linked into $rel_bdir/dks-bridge-$v.elf" >&2
         exit 1
     fi
 }

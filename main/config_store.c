@@ -36,7 +36,6 @@ void config_store_defaults(bridge_config_t *cfg)
     cfg->eth_dns[0] = '\0';
     strncpy(cfg->server_url, CONFIG_DKS_DEFAULT_SERVER_URL, sizeof(cfg->server_url) - 1);
     cfg->server_url[sizeof(cfg->server_url) - 1] = '\0';
-    cfg->baud_rate = CONFIG_DEFAULT_BAUD_RATE;
     cfg->data_bits = CONFIG_DEFAULT_DATA_BITS;
     cfg->parity = CONFIG_DEFAULT_PARITY;
     cfg->stop_bits = CONFIG_DEFAULT_STOP_BITS;
@@ -70,7 +69,7 @@ bool config_store_validate(const bridge_config_t *cfg)
         .eth_gateway = cfg->eth_gateway,
         .eth_dns = cfg->eth_dns,
         .server_url = cfg->server_url,
-        .baud_rate = cfg->baud_rate,
+        .baud_rate = DKS_FIXED_BAUD_RATE,
         .data_bits = cfg->data_bits,
         .parity = cfg->parity,
         .stop_bits = cfg->stop_bits,
@@ -126,7 +125,6 @@ esp_err_t config_store_load(void)
     read_nvs_str(h, "eth_dns", loaded.eth_dns, sizeof(loaded.eth_dns));
 
     read_nvs_str(h, "server_url", loaded.server_url, sizeof(loaded.server_url));
-    (void)nvs_get_u32(h, "baud_rate", &loaded.baud_rate);
     (void)nvs_get_u8(h, "data_bits", &loaded.data_bits);
     (void)nvs_get_u8(h, "parity", &loaded.parity);
     (void)nvs_get_u8(h, "stop_bits", &loaded.stop_bits);
@@ -149,10 +147,10 @@ esp_err_t config_store_load(void)
     s_cfg = loaded;
     xSemaphoreGive(s_cfg_mutex);
 
-    ESP_LOGI(TAG, "Config loaded: host=%s server=%s baud=%" PRIu32 " %u%c%u vid=0x%04X pid=0x%04X",
+    ESP_LOGI(TAG, "Config loaded: host=%s server=%s baud=%u %u%c%u vid=0x%04X pid=0x%04X",
              loaded.hostname,
              loaded.server_url[0] ? loaded.server_url : "(unset)",
-             loaded.baud_rate,
+             (unsigned)DKS_FIXED_BAUD_RATE,
              loaded.data_bits,
              loaded.parity == 0 ? 'N' : (loaded.parity == 1 ? 'O' : 'E'),
              loaded.stop_bits == 2 ? 2 : 1,
@@ -192,7 +190,6 @@ esp_err_t config_store_save(const bridge_config_t *cfg)
         (err = nvs_set_str(h, "eth_gw", cfg->eth_gateway)) != ESP_OK ||
         (err = nvs_set_str(h, "eth_dns", cfg->eth_dns)) != ESP_OK ||
         (err = nvs_set_str(h, "server_url", cfg->server_url)) != ESP_OK ||
-        (err = nvs_set_u32(h, "baud_rate", cfg->baud_rate)) != ESP_OK ||
         (err = nvs_set_u8(h, "data_bits", cfg->data_bits)) != ESP_OK ||
         (err = nvs_set_u8(h, "parity", cfg->parity)) != ESP_OK ||
         (err = nvs_set_u8(h, "stop_bits", cfg->stop_bits)) != ESP_OK ||

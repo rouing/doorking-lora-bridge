@@ -443,15 +443,6 @@ esp_err_t prov_mgr_handle_json(const char *req_json, char *resp_buf, size_t resp
             next.server_url[sizeof(next.server_url) - 1] = '\0';
         }
 
-        const cJSON *baud = cJSON_GetObjectItemCaseSensitive(root, "baudRate");
-        if (baud != NULL) {
-            if (!cJSON_IsNumber(baud) || baud->valueint < CONFIG_MIN_BAUD_RATE || baud->valueint > CONFIG_MAX_BAUD_RATE) {
-                cJSON_Delete(root);
-                return write_error_json("invalid_baud_rate", resp_buf, resp_size);
-            }
-            next.baud_rate = (uint32_t)baud->valueint;
-        }
-
         const cJSON *eth_static = cJSON_GetObjectItemCaseSensitive(root, "ethUseStatic");
         if (eth_static != NULL && cJSON_IsBool(eth_static)) {
             next.eth_use_static = cJSON_IsTrue(eth_static);
@@ -475,8 +466,6 @@ esp_err_t prov_mgr_handle_json(const char *req_json, char *resp_buf, size_t resp
         if (save_err != ESP_OK) {
             return write_error_json("save_failed", resp_buf, resp_size);
         }
-
-        (void)usb_serial_host_apply_line_coding(next.baud_rate, next.data_bits, next.parity, next.stop_bits);
 
         bool provisioned = config_store_is_provisioned(&next);
         bool reboot_required = (cur.eth_use_static != next.eth_use_static) ||

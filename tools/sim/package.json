@@ -1,0 +1,16 @@
+{
+  "name": "dks-bridge-sim",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Reference wire-contract simulator and golden vectors for DKS-RS232-USB-BRIDGE",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "ws": "8.23.2"
+  }
+}

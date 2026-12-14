@@ -1,0 +1,6 @@
+# Copy to untracked sdkconfig.defaults.bench for DKS_BENCH=1 bench builds.
+# Never commit sdkconfig.defaults.bench or private URLs.
+CONFIG_DKS_BENCH_TRUST_TEST_CA=y
+CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE=y
+CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE_PATH="tools/sim/certs/ca.pem"
+# CONFIG_DKS_DEFAULT_SERVER_URL="wss://bench.example.invalid/api/bridge/v1"

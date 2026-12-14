@@ -350,6 +350,7 @@ static void supervisor_task(void *arg)
                 ESP_LOGW(TAG, "Full factory reset triggered via external button");
                 (void)config_store_reset();
                 (void)device_identity_wipe_for_factory_key_reset();
+                ws_bridge_zeroize_claim_code();
                 esp_restart();
             } else if (btn_hold_ticks == SETTINGS_RESET_HOLD_TICKS) {
                 ESP_LOGW(TAG, "External button held >= 5s: release before 15s for settings wipe");
@@ -358,11 +359,12 @@ static void supervisor_task(void *arg)
             if (btn_hold_ticks >= SETTINGS_RESET_HOLD_TICKS && btn_hold_ticks < FULL_KEY_RESET_HOLD_TICKS) {
                 ESP_LOGW(TAG, "Settings reset triggered via external button");
                 (void)config_store_reset();
+                ws_bridge_zeroize_claim_code();
                 esp_restart();
             } else if (btn_hold_ticks >= PROV_SHORT_MIN_TICKS && btn_hold_ticks <= PROV_SHORT_MAX_TICKS) {
-                ESP_LOGI(TAG, "External button short press detected; opening %ds provisioning window",
+                ESP_LOGI(TAG, "External button short press detected; kicking reconnect and opening %ds provisioning window",
                          BRIDGE_PROV_BUTTON_WINDOW_S);
-                (void)ws_bridge_send_button_short();
+                ws_bridge_note_button_press();
                 prov_mgr_open(BRIDGE_PROV_BUTTON_WINDOW_S);
             }
             btn_hold_ticks = 0;
