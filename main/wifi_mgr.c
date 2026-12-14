@@ -198,6 +198,8 @@ esp_err_t wifi_mgr_init(const bridge_config_t *cfg)
         copy_str_field(sta_cfg.sta.ssid, sizeof(sta_cfg.sta.ssid), cfg->wifi_ssid);
         copy_str_field(sta_cfg.sta.password, sizeof(sta_cfg.sta.password), cfg->wifi_pass);
         sta_cfg.sta.threshold.authmode = (cfg->wifi_pass[0] != '\0') ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+        sta_cfg.sta.pmf_cfg.capable = true;
+        sta_cfg.sta.pmf_cfg.required = false;
         strncpy(s_status.sta_ssid, cfg->wifi_ssid, sizeof(s_status.sta_ssid) - 1);
     }
 
@@ -401,6 +403,8 @@ void wifi_mgr_restore_from_config(const bridge_config_t *cfg)
         copy_str_field(sta_cfg.sta.password, sizeof(sta_cfg.sta.password), cfg->wifi_pass);
         sta_cfg.sta.threshold.authmode =
             (cfg->wifi_pass[0] != '\0') ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+        sta_cfg.sta.pmf_cfg.capable = true;
+        sta_cfg.sta.pmf_cfg.required = false;
     }
     (void)esp_wifi_set_config(WIFI_IF_STA, &sta_cfg);
     mbedtls_platform_zeroize(&sta_cfg, sizeof(sta_cfg));
@@ -473,6 +477,8 @@ static esp_err_t try_join_impl(const char *ssid, const char *pass, uint32_t time
     if (pass && pass[0] != '\0') {
         copy_str_field(sta_cfg.sta.password, sizeof(sta_cfg.sta.password), pass);
         sta_cfg.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+        sta_cfg.sta.pmf_cfg.capable = true;
+        sta_cfg.sta.pmf_cfg.required = false;
     } else {
         sta_cfg.sta.threshold.authmode = WIFI_AUTH_OPEN;
     }

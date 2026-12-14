@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdbool.h>
 #include "sdkconfig.h"
 #include "esp_err.h"
 
@@ -11,6 +12,7 @@ extern "C" {
 esp_err_t prov_ble_init(void);
 esp_err_t prov_ble_start(void);
 void prov_ble_stop(void);
+bool prov_ble_is_running(void);
 #else
 static inline esp_err_t prov_ble_init(void)
 {
@@ -24,6 +26,11 @@ static inline esp_err_t prov_ble_start(void)
 
 static inline void prov_ble_stop(void)
 {
+}
+
+static inline bool prov_ble_is_running(void)
+{
+    return false;
 }
 #endif
 

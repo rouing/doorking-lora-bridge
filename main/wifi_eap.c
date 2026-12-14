@@ -34,6 +34,8 @@ static esp_err_t read_nvs_str(nvs_handle_t h, const char *key, char *dst, size_t
     return err;
 }
 
+static bool s_eap_active = false;
+
 static void clear_eap_client_creds(void)
 {
     esp_eap_client_clear_identity();
@@ -214,12 +216,15 @@ esp_err_t wifi_eap_apply_to_sta(void)
 
     if (!cfg.enabled || cfg.method == WIFI_EAP_METHOD_NONE) {
         mbedtls_platform_zeroize(&cfg, sizeof(cfg));
-        clear_eap_client_creds();
-        err = esp_wifi_sta_enterprise_disable();
-        if (err != ESP_OK) {
-            ESP_LOGW(TAG, "esp_wifi_sta_enterprise_disable failed: %s", esp_err_to_name(err));
+        if (s_eap_active) {
+            clear_eap_client_creds();
+            err = esp_wifi_sta_enterprise_disable();
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "esp_wifi_sta_enterprise_disable failed: %s", esp_err_to_name(err));
+            }
+            s_eap_active = false;
         }
-        return err;
+        return ESP_OK;
     }
 
     if (cfg.username[0] == '\0' || cfg.password[0] == '\0') {
@@ -273,6 +278,7 @@ esp_err_t wifi_eap_apply_to_sta(void)
     if (err != ESP_OK) {
         goto fail;
     }
+    s_eap_active = true;
 
     ESP_LOGI(TAG, "STA Enterprise enabled (method=%u)", (unsigned)cfg.method);
     mbedtls_platform_zeroize(&cfg, sizeof(cfg));

@@ -639,3 +639,8 @@ void prov_ble_stop(void)
     clear_cached_info();
     ESP_LOGI(TAG, "BLE advertising stopped (persistent NimBLE host retained)");
 }
+
+bool prov_ble_is_running(void)
+{
+    return s_ble_running;
+}

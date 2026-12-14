@@ -170,11 +170,19 @@ static ssize_t console_linenoise_read(int fd, void *buf, size_t count)
 
     if (s_has_peek) {
         s_has_peek = false;
+        /* Ensure >= LINENOISE_PASTE_KEY_DELAY (30 ms) so linenoiseEdit() does not treat
+         * a peeked ESC (e.g. Up-Arrow) as pasted text. */
+        (void)esp_task_wdt_reset();
+        vTaskDelay(pdMS_TO_TICKS(35));
         *(uint8_t *)buf = s_peek_ch;
         return 1;
     }
 
     if (s_replay_pos < s_replay_len) {
+        if (s_replay_pos == 0U && s_replay_buf[0] == 0x1BU) {
+            (void)esp_task_wdt_reset();
+            vTaskDelay(pdMS_TO_TICKS(35));
+        }
         *(uint8_t *)buf = s_replay_buf[s_replay_pos++];
         if (s_replay_pos >= s_replay_len) {
             s_replay_len = 0;
@@ -201,12 +209,12 @@ static ssize_t console_linenoise_read(int fd, void *buf, size_t count)
                 seq[slen++] = b;
                 bool matched_dsr = false;
                 uint8_t next = 0;
-                if (select_read_byte(fd, &next, 25U)) {
+                if (select_read_byte(fd, &next, 35U)) {
                     seq[slen++] = next;
                     if (next == '[') {
                         bool saw_semi = false;
                         bool saw_digit = false;
-                        while (slen < sizeof(seq) && select_read_byte(fd, &next, 25U)) {
+                        while (slen < sizeof(seq) && select_read_byte(fd, &next, 35U)) {
                             seq[slen++] = next;
                             if (next >= '0' && next <= '9') {
                                 saw_digit = true;
@@ -222,8 +230,8 @@ static ssize_t console_linenoise_read(int fd, void *buf, size_t count)
                         }
                     }
                 }
-                s_dsr_deadline_us = 0;
                 if (matched_dsr) {
+                    s_dsr_deadline_us = 0;
                     continue;
                 }
                 if (slen > 1U) {
@@ -234,8 +242,6 @@ static ssize_t console_linenoise_read(int fd, void *buf, size_t count)
                 }
                 *(uint8_t *)buf = seq[0];
                 return 1;
-            } else {
-                s_dsr_deadline_us = 0;
             }
         }
 
@@ -383,7 +389,218 @@ static void format_local_time(int64_t epoch_s, char *buf, size_t cap)
     strlcpy(buf, "unknown", cap);
 }
 
-/* ---------------- ?, id, claim-code, status, diag, logs, log ---------------- */
+/* ---------------- Usage helpers & help / ? ---------------- */
+
+static void print_net_usage(void)
+{
+    write_str(
+        "net\r\n"
+        "net dhcp\r\n"
+        "net static <ip> <mask> [gw] [dns]\r\n"
+        "net hostname [name]\r\n"
+        "net mdns\r\n"
+        "net mdns enable\r\n"
+        "net mdns disable\r\n"
+        "net mdns hostname [name]\r\n"
+        "net dns\r\n"
+        "net dns set <primary> [backup]\r\n"
+        "net dns dhcp\r\n"
+        "net info\r\n"
+        "net ping <host> [count]\r\n"
+        "net lookup <host>\r\n"
+        "net test\r\n"
+        "net eth\r\n"
+        "net eth <auto|100full|100half|10full|10half>\r\n"
+        "net syslog\r\n"
+        "net syslog set <host> [port]\r\n"
+        "net syslog enable\r\n"
+        "net syslog disable\r\n"
+        "net watchdog\r\n"
+        "net watchdog enable\r\n"
+        "net watchdog disable\r\n"
+        "net watchdog timeout <sec>\r\n"
+        "net watchdog reset\r\n");
+}
+
+static void print_ntp_usage(void)
+{
+    write_str(
+        "ntp\r\n"
+        "ntp server [host]\r\n"
+        "ntp clear\r\n"
+        "ntp enable\r\n"
+        "ntp disable\r\n"
+        "ntp sync\r\n"
+        "ntp tz [tz]\r\n");
+}
+
+static void print_rtc_usage(void)
+{
+    write_str(
+        "rtc\r\n"
+        "rtc set <YYYY-MM-DD> <HH:MM:SS>\r\n"
+        "rtc sync\r\n");
+}
+
+static void print_server_usage(void)
+{
+    write_str(
+        "server\r\n"
+        "server set <wss://...>\r\n"
+        "server clear\r\n");
+}
+
+static void print_ota_usage(void)
+{
+    write_str(
+        "ota\r\n"
+        "ota update <latest|version>\r\n");
+}
+
+static void print_radio_usage(void)
+{
+    write_str(
+        "radio\r\n"
+        "radio at <cmd...>\r\n"
+        "radio recover\r\n");
+}
+
+#ifdef CONFIG_DKS_ENABLE_WIRELESS
+static void print_wifi_usage(void)
+{
+    write_str(
+        "wifi\r\n"
+        "wifi setup\r\n"
+        "wifi off\r\n"
+        "wifi eap\r\n"
+        "wifi eap set <peap|ttls> <ssid> <user> [identity]\r\n"
+        "wifi eap clear\r\n");
+}
+
+static void print_ble_usage(void)
+{
+    write_str(
+        "ble\r\n"
+        "ble start\r\n"
+        "ble stop\r\n");
+}
+#endif
+
+static void print_help_all(void)
+{
+    write_str(
+        "status\r\n"
+        "uptime\r\n"
+        "id\r\n"
+        "diag\r\n"
+        "claim-code\r\n"
+        "logs\r\n"
+        "log on|off\r\n"
+        "login\r\n"
+        "restart\r\n"
+        "reset-settings [-y]\r\n"
+        "factory-reset [-y]\r\n"
+        "\r\n");
+    print_net_usage();
+    write_str("\r\n");
+    print_ntp_usage();
+    write_str("\r\n");
+    print_rtc_usage();
+    write_str("\r\n");
+    print_server_usage();
+    write_str("\r\n");
+    print_ota_usage();
+    write_str("\r\n");
+    print_radio_usage();
+#ifdef CONFIG_DKS_ENABLE_WIRELESS
+    write_str("\r\n");
+    print_wifi_usage();
+    write_str("\r\n");
+    print_ble_usage();
+#endif
+}
+
+static int print_help_for(const char *cmd)
+{
+    if (cmd == NULL || cmd[0] == '\0') {
+        print_help_all();
+        return 0;
+    }
+    if (strcasecmp(cmd, "net") == 0) {
+        print_net_usage();
+        return 0;
+    }
+    if (strcasecmp(cmd, "ntp") == 0) {
+        print_ntp_usage();
+        return 0;
+    }
+    if (strcasecmp(cmd, "rtc") == 0) {
+        print_rtc_usage();
+        return 0;
+    }
+    if (strcasecmp(cmd, "server") == 0) {
+        print_server_usage();
+        return 0;
+    }
+    if (strcasecmp(cmd, "ota") == 0) {
+        print_ota_usage();
+        return 0;
+    }
+    if (strcasecmp(cmd, "radio") == 0) {
+        print_radio_usage();
+        return 0;
+    }
+#ifdef CONFIG_DKS_ENABLE_WIRELESS
+    if (strcasecmp(cmd, "wifi") == 0) {
+        print_wifi_usage();
+        return 0;
+    }
+    if (strcasecmp(cmd, "ble") == 0) {
+        print_ble_usage();
+        return 0;
+    }
+#endif
+    static const struct { const char *name; const char *usage; } k_single[] = {
+        { "status", "status\r\n" },
+        { "uptime", "uptime\r\n" },
+        { "id", "id\r\n" },
+        { "diag", "diag\r\n" },
+        { "claim-code", "claim-code\r\n" },
+        { "logs", "logs\r\n" },
+        { "log", "log on|off\r\n" },
+        { "login", "login\r\n" },
+        { "restart", "restart\r\n" },
+        { "reset-settings", "reset-settings [-y]\r\n" },
+        { "factory-reset", "factory-reset [-y]\r\n" },
+        { "help", "help [cmd]\r\n" },
+        { "?", "? [cmd]\r\n" },
+    };
+    for (size_t i = 0; i < sizeof(k_single) / sizeof(k_single[0]); i++) {
+        if (strcasecmp(cmd, k_single[i].name) == 0) {
+            write_str(k_single[i].usage);
+            return 0;
+        }
+    }
+    snprintf(s_out_buf, sizeof(s_out_buf), "error: unknown_command: %s\r\n", cmd);
+    write_str(s_out_buf);
+    return 1;
+}
+
+static struct {
+    struct arg_str *cmd;
+    struct arg_end *end;
+} s_help_args;
+
+static int cmd_help_fn(int argc, char **argv)
+{
+    int nerrors = arg_parse(argc, argv, (void **)&s_help_args);
+    if (nerrors != 0) {
+        write_str("help [cmd]\r\n");
+        return 1;
+    }
+    const char *cmd = (s_help_args.cmd->count > 0) ? s_help_args.cmd->sval[0] : NULL;
+    return print_help_for(cmd);
+}
 
 static struct {
     struct arg_str *cmd;
@@ -394,18 +611,11 @@ static int cmd_qmark_fn(int argc, char **argv)
 {
     int nerrors = arg_parse(argc, argv, (void **)&s_qmark_args);
     if (nerrors != 0) {
-        arg_print_errors(stderr, s_qmark_args.end, argv[0]);
+        write_str("? [cmd]\r\n");
         return 1;
     }
-    char line[96];
-    if (s_qmark_args.cmd->count > 0 && s_qmark_args.cmd->sval[0][0] != '\0') {
-        snprintf(line, sizeof(line), "help %s", s_qmark_args.cmd->sval[0]);
-    } else {
-        strlcpy(line, "help", sizeof(line));
-    }
-    int ret = 0;
-    (void)esp_console_run(line, &ret);
-    return ret;
+    const char *cmd = (s_qmark_args.cmd->count > 0) ? s_qmark_args.cmd->sval[0] : NULL;
+    return print_help_for(cmd);
 }
 
 static struct {
@@ -827,38 +1037,6 @@ static esp_err_t mut_net_dns_clear(bridge_config_t *cfg, void *ctx)
     return ESP_OK;
 }
 
-static void cmd_net_show(void)
-{
-    bridge_config_t cfg;
-    eth_status_t eth;
-    config_store_get(&cfg);
-    eth_mgr_get_status(&eth);
-
-    snprintf(s_out_buf, sizeof(s_out_buf),
-             "Hostname: %s\r\n"
-             "Mode:     %s\r\n"
-             "Link:     %s (%u Mbps %s)\r\n"
-             "IP:       %s\r\n"
-             "MAC:      %s\r\n"
-             "Static:   ip=%s mask=%s gw=%s dns=%s\r\n"
-             "DNS Mode: %s (primary=%s, backup=%s)\r\n",
-             cfg.hostname,
-             cfg.eth_use_static ? "static" : "dhcp",
-             eth.link_up ? "up" : "down",
-             (unsigned)eth.speed_mbps,
-             eth.full_duplex ? "FD" : "HD",
-             eth.has_ip ? eth.ip_str : "-",
-             eth.mac_str[0] ? eth.mac_str : "-",
-             cfg.eth_ip[0] ? cfg.eth_ip : "-",
-             cfg.eth_netmask[0] ? cfg.eth_netmask : "-",
-             cfg.eth_gateway[0] ? cfg.eth_gateway : "-",
-             cfg.eth_dns[0] ? cfg.eth_dns : "-",
-             cfg.dns_primary[0] ? "manual" : "dhcp",
-             cfg.dns_primary[0] ? cfg.dns_primary : "-",
-             cfg.dns_backup[0] ? cfg.dns_backup : "-");
-    write_str(s_out_buf);
-}
-
 static void format_netif_dns(esp_netif_t *netif, esp_netif_dns_type_t type, char *out, size_t cap)
 {
     strlcpy(out, "-", cap);
@@ -956,7 +1134,7 @@ static int cmd_net_eth(const char *arg)
         }
     }
     if (mode == 0xFFU) {
-        write_str("error: invalid_args: usage: net eth [status|auto|100full|100half|10full|10half]\r\n");
+        print_net_usage();
         return 1;
     }
     esp_err_t upd = config_store_update(mut_eth_phy, &mode);
@@ -1041,7 +1219,7 @@ static int cmd_net_syslog(const char *a1, const char *a2, const char *a3)
     }
     if (strcasecmp(a1, "set") == 0) {
         if (a2 == NULL) {
-            write_str("error: invalid_args: usage: net syslog set <host> [port]\r\n");
+            print_net_usage();
             return 1;
         }
         unsigned long port = 514UL;
@@ -1065,7 +1243,7 @@ static int cmd_net_syslog(const char *a1, const char *a2, const char *a3)
                                  .host = NULL, .port = 0 };
         return net_syslog_apply(&ctx);
     }
-    write_str("error: invalid_args: usage: net syslog [status|set <host> [port]|enable|disable]\r\n");
+    print_net_usage();
     return 1;
 }
 
@@ -1142,7 +1320,7 @@ static int cmd_net_watchdog(const char *a1, const char *a2)
         write_str("Network watchdog reboot counter and unhealthy timer cleared.\r\n");
         return 0;
     }
-    write_str("error: invalid_args: usage: net watchdog [status|enable|disable|timeout <sec>|reset]\r\n");
+    print_net_usage();
     return 1;
 }
 
@@ -1306,19 +1484,19 @@ static int cmd_net_fn(int argc, char **argv)
 {
     int nerrors = arg_parse(argc, argv, (void **)&s_net_args);
     if (nerrors != 0) {
-        arg_print_errors(stderr, s_net_args.end, argv[0]);
+        print_net_usage();
         return 1;
     }
 
     if (s_net_args.sub->count == 0) {
-        cmd_net_show();
+        (void)net_diag_print_info(net_diag_line_cb, NULL);
         return 0;
     }
 
     const char *sub = s_net_args.sub->sval[0];
     if (strcasecmp(sub, "dhcp") == 0) {
         if (s_net_args.a1->count > 0) {
-            write_str("error: invalid_args: usage: net dhcp\r\n");
+            print_net_usage();
             return 1;
         }
         apply_config_update_with_restart(mut_net_dhcp, NULL, "config_save_failed",
@@ -1328,7 +1506,7 @@ static int cmd_net_fn(int argc, char **argv)
 
     if (strcasecmp(sub, "static") == 0) {
         if (s_net_args.a1->count == 0 || s_net_args.a2->count == 0) {
-            write_str("error: invalid_args: usage: net static <ip> <mask> [gw] [dns]\r\n");
+            print_net_usage();
             return 1;
         }
         const char *ip = s_net_args.a1->sval[0];
@@ -1348,7 +1526,7 @@ static int cmd_net_fn(int argc, char **argv)
 
     if (strcasecmp(sub, "hostname") == 0) {
         if (s_net_args.a2->count > 0) {
-            write_str("error: invalid_args: usage: net hostname [name]\r\n");
+            print_net_usage();
             return 1;
         }
         if (s_net_args.a1->count == 0) {
@@ -1365,8 +1543,21 @@ static int cmd_net_fn(int argc, char **argv)
     }
 
     if (strcasecmp(sub, "mdns") == 0) {
-        if (s_net_args.a1->count == 0 || s_net_args.a3->count > 0) {
-            write_str("error: invalid_args: usage: net mdns <hostname [name]|enable|disable>\r\n");
+        if (s_net_args.a1->count == 0) {
+            bridge_config_t cfg;
+            config_store_get(&cfg);
+            const char *eff = cfg.mdns_hostname[0] ? cfg.mdns_hostname : cfg.hostname;
+            snprintf(s_out_buf, sizeof(s_out_buf),
+                     "mDNS: %s (%s%s)\r\n",
+                     cfg.mdns_enabled ? "enabled" : "disabled",
+                     eff,
+                     cfg.mdns_hostname[0] ? "" : " (inherits net hostname)");
+            write_str(s_out_buf);
+            mbedtls_platform_zeroize(&cfg, sizeof(cfg));
+            return 0;
+        }
+        if (s_net_args.a3->count > 0) {
+            print_net_usage();
             return 1;
         }
         const char *m = s_net_args.a1->sval[0];
@@ -1398,7 +1589,7 @@ static int cmd_net_fn(int argc, char **argv)
                                              "invalid_hostname", "Invalid mDNS hostname.");
             return 0;
         }
-        write_str("error: invalid_args: usage: net mdns <hostname [name]|enable|disable>\r\n");
+        print_net_usage();
         return 1;
     }
 
@@ -1411,7 +1602,7 @@ static int cmd_net_fn(int argc, char **argv)
         const char *dsub = s_net_args.a1->sval[0];
         if (strcasecmp(dsub, "set") == 0) {
             if (s_net_args.a2->count == 0 || s_net_args.a4->count > 0) {
-                write_str("error: invalid_args: usage: net dns set <primary> [backup]\r\n");
+                print_net_usage();
                 return 1;
             }
             const char *p = s_net_args.a2->sval[0];
@@ -1438,14 +1629,14 @@ static int cmd_net_fn(int argc, char **argv)
         }
         if (strcasecmp(dsub, "dhcp") == 0 || strcasecmp(dsub, "clear") == 0) {
             if (s_net_args.a2->count > 0) {
-                write_str("error: invalid_args: usage: net dns dhcp|clear\r\n");
+                print_net_usage();
                 return 1;
             }
             apply_config_update_with_restart(mut_net_dns_clear, NULL, "config_save_failed",
                                              "Failed to clear DNS override.");
             return 0;
         }
-        write_str("error: invalid_args: usage: net dns [status|set <ip> [ip2]|dhcp]\r\n");
+        print_net_usage();
         return 1;
     }
 
@@ -1460,7 +1651,7 @@ static int cmd_net_fn(int argc, char **argv)
     if (strcasecmp(sub, "ping") == 0) {
         uint32_t count = 0;
         if (a1 == NULL || a3 != NULL) {
-            write_str("error: invalid_args: usage: net ping <host> [count]\r\n");
+            print_net_usage();
             return 1;
         }
         if (a2 != NULL) {
@@ -1477,7 +1668,7 @@ static int cmd_net_fn(int argc, char **argv)
     }
     if (strcasecmp(sub, "lookup") == 0) {
         if (a1 == NULL || a2 != NULL) {
-            write_str("error: invalid_args: usage: net lookup <host>\r\n");
+            print_net_usage();
             return 1;
         }
         return (net_diag_lookup(a1, net_diag_line_cb, NULL) == ESP_OK) ? 0 : 1;
@@ -1495,7 +1686,7 @@ static int cmd_net_fn(int argc, char **argv)
         return cmd_net_watchdog(a1, a2);
     }
 
-    write_str("error: invalid_args: usage: net [dhcp|static|hostname|mdns|dns|info|ping|lookup|test|eth|syslog|watchdog]\r\n");
+    print_net_usage();
     return 1;
 }
 
@@ -1529,7 +1720,7 @@ static int cmd_server_fn(int argc, char **argv)
 {
     int nerrors = arg_parse(argc, argv, (void **)&s_server_args);
     if (nerrors != 0) {
-        arg_print_errors(stderr, s_server_args.end, argv[0]);
+        print_server_usage();
         return 1;
     }
 
@@ -1538,7 +1729,7 @@ static int cmd_server_fn(int argc, char **argv)
         config_store_get(&cfg);
         snprintf(s_out_buf, sizeof(s_out_buf),
                  "Server URL: %s\r\nStage:      %s\r\nState:      %s\r\n",
-                 cfg.server_url[0] ? cfg.server_url : "(not set)",
+                 cfg.server_url[0] ? cfg.server_url : "(not configured)",
                  ws_bridge_get_server_stage(),
                  ws_bridge_get_server_state());
         write_str(s_out_buf);
@@ -1548,7 +1739,7 @@ static int cmd_server_fn(int argc, char **argv)
     const char *sub = s_server_args.sub->sval[0];
     if (strcasecmp(sub, "set") == 0) {
         if (s_server_args.url->count == 0) {
-            write_str("error: invalid_args: usage: server set <wss://...>\r\n");
+            print_server_usage();
             return 1;
         }
         apply_config_update_with_restart(mut_server_set, (void *)s_server_args.url->sval[0],
@@ -1558,7 +1749,7 @@ static int cmd_server_fn(int argc, char **argv)
     }
     if (strcasecmp(sub, "clear") == 0) {
         if (s_server_args.url->count > 0) {
-            write_str("error: invalid_args: usage: server clear\r\n");
+            print_server_usage();
             return 1;
         }
         apply_config_update_with_restart(mut_server_clear, NULL, "config_save_failed",
@@ -1566,7 +1757,7 @@ static int cmd_server_fn(int argc, char **argv)
         return 0;
     }
 
-    write_str("error: invalid_args: usage: server [set <wss://...>|clear]\r\n");
+    print_server_usage();
     return 1;
 }
 
@@ -1666,7 +1857,7 @@ static int cmd_ntp_fn(int argc, char **argv)
 {
     int nerrors = arg_parse(argc, argv, (void **)&s_ntp_args);
     if (nerrors != 0) {
-        arg_print_errors(stderr, s_ntp_args.end, argv[0]);
+        print_ntp_usage();
         return 1;
     }
 
@@ -1683,8 +1874,13 @@ static int cmd_ntp_fn(int argc, char **argv)
 
     if (strcasecmp(sub, "server") == 0 || strcasecmp(sub, "set") == 0) {
         if (s_ntp_args.arg->count == 0) {
-            write_str("error: invalid_args: usage: ntp server <host>\r\n");
-            return 1;
+            bridge_config_t cfg;
+            config_store_get(&cfg);
+            snprintf(s_out_buf, sizeof(s_out_buf),
+                     "NTP Server: %s\r\n",
+                     cfg.ntp_server[0] ? cfg.ntp_server : "pool.ntp.org (default)");
+            write_str(s_out_buf);
+            return 0;
         }
         const char *host = (strcasecmp(s_ntp_args.arg->sval[0], "default") == 0)
             ? ""
@@ -1766,12 +1962,16 @@ static int cmd_ntp_fn(int argc, char **argv)
         if (s_ntp_args.arg->count == 0) {
             bridge_config_t cfg;
             config_store_get(&cfg);
+            int64_t now = (int64_t)time(NULL);
             char local_buf[48];
-            format_local_time((int64_t)time(NULL), local_buf, sizeof(local_buf));
+            char utc_buf[36];
+            format_local_time(now, local_buf, sizeof(local_buf));
+            format_utc_time(now, utc_buf, sizeof(utc_buf));
             snprintf(s_out_buf, sizeof(s_out_buf),
-                     "Timezone:   %s\r\nLocal Time: %s\r\n",
+                     "Timezone:   %s\r\nLocal Time: %s\r\nUTC Time:   %s\r\n",
                      cfg.timezone[0] ? cfg.timezone : "UTC0",
-                     local_buf);
+                     local_buf,
+                     utc_buf);
             write_str(s_out_buf);
             return 0;
         }
@@ -1795,7 +1995,7 @@ static int cmd_ntp_fn(int argc, char **argv)
         return 0;
     }
 
-    write_str("error: invalid_args: usage: ntp [status|server <host>|set <host>|clear|enable|disable|sync|tz [tz]]\r\n");
+    print_ntp_usage();
     return 1;
 }
 
@@ -2062,7 +2262,7 @@ static int cmd_wifi_eap_set(const char *method_s, const char *ssid, const char *
     }
     if (method == WIFI_EAP_METHOD_NONE || ssid == NULL || user == NULL ||
         ssid[0] == '\0' || user[0] == '\0') {
-        write_str("error: invalid_args: usage: wifi eap set <peap|ttls> <ssid> <user> [identity]\r\n");
+        print_wifi_usage();
         return 1;
     }
     if (strlen(ssid) > 32U || strlen(user) > WIFI_EAP_USERNAME_MAX ||
@@ -2164,11 +2364,12 @@ static int cmd_wifi_fn(int argc, char **argv)
 {
     int nerrors = arg_parse(argc, argv, (void **)&s_wifi_args);
     if (nerrors != 0) {
-        arg_print_errors(stderr, s_wifi_args.end, argv[0]);
+        print_wifi_usage();
         return 1;
     }
     if (s_wifi_args.sub->count == 0) {
         cmd_wifi_show();
+        cmd_wifi_eap_status();
         return 0;
     }
     const char *sub = s_wifi_args.sub->sval[0];
@@ -2188,7 +2389,7 @@ static int cmd_wifi_fn(int argc, char **argv)
                 (s_wifi_args.a4->count > 0) ? s_wifi_args.a4->sval[0] : NULL,
                 (s_wifi_args.a5->count > 0) ? s_wifi_args.a5->sval[0] : NULL);
         }
-        write_str("error: invalid_args: usage: wifi eap [status|set <peap|ttls> <ssid> <user> [identity]|clear]\r\n");
+        print_wifi_usage();
         return 1;
     }
     if (strcasecmp(sub, "setup") == 0) {
@@ -2200,7 +2401,7 @@ static int cmd_wifi_fn(int argc, char **argv)
                                          "Failed to clear Wi-Fi credentials.");
         return 0;
     }
-    write_str("error: invalid_args: usage: wifi [setup|off|eap]\r\n");
+    print_wifi_usage();
     return 1;
 }
 
@@ -2213,8 +2414,15 @@ static int cmd_ble_fn(int argc, char **argv)
 {
     int nerrors = arg_parse(argc, argv, (void **)&s_ble_args);
     if (nerrors != 0) {
-        arg_print_errors(stderr, s_ble_args.end, argv[0]);
+        print_ble_usage();
         return 1;
+    }
+    if (s_ble_args.sub->count == 0 || strcasecmp(s_ble_args.sub->sval[0], "status") == 0) {
+        snprintf(s_out_buf, sizeof(s_out_buf),
+                 "BLE provisioning: %s\r\n",
+                 prov_ble_is_running() ? "active" : "stopped");
+        write_str(s_out_buf);
+        return 0;
     }
     const char *sub = s_ble_args.sub->sval[0];
     if (strcasecmp(sub, "start") == 0) {
@@ -2233,7 +2441,7 @@ static int cmd_ble_fn(int argc, char **argv)
         write_str("BLE provisioning stopped.\r\n");
         return 0;
     }
-    write_str("error: invalid_args: usage: ble <start|stop>\r\n");
+    print_ble_usage();
     return 1;
 }
 #endif
@@ -2379,7 +2587,7 @@ static int cmd_radio_fn(int argc, char **argv)
 {
     int nerrors = arg_parse(argc, argv, (void **)&s_radio_args);
     if (nerrors != 0) {
-        arg_print_errors(stderr, s_radio_args.end, argv[0]);
+        print_radio_usage();
         return 1;
     }
 
@@ -2391,7 +2599,7 @@ static int cmd_radio_fn(int argc, char **argv)
     const char *sub = s_radio_args.sub->sval[0];
     if (strcasecmp(sub, "recover") == 0) {
         if (s_radio_args.cmds->count > 0) {
-            write_str("error: invalid_args: usage: radio recover\r\n");
+            print_radio_usage();
             return 1;
         }
         cmd_radio_txn(NULL, 0);
@@ -2400,7 +2608,7 @@ static int cmd_radio_fn(int argc, char **argv)
 
     if (strcasecmp(sub, "at") == 0) {
         if (s_radio_args.cmds->count == 0) {
-            write_str("error: invalid_args: usage: radio at <cmd1> [cmd2 ...]\r\n");
+            print_radio_usage();
             return 1;
         }
         const char *ptrs[DKS_AT_MAX_CMDS] = { NULL };
@@ -2415,7 +2623,7 @@ static int cmd_radio_fn(int argc, char **argv)
         return 0;
     }
 
-    write_str("error: invalid_args: usage: radio [at <cmd...>|recover]\r\n");
+    print_radio_usage();
     return 1;
 }
 
@@ -3014,7 +3222,7 @@ static void cmd_rtc_status(void)
 static int cmd_rtc_fn(int argc, char **argv)
 {
     if (arg_parse(argc, argv, (void **)&s_rtc_args) != 0) {
-        arg_print_errors(stderr, s_rtc_args.end, argv[0]);
+        print_rtc_usage();
         return 1;
     }
     if (s_rtc_args.sub->count == 0 || (strcasecmp(s_rtc_args.sub->sval[0], "status") == 0 &&
@@ -3045,7 +3253,7 @@ static int cmd_rtc_fn(int argc, char **argv)
             sscanf(s_rtc_args.time->sval[0], "%d:%d:%d%c", &h, &mi, &s, &tail) != 3 ||
             y < 1970 || y > 2099 || mo < 1 || mo > 12 || d < 1 || d > 31 ||
             h < 0 || h > 23 || mi < 0 || mi > 59 || s < 0 || s > 59) {
-            write_str("error: invalid_args: usage: rtc set <YYYY-MM-DD> <HH:MM:SS>  (UTC)\r\n");
+            print_rtc_usage();
             return 1;
         }
         int64_t epoch = dks_clock_utc_to_epoch(y, mo, d, h, mi, s);
@@ -3068,7 +3276,7 @@ static int cmd_rtc_fn(int argc, char **argv)
         cmd_rtc_status();
         return 0;
     }
-    write_str("error: invalid_args: usage: rtc [status | set <YYYY-MM-DD> <HH:MM:SS> | sync]\r\n");
+    print_rtc_usage();
     return 1;
 }
 
@@ -3120,7 +3328,7 @@ static void cmd_ota_status(void)
 static int cmd_ota_fn(int argc, char **argv)
 {
     if (arg_parse(argc, argv, (void **)&s_ota_args) != 0) {
-        arg_print_errors(stderr, s_ota_args.end, argv[0]);
+        print_ota_usage();
         return 1;
     }
     if (s_ota_args.sub->count == 0 || (strcasecmp(s_ota_args.sub->sval[0], "status") == 0 &&
@@ -3140,19 +3348,28 @@ static int cmd_ota_fn(int argc, char **argv)
         write_str(s_out_buf);
         return (err == ESP_OK) ? 0 : 1;
     }
-    write_str("error: invalid_args: usage: ota [status | update latest | update <version>]\r\n");
+    print_ota_usage();
     return 1;
 }
 
 static void register_console_commands(void)
 {
-    (void)esp_console_register_help_command();
+    s_help_args.cmd = arg_str0(NULL, NULL, "[cmd]", "Optional command name");
+    s_help_args.end = arg_end(1);
+    const esp_console_cmd_t cmd_help = {
+        .command = "help",
+        .help = NULL,
+        .hint = NULL,
+        .func = &cmd_help_fn,
+        .argtable = &s_help_args,
+    };
+    (void)esp_console_cmd_register(&cmd_help);
 
     s_qmark_args.cmd = arg_str0(NULL, NULL, "[cmd]", "Optional command name");
     s_qmark_args.end = arg_end(1);
     const esp_console_cmd_t cmd_qmark = {
         .command = "?",
-        .help = "Alias for help",
+        .help = NULL,
         .hint = NULL,
         .func = &cmd_qmark_fn,
         .argtable = &s_qmark_args,
@@ -3311,7 +3528,7 @@ static void register_console_commands(void)
     };
     (void)esp_console_cmd_register(&cmd_wifi);
 
-    s_ble_args.sub = arg_str1(NULL, NULL, "<start|stop>", "Subcommand");
+    s_ble_args.sub = arg_str0(NULL, NULL, "<start|stop>", "Subcommand");
     s_ble_args.end = arg_end(1);
     const esp_console_cmd_t cmd_ble = {
         .command = "ble",
@@ -3453,10 +3670,11 @@ static void console_task(void *arg)
         s_peek_ch = ch;
         s_has_peek = true;
         s_probe_skip = true;
-        s_dsr_deadline_us = esp_timer_get_time() + 100000LL;
+        s_dsr_deadline_us = esp_timer_get_time() + 500000LL;
         s_replay_len = 0U;
         s_replay_pos = 0U;
 
+        write_str("\r");
         char *line = linenoise("dks> ");
 
         s_has_peek = false;
@@ -3525,7 +3743,7 @@ esp_err_t console_init(void)
     linenoiseSetMultiLine(0);
     linenoiseHistorySetMaxLen(32);
     linenoiseSetCompletionCallback(&esp_console_get_completion);
-    linenoiseSetHintsCallback((linenoiseHintsCallback *)&esp_console_get_hint);
+    linenoiseSetHintsCallback(NULL);
     linenoiseAllowEmpty(true);
     (void)linenoiseSetMaxLineLen(CONSOLE_LINE_MAX);
     linenoiseSetReadFunction(console_linenoise_read);
