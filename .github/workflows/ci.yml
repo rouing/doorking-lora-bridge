@@ -14,13 +14,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  host-sim-privacy:
+  ci:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: Build both firmware variants (p4-eth & p4-wifi6)
+        run: ./tools/build.sh --all
 
       - name: Run host unit tests
         run: ./tools/test-host.sh
@@ -55,17 +58,6 @@ jobs:
           else
             echo "::notice::Skipping privacy-check.sh (DKS_PRIVACY_PATTERNS secret not configured)"
           fi
-
-  firmware-build:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Build both firmware variants (p4-eth & p4-wifi6)
-        run: ./tools/build.sh --all
 
       - name: Upload firmware binaries
         uses: actions/upload-artifact@v4

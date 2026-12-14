@@ -17,6 +17,12 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Build and package dual-variant release
+        run: ./tools/release.sh
+
+      - name: Verify release checksums
+        run: (cd dist/* && sha256sum -c SHA256SUMS)
+
       - name: Run host unit tests
         run: ./tools/test-host.sh
 
@@ -50,12 +56,6 @@ jobs:
           else
             echo "::notice::Skipping privacy-check.sh (DKS_PRIVACY_PATTERNS secret not configured)"
           fi
-
-      - name: Build and package dual-variant release
-        run: ./tools/release.sh
-
-      - name: Verify release checksums
-        run: (cd dist/* && sha256sum -c SHA256SUMS)
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
