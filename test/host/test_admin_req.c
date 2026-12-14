@@ -1,0 +1,284 @@
+#include "dks_admin_req.h"
+#include "unity.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static void test_admin_envelope_and_unknown_op(void)
+{
+    dks_admin_req_t req;
+    dks_admin_parse_err_t err;
+
+    /* Empty / oversized */
+    TEST_ASSERT_FALSE(dks_admin_parse_request("", 0U, &req, &err));
+    TEST_ASSERT_EQUAL_STRING("invalid_request", err.code);
+
+    char big[DKS_ADMIN_MAX_BYTES + 2];
+    memset(big, ' ', sizeof(big) - 1U);
+    big[sizeof(big) - 1U] = '\0';
+    TEST_ASSERT_FALSE(dks_admin_parse_request(big, DKS_ADMIN_MAX_BYTES + 1U, &req, &err));
+    TEST_ASSERT_EQUAL_STRING("invalid_request", err.code);
+
+    /* Wrong type / bad id */
+    const char *bad_type = "{\"type\":\"hello\",\"id\":1,\"op\":\"status_get\"}";
+    TEST_ASSERT_FALSE(dks_admin_parse_request(bad_type, strlen(bad_type), &req, &err));
+    TEST_ASSERT_EQUAL_STRING("invalid_request", err.code);
+
+    const char *zero_id = "{\"type\":\"admin\",\"id\":0,\"op\":\"status_get\"}";
+    TEST_ASSERT_FALSE(dks_admin_parse_request(zero_id, strlen(zero_id), &req, &err));
+    TEST_ASSERT_EQUAL_STRING("invalid_request", err.code);
+
+    const char *overflow_id = "{\"type\":\"admin\",\"id\":2147483648,\"op\":\"status_get\"}";
+    TEST_ASSERT_FALSE(dks_admin_parse_request(overflow_id, strlen(overflow_id), &req, &err));
+    TEST_ASSERT_EQUAL_STRING("invalid_request", err.code);
+
+    const char *float_id = "{\"type\":\"admin\",\"id\":1.5,\"op\":\"status_get\"}";
+    TEST_ASSERT_FALSE(dks_admin_parse_request(float_id, strlen(float_id), &req, &err));
+    TEST_ASSERT_EQUAL_STRING("invalid_request", err.code);
+
+    /* Unknown op preserves id */
+    const char *unk = "{\"type\":\"admin\",\"id\":42,\"op\":\"future_op\"}";
+    TEST_ASSERT_FALSE(dks_admin_parse_request(unk, strlen(unk), &req, &err));
+    TEST_ASSERT_EQUAL_STRING("unknown_op", err.code);
+    TEST_ASSERT_EQUAL_INT32(42, req.id);
+
+    /* Valid simple ops + no-session check */
+    const char *ok_status = "{\"type\":\"admin\",\"id\":2147483647,\"op\":\"status_get\"}";
+    TEST_ASSERT_TRUE(dks_admin_parse_request(ok_status, strlen(ok_status), &req, &err));
+    TEST_ASSERT_EQUAL_INT32(2147483647, req.id);
+    TEST_ASSERT_EQUAL_INT(DKS_ADMIN_OP_STATUS_GET, req.op);
+    TEST_ASSERT_FALSE(dks_admin_op_requires_no_session(req.op));
+
+    TEST_ASSERT_FALSE(dks_admin_op_requires_no_session(DKS_ADMIN_OP_CONFIG_GET));
+    TEST_ASSERT_FALSE(dks_admin_op_requires_no_session(DKS_ADMIN_OP_LOGS_GET));
+    TEST_ASSERT_TRUE(dks_admin_op_requires_no_session(DKS_ADMIN_OP_CONFIG_SET));
+    TEST_ASSERT_TRUE(dks_admin_op_requires_no_session(DKS_ADMIN_OP_RADIO_AT));
+    TEST_ASSERT_TRUE(dks_admin_op_requires_no_session(DKS_ADMIN_OP_RADIO_RECOVER));
+    TEST_ASSERT_TRUE(dks_admin_op_requires_no_session(DKS_ADMIN_OP_RESTART));
+}
+
+static void test_admin_4096_byte_request_accepted(void)
+{
+    dks_admin_req_t req;
+    dks_admin_parse_err_t err;
+
+    /* Exactly 4096 bytes with trailing spaces is accepted */
+    char exact[DKS_ADMIN_MAX_BYTES + 1];
+    const char *prefix = "{\"type\":\"admin\",\"id\":7,\"op\":\"config_get\"}";
+    size_t plen = strlen(prefix);
+    memcpy(exact, prefix, plen);
+    memset(exact + plen, ' ', DKS_ADMIN_MAX_BYTES - plen);
+    exact[DKS_ADMIN_MAX_BYTES] = '\0';
+
+    TEST_ASSERT_TRUE(dks_admin_parse_request(exact, DKS_ADMIN_MAX_BYTES, &req, &err));
+    TEST_ASSERT_EQUAL_INT32(7, req.id);
+    TEST_ASSERT_EQUAL_INT(DKS_ADMIN_OP_CONFIG_GET, req.op);
+}
+
+static void test_admin_config_set_validation(void)
+{
+    dks_admin_req_t req;
+    dks_admin_parse_err_t err;
+
+    const char *good =
+        "{\"type\":\"admin\",\"id\":10,\"op\":\"config_set\","
+        "\"hostname\":\"gate-bridge-01\","
+        "\"ethUseStatic\":true,"
+        "\"ethIp\":\"192.0.2.10\","
+        "\"ethNetmask\":\"255.255.255.0\","
+        "\"ethGateway\":\"192.0.2.1\","
+        "\"ethDns\":\"192.0.2.53\","
+        "\"serverUrl\":\"wss://bridge.example.com/api/bridge/v1\"}";
+    TEST_ASSERT_TRUE(dks_admin_parse_request(good, strlen(good), &req, &err));
+    TEST_ASSERT_TRUE(req.has_hostname);
+    TEST_ASSERT_EQUAL_STRING("gate-bridge-01", req.hostname);
+    TEST_ASSERT_TRUE(req.has_eth_use_static);
+    TEST_ASSERT_TRUE(req.eth_use_static);
+    TEST_ASSERT_TRUE(req.has_eth_ip);
+    TEST_ASSERT_EQUAL_STRING("192.0.2.10", req.eth_ip);
+    TEST_ASSERT_TRUE(req.has_server_url);
+    TEST_ASSERT_EQUAL_STRING("wss://bridge.example.com/api/bridge/v1", req.server_url);
+
+    /* Invalid hostname (uppercase / leading dash / >32 chars) */
+    const char *bad_host = "{\"type\":\"admin\",\"id\":11,\"op\":\"config_set\",\"hostname\":\"Gate1\"}";
+    TEST_ASSERT_FALSE(dks_admin_parse_request(bad_host, strlen(bad_host), &req, &err));
+    TEST_ASSERT_EQUAL_STRING("invalid_field", err.code);
+    TEST_ASSERT_EQUAL_STRING("hostname", err.field);
+
+    const char *bad_host_dash = "{\"type\":\"admin\",\"id\":11,\"op\":\"config_set\",\"hostname\":\"-bad\"}";
+    TEST_ASSERT_FALSE(dks_admin_parse_request(bad_host_dash, strlen(bad_host_dash), &req, &err));
+    TEST_ASSERT_EQUAL_STRING("invalid_field", err.code);
+    TEST_ASSERT_EQUAL_STRING("hostname", err.field);
+
+    /* Invalid ethUseStatic */
+    const char *bad_bool = "{\"type\":\"admin\",\"id\":12,\"op\":\"config_set\",\"ethUseStatic\":\"yes\"}";
+    TEST_ASSERT_FALSE(dks_admin_parse_request(bad_bool, strlen(bad_bool), &req, &err));
+    TEST_ASSERT_EQUAL_STRING("invalid_field", err.code);
+    TEST_ASSERT_EQUAL_STRING("ethUseStatic", err.field);
+
+    /* Invalid IPv4 */
+    const char *bad_ip = "{\"type\":\"admin\",\"id\":13,\"op\":\"config_set\",\"ethIp\":\"192.0.2.01\"}";
+    TEST_ASSERT_FALSE(dks_admin_parse_request(bad_ip, strlen(bad_ip), &req, &err));
+    TEST_ASSERT_EQUAL_STRING("invalid_field", err.code);
+    TEST_ASSERT_EQUAL_STRING("ethIp", err.field);
+
+    /* Invalid serverUrl */
+    const char *bad_url = "{\"type\":\"admin\",\"id\":14,\"op\":\"config_set\",\"serverUrl\":\"ws://example.com/api/bridge/v1\"}";
+    TEST_ASSERT_FALSE(dks_admin_parse_request(bad_url, strlen(bad_url), &req, &err));
+    TEST_ASSERT_EQUAL_STRING("invalid_field", err.code);
+    TEST_ASSERT_EQUAL_STRING("serverUrl", err.field);
+
+    /* Empty ethGateway and ethDns are accepted */
+    const char *empty_gw_dns =
+        "{\"type\":\"admin\",\"id\":15,\"op\":\"config_set\","
+        "\"ethGateway\":\"\",\"ethDns\":\"\"}";
+    TEST_ASSERT_TRUE(dks_admin_parse_request(empty_gw_dns, strlen(empty_gw_dns), &req, &err));
+    TEST_ASSERT_TRUE(req.has_eth_gateway);
+    TEST_ASSERT_EQUAL_STRING("", req.eth_gateway);
+    TEST_ASSERT_TRUE(req.has_eth_dns);
+    TEST_ASSERT_EQUAL_STRING("", req.eth_dns);
+
+    /* serverUrl >= DKS_ADMIN_SERVER_URL_MAX (192) is rejected */
+    char long_url_req[512];
+    char long_url[DKS_ADMIN_SERVER_URL_MAX + 16];
+    const char *url_prefix = "wss://example.com/";
+    size_t uplen = strlen(url_prefix);
+    memcpy(long_url, url_prefix, uplen);
+    memset(long_url + uplen, 'a', DKS_ADMIN_SERVER_URL_MAX - uplen);
+    long_url[DKS_ADMIN_SERVER_URL_MAX] = '\0';
+    snprintf(long_url_req, sizeof(long_url_req),
+             "{\"type\":\"admin\",\"id\":16,\"op\":\"config_set\",\"serverUrl\":\"%s\"}", long_url);
+    TEST_ASSERT_FALSE(dks_admin_parse_request(long_url_req, strlen(long_url_req), &req, &err));
+    TEST_ASSERT_EQUAL_STRING("invalid_field", err.code);
+    TEST_ASSERT_EQUAL_STRING("serverUrl", err.field);
+}
+
+static void test_admin_radio_at_validation_and_budget(void)
+{
+    dks_admin_req_t req;
+    dks_admin_parse_err_t err;
+
+    const char *good = "{\"type\":\"admin\",\"id\":20,\"op\":\"radio_at\",\"commands\":[\"at+sf=7\",\"AT+VER\"]}";
+    TEST_ASSERT_TRUE(dks_admin_parse_request(good, strlen(good), &req, &err));
+    TEST_ASSERT_EQUAL_UINT(2U, req.cmd_count);
+    TEST_ASSERT_EQUAL_STRING("AT+SF=7", req.cmds[0]);
+    TEST_ASSERT_EQUAL_STRING("AT+VER", req.cmds[1]);
+
+    /* Refused command reports index */
+    const char *bad_cmd = "{\"type\":\"admin\",\"id\":21,\"op\":\"radio_at\",\"commands\":[\"AT+SF=7\",\"AT+BAUD=19200\"]}";
+    TEST_ASSERT_FALSE(dks_admin_parse_request(bad_cmd, strlen(bad_cmd), &req, &err));
+    TEST_ASSERT_EQUAL_STRING("radio_command_rejected", err.code);
+    TEST_ASSERT_EQUAL_INT(1, err.index);
+
+    /* >6 VER/HELP exceeds 20s RCT budget at index 6 */
+    const char *over_budget =
+        "{\"type\":\"admin\",\"id\":22,\"op\":\"radio_at\","
+        "\"commands\":[\"AT+VER\",\"AT+VER\",\"AT+VER\",\"AT+VER\",\"AT+VER\",\"AT+VER\",\"AT+HELP\"]}";
+    TEST_ASSERT_FALSE(dks_admin_parse_request(over_budget, strlen(over_budget), &req, &err));
+    TEST_ASSERT_EQUAL_STRING("radio_command_rejected", err.code);
+    TEST_ASSERT_EQUAL_INT(6, err.index);
+
+    /* Empty commands array */
+    const char *empty_cmds = "{\"type\":\"admin\",\"id\":23,\"op\":\"radio_at\",\"commands\":[]}";
+    TEST_ASSERT_FALSE(dks_admin_parse_request(empty_cmds, strlen(empty_cmds), &req, &err));
+    TEST_ASSERT_EQUAL_STRING("invalid_field", err.code);
+    TEST_ASSERT_EQUAL_STRING("commands", err.field);
+}
+
+static void test_admin_logs_get_bounds(void)
+{
+    dks_admin_req_t req;
+    dks_admin_parse_err_t err;
+
+    const char *defaults = "{\"type\":\"admin\",\"id\":30,\"op\":\"logs_get\"}";
+    TEST_ASSERT_TRUE(dks_admin_parse_request(defaults, strlen(defaults), &req, &err));
+    TEST_ASSERT_EQUAL_UINT32(0U, req.since);
+    TEST_ASSERT_EQUAL_UINT16(1024U, req.max);
+
+    const char *bounds = "{\"type\":\"admin\",\"id\":31,\"op\":\"logs_get\",\"since\":4294967295,\"max\":2048}";
+    TEST_ASSERT_TRUE(dks_admin_parse_request(bounds, strlen(bounds), &req, &err));
+    TEST_ASSERT_EQUAL_UINT32(UINT32_MAX, req.since);
+    TEST_ASSERT_EQUAL_UINT16(2048U, req.max);
+
+    const char *bad_max0 = "{\"type\":\"admin\",\"id\":32,\"op\":\"logs_get\",\"max\":0}";
+    TEST_ASSERT_FALSE(dks_admin_parse_request(bad_max0, strlen(bad_max0), &req, &err));
+    TEST_ASSERT_EQUAL_STRING("invalid_field", err.code);
+    TEST_ASSERT_EQUAL_STRING("max", err.field);
+
+    const char *bad_max_hi = "{\"type\":\"admin\",\"id\":33,\"op\":\"logs_get\",\"max\":2049}";
+    TEST_ASSERT_FALSE(dks_admin_parse_request(bad_max_hi, strlen(bad_max_hi), &req, &err));
+    TEST_ASSERT_EQUAL_STRING("invalid_field", err.code);
+    TEST_ASSERT_EQUAL_STRING("max", err.field);
+
+    const char *bad_since = "{\"type\":\"admin\",\"id\":34,\"op\":\"logs_get\",\"since\":-1}";
+    TEST_ASSERT_FALSE(dks_admin_parse_request(bad_since, strlen(bad_since), &req, &err));
+    TEST_ASSERT_EQUAL_STRING("invalid_field", err.code);
+    TEST_ASSERT_EQUAL_STRING("since", err.field);
+}
+
+static void test_admin_build_error_and_trimming(void)
+{
+    char out[DKS_ADMIN_MAX_BYTES + 1];
+
+    TEST_ASSERT_TRUE(dks_admin_build_error(99, "radio_command_rejected", NULL, 2, out, sizeof(out)));
+    TEST_ASSERT_NOT_NULL(strstr(out, "\"type\":\"admin_result\""));
+    TEST_ASSERT_NOT_NULL(strstr(out, "\"id\":99"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "\"ok\":false"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "\"error\":\"radio_command_rejected\""));
+    TEST_ASSERT_NOT_NULL(strstr(out, "\"index\":2"));
+    TEST_ASSERT_NULL(strstr(out, "\"field\""));
+
+    /* Trimming "text" field to <= 4096 bytes */
+    char huge_text[5001];
+    memset(huge_text, 'A', 5000);
+    huge_text[5000] = '\0';
+    cJSON *log_res = cJSON_CreateObject();
+    cJSON_AddStringToObject(log_res, "type", "admin_result");
+    cJSON_AddNumberToObject(log_res, "id", 100);
+    cJSON_AddBoolToObject(log_res, "ok", 1);
+    cJSON_AddStringToObject(log_res, "text", huge_text);
+
+    TEST_ASSERT_TRUE(dks_admin_serialize_trimmed(log_res, out, sizeof(out)));
+    TEST_ASSERT_LESS_OR_EQUAL_UINT(DKS_ADMIN_MAX_BYTES, strlen(out));
+    cJSON *parsed = cJSON_Parse(out);
+    TEST_ASSERT_NOT_NULL(parsed);
+    const cJSON *t = cJSON_GetObjectItemCaseSensitive(parsed, "text");
+    TEST_ASSERT_TRUE(cJSON_IsString(t));
+    TEST_ASSERT_GREATER_THAN_UINT(3900U, strlen(t->valuestring));
+    cJSON_Delete(parsed);
+    cJSON_Delete(log_res);
+
+    /* Trimming "results"[*]."reply" strings to <= 4096 bytes */
+    char huge_reply[1201];
+    memset(huge_reply, 'R', 1200);
+    huge_reply[1200] = '\0';
+    cJSON *radio_res = cJSON_CreateObject();
+    cJSON_AddStringToObject(radio_res, "type", "admin_result");
+    cJSON_AddNumberToObject(radio_res, "id", 101);
+    cJSON_AddBoolToObject(radio_res, "ok", 1);
+    cJSON *arr = cJSON_AddArrayToObject(radio_res, "results");
+    for (int i = 0; i < 6; i++) {
+        cJSON *item = cJSON_CreateObject();
+        cJSON_AddStringToObject(item, "command", "AT+VER");
+        cJSON_AddStringToObject(item, "reply", huge_reply);
+        cJSON_AddBoolToObject(item, "ok", 1);
+        cJSON_AddItemToArray(arr, item);
+    }
+
+    TEST_ASSERT_TRUE(dks_admin_serialize_trimmed(radio_res, out, sizeof(out)));
+    TEST_ASSERT_LESS_OR_EQUAL_UINT(DKS_ADMIN_MAX_BYTES, strlen(out));
+    parsed = cJSON_Parse(out);
+    TEST_ASSERT_NOT_NULL(parsed);
+    cJSON_Delete(parsed);
+    cJSON_Delete(radio_res);
+}
+
+void register_admin_req_tests(void)
+{
+    RUN_TEST(test_admin_envelope_and_unknown_op);
+    RUN_TEST(test_admin_4096_byte_request_accepted);
+    RUN_TEST(test_admin_config_set_validation);
+    RUN_TEST(test_admin_radio_at_validation_and_budget);
+    RUN_TEST(test_admin_logs_get_bounds);
+    RUN_TEST(test_admin_build_error_and_trimming);
+}

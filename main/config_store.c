@@ -4,8 +4,10 @@
 #include <string.h>
 #include "sdkconfig.h"
 #include "dks_cfg_validate.h"
+#include "dks_trial.h"
 #include "dks_url_host.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "nvs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -13,7 +15,24 @@
 static const char *TAG = "config_store";
 
 static bridge_config_t s_cfg;
+static dks_trial_state_t s_trial_state;
 static SemaphoreHandle_t s_cfg_mutex = NULL;
+static bool s_commit_retry_pending = false;
+
+#define CONFIG_PREV_NET_VERSION 1
+
+typedef struct {
+    uint8_t version;
+    char hostname[33];
+    bool eth_use_static;
+    char eth_ip[16];
+    char eth_netmask[16];
+    char eth_gateway[16];
+    char eth_dns[16];
+    char server_url[CONFIG_SERVER_URL_MAX];
+} config_prev_net_t;
+
+static esp_err_t clear_trial_keys(nvs_handle_t h);
 
 static void ensure_mutex(void)
 {
@@ -129,7 +148,41 @@ esp_err_t config_store_load(void)
         loaded.linked = (u8v != 0);
     }
 
+    uint8_t trial_u8 = 0;
+    if (nvs_get_u8(h, "trial", &trial_u8) != ESP_OK) {
+        trial_u8 = 0;
+    }
+    uint8_t last_chg_u8 = 0;
+    if (nvs_get_u8(h, "last_chg", &last_chg_u8) != ESP_OK ||
+        last_chg_u8 > (uint8_t)DKS_TRIAL_CHG_REVERTED) {
+        last_chg_u8 = (uint8_t)DKS_TRIAL_CHG_NONE;
+    }
+    bool trial_active = (trial_u8 != 0);
+    bool clear_bad_trial_nvs = false;
+    if (trial_active) {
+        config_prev_net_t prev;
+        memset(&prev, 0, sizeof(prev));
+        size_t blob_sz = sizeof(prev);
+        esp_err_t berr = nvs_get_blob(h, "prev_net", &prev, &blob_sz);
+        if (berr != ESP_OK || blob_sz != sizeof(config_prev_net_t) ||
+            prev.version != CONFIG_PREV_NET_VERSION) {
+            ESP_LOGW(TAG, "Trial flag set without valid prev_net blob; clearing trial");
+            trial_active = false;
+            clear_bad_trial_nvs = true;
+        }
+    }
+
     nvs_close(h);
+
+    if (clear_bad_trial_nvs) {
+        nvs_handle_t h_rw;
+        if (nvs_open(CONFIG_NVS_NAMESPACE, NVS_READWRITE, &h_rw) == ESP_OK) {
+            if (clear_trial_keys(h_rw) == ESP_OK) {
+                (void)nvs_commit(h_rw);
+            }
+            nvs_close(h_rw);
+        }
+    }
 
     if (loaded.server_url[0] == '\0') {
         strncpy(loaded.server_url, CONFIG_DKS_DEFAULT_SERVER_URL, sizeof(loaded.server_url) - 1);
@@ -143,6 +196,13 @@ esp_err_t config_store_load(void)
 
     xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
     s_cfg = loaded;
+    s_trial_state.active = trial_active;
+    s_trial_state.last_change = (dks_trial_last_change_t)last_chg_u8;
+    s_trial_state.armed_uptime_s = 0;
+    if (s_trial_state.active) {
+        int64_t up_s = esp_timer_get_time() / 1000000LL;
+        dks_trial_on_boot(&s_trial_state, up_s);
+    }
     xSemaphoreGive(s_cfg_mutex);
 
     ESP_LOGI(TAG, "Config loaded: host=%s server=%s baud=%u %u%c%u configured=%d linked=%d",
@@ -157,7 +217,42 @@ esp_err_t config_store_load(void)
     return ESP_OK;
 }
 
-static esp_err_t save_to_nvs_locked(const bridge_config_t *cfg)
+static esp_err_t write_cfg_keys(nvs_handle_t h, const bridge_config_t *cfg)
+{
+    esp_err_t err;
+    if ((err = nvs_set_str(h, "wifi_ssid", cfg->wifi_ssid)) != ESP_OK ||
+        (err = nvs_set_str(h, "wifi_pass", cfg->wifi_pass)) != ESP_OK ||
+        (err = nvs_set_str(h, "hostname", cfg->hostname)) != ESP_OK ||
+        (err = nvs_set_u8(h, "eth_static", cfg->eth_use_static ? 1 : 0)) != ESP_OK ||
+        (err = nvs_set_str(h, "eth_ip", cfg->eth_ip)) != ESP_OK ||
+        (err = nvs_set_str(h, "eth_mask", cfg->eth_netmask)) != ESP_OK ||
+        (err = nvs_set_str(h, "eth_gw", cfg->eth_gateway)) != ESP_OK ||
+        (err = nvs_set_str(h, "eth_dns", cfg->eth_dns)) != ESP_OK ||
+        (err = nvs_set_str(h, "server_url", cfg->server_url)) != ESP_OK ||
+        (err = nvs_set_u8(h, "data_bits", cfg->data_bits)) != ESP_OK ||
+        (err = nvs_set_u8(h, "parity", cfg->parity)) != ESP_OK ||
+        (err = nvs_set_u8(h, "stop_bits", cfg->stop_bits)) != ESP_OK ||
+        (err = nvs_set_u8(h, "configured", cfg->configured ? 1 : 0)) != ESP_OK ||
+        (err = nvs_set_u8(h, "linked", cfg->linked ? 1 : 0)) != ESP_OK) {
+        return err;
+    }
+    return ESP_OK;
+}
+
+static esp_err_t clear_trial_keys(nvs_handle_t h)
+{
+    esp_err_t err = nvs_set_u8(h, "trial", 0);
+    if (err != ESP_OK) {
+        return err;
+    }
+    esp_err_t erase_err = nvs_erase_key(h, "prev_net");
+    if (erase_err != ESP_OK && erase_err != ESP_ERR_NVS_NOT_FOUND) {
+        return erase_err;
+    }
+    return ESP_OK;
+}
+
+static esp_err_t save_to_nvs_locked(const bridge_config_t *cfg, bool clear_trial)
 {
     if (!cfg) {
         return ESP_ERR_INVALID_ARG;
@@ -177,21 +272,14 @@ static esp_err_t save_to_nvs_locked(const bridge_config_t *cfg)
         return err;
     }
 
-    if ((err = nvs_set_str(h, "wifi_ssid", cfg->wifi_ssid)) != ESP_OK ||
-        (err = nvs_set_str(h, "wifi_pass", cfg->wifi_pass)) != ESP_OK ||
-        (err = nvs_set_str(h, "hostname", cfg->hostname)) != ESP_OK ||
-        (err = nvs_set_u8(h, "eth_static", cfg->eth_use_static ? 1 : 0)) != ESP_OK ||
-        (err = nvs_set_str(h, "eth_ip", cfg->eth_ip)) != ESP_OK ||
-        (err = nvs_set_str(h, "eth_mask", cfg->eth_netmask)) != ESP_OK ||
-        (err = nvs_set_str(h, "eth_gw", cfg->eth_gateway)) != ESP_OK ||
-        (err = nvs_set_str(h, "eth_dns", cfg->eth_dns)) != ESP_OK ||
-        (err = nvs_set_str(h, "server_url", cfg->server_url)) != ESP_OK ||
-        (err = nvs_set_u8(h, "data_bits", cfg->data_bits)) != ESP_OK ||
-        (err = nvs_set_u8(h, "parity", cfg->parity)) != ESP_OK ||
-        (err = nvs_set_u8(h, "stop_bits", cfg->stop_bits)) != ESP_OK ||
-        (err = nvs_set_u8(h, "configured", cfg->configured ? 1 : 0)) != ESP_OK ||
-        (err = nvs_set_u8(h, "linked", cfg->linked ? 1 : 0)) != ESP_OK ||
-        (err = nvs_commit(h)) != ESP_OK) {
+    err = write_cfg_keys(h, cfg);
+    if (err == ESP_OK && clear_trial) {
+        err = clear_trial_keys(h);
+    }
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed saving config to NVS: %s", esp_err_to_name(err));
         nvs_close(h);
         return err;
@@ -209,9 +297,11 @@ esp_err_t config_store_save(const bridge_config_t *cfg)
     }
 
     xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
-    esp_err_t err = save_to_nvs_locked(cfg);
+    esp_err_t err = save_to_nvs_locked(cfg, true);
     if (err == ESP_OK) {
         s_cfg = *cfg;
+        dks_trial_clear_local(&s_trial_state);
+        s_commit_retry_pending = false;
     }
     xSemaphoreGive(s_cfg_mutex);
 
@@ -235,9 +325,11 @@ esp_err_t config_store_update(config_store_mutator_t fn, void *ctx)
     esp_err_t err = fn(&next, ctx);
     if (err == ESP_OK) {
         next.linked = orig_linked;
-        err = save_to_nvs_locked(&next);
+        err = save_to_nvs_locked(&next, true);
         if (err == ESP_OK) {
             s_cfg = next;
+            dks_trial_clear_local(&s_trial_state);
+            s_commit_retry_pending = false;
         }
     }
     xSemaphoreGive(s_cfg_mutex);
@@ -255,7 +347,7 @@ esp_err_t config_store_set_linked(bool linked)
     xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
     bridge_config_t next = s_cfg;
     next.linked = linked;
-    esp_err_t err = save_to_nvs_locked(&next);
+    esp_err_t err = save_to_nvs_locked(&next, false);
     if (err == ESP_OK) {
         s_cfg = next;
     }
@@ -283,6 +375,9 @@ esp_err_t config_store_reset(void)
 
     xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
     config_store_defaults(&s_cfg);
+    memset(&s_trial_state, 0, sizeof(s_trial_state));
+    s_trial_state.last_change = DKS_TRIAL_CHG_NONE;
+    s_commit_retry_pending = false;
     xSemaphoreGive(s_cfg_mutex);
 
     ESP_LOGW(TAG, "Config reset to factory defaults (device identity preserved)");
@@ -327,4 +422,231 @@ esp_err_t config_store_set_clk_floor(int64_t epoch_s)
     }
     nvs_close(h);
     return err;
+}
+
+esp_err_t config_store_begin_trial(const bridge_config_t *new_cfg)
+{
+    ensure_mutex();
+    if (!new_cfg) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (new_cfg->server_url[0] != '\0' && !config_store_is_host_allowed(new_cfg->server_url)) {
+        ESP_LOGW(TAG, "Rejected disallowed server_url host in trial");
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!config_store_validate(new_cfg)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
+    if (s_trial_state.active) {
+        xSemaphoreGive(s_cfg_mutex);
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    config_prev_net_t prev;
+    memset(&prev, 0, sizeof(prev));
+    prev.version = CONFIG_PREV_NET_VERSION;
+    memcpy(prev.hostname, s_cfg.hostname, sizeof(prev.hostname));
+    prev.eth_use_static = s_cfg.eth_use_static;
+    memcpy(prev.eth_ip, s_cfg.eth_ip, sizeof(prev.eth_ip));
+    memcpy(prev.eth_netmask, s_cfg.eth_netmask, sizeof(prev.eth_netmask));
+    memcpy(prev.eth_gateway, s_cfg.eth_gateway, sizeof(prev.eth_gateway));
+    memcpy(prev.eth_dns, s_cfg.eth_dns, sizeof(prev.eth_dns));
+    memcpy(prev.server_url, s_cfg.server_url, sizeof(prev.server_url));
+
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(CONFIG_NVS_NAMESPACE, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        xSemaphoreGive(s_cfg_mutex);
+        return err;
+    }
+
+    if ((err = nvs_set_blob(h, "prev_net", &prev, sizeof(prev))) == ESP_OK &&
+        (err = nvs_set_u8(h, "trial", 1)) == ESP_OK &&
+        (err = write_cfg_keys(h, new_cfg)) == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed persisting trial config: %s; restoring previous NVS keys", esp_err_to_name(err));
+        (void)write_cfg_keys(h, &s_cfg);
+        (void)clear_trial_keys(h);
+        (void)nvs_commit(h);
+    }
+    nvs_close(h);
+
+    if (err == ESP_OK) {
+        s_cfg = *new_cfg;
+        s_commit_retry_pending = false;
+        dks_trial_begin(&s_trial_state);
+        s_trial_state.armed_uptime_s = esp_timer_get_time() / 1000000LL;
+        ESP_LOGI(TAG, "Trial config persisted (300s auto-revert armed)");
+    }
+
+    xSemaphoreGive(s_cfg_mutex);
+    return err;
+}
+
+bool config_store_is_trial_active(void)
+{
+    ensure_mutex();
+    xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
+    bool active = s_trial_state.active;
+    xSemaphoreGive(s_cfg_mutex);
+    return active;
+}
+
+bool config_store_should_revert_trial(void)
+{
+    ensure_mutex();
+    int64_t up_s = esp_timer_get_time() / 1000000LL;
+    xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
+    bool should = dks_trial_should_revert(&s_trial_state, up_s);
+    xSemaphoreGive(s_cfg_mutex);
+    return should;
+}
+
+esp_err_t config_store_commit_trial(void)
+{
+    ensure_mutex();
+    xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
+    if (!s_trial_state.active) {
+        s_commit_retry_pending = false;
+        xSemaphoreGive(s_cfg_mutex);
+        return ESP_OK;
+    }
+
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(CONFIG_NVS_NAMESPACE, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        s_commit_retry_pending = true;
+        xSemaphoreGive(s_cfg_mutex);
+        return err;
+    }
+
+    err = clear_trial_keys(h);
+    if (err == ESP_OK) {
+        err = nvs_set_u8(h, "last_chg", (uint8_t)DKS_TRIAL_CHG_COMMITTED);
+    }
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    nvs_close(h);
+
+    if (err == ESP_OK) {
+        s_commit_retry_pending = false;
+        (void)dks_trial_on_welcome(&s_trial_state);
+        ESP_LOGI(TAG, "Trial config committed on welcome");
+    } else {
+        s_commit_retry_pending = true;
+        ESP_LOGE(TAG, "Failed committing trial config: %s", esp_err_to_name(err));
+    }
+
+    xSemaphoreGive(s_cfg_mutex);
+    return err;
+}
+
+void config_store_poll_commit_retry(void)
+{
+    ensure_mutex();
+    xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
+    bool retry = s_commit_retry_pending && s_trial_state.active;
+    xSemaphoreGive(s_cfg_mutex);
+    if (retry) {
+        (void)config_store_commit_trial();
+    }
+}
+
+static esp_err_t revert_trial_locked(void)
+{
+    if (!s_trial_state.active) {
+        s_commit_retry_pending = false;
+        return ESP_OK;
+    }
+
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(CONFIG_NVS_NAMESPACE, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    config_prev_net_t prev;
+    memset(&prev, 0, sizeof(prev));
+    size_t sz = sizeof(prev);
+    err = nvs_get_blob(h, "prev_net", &prev, &sz);
+    if (err != ESP_OK || sz != sizeof(prev) || prev.version != CONFIG_PREV_NET_VERSION) {
+        ESP_LOGE(TAG, "Failed reading valid prev_net blob for trial revert: %s", esp_err_to_name(err));
+        nvs_close(h);
+        return (err != ESP_OK) ? err : ESP_ERR_INVALID_SIZE;
+    }
+
+    bridge_config_t reverted = s_cfg;
+    memcpy(reverted.hostname, prev.hostname, sizeof(reverted.hostname));
+    reverted.hostname[sizeof(reverted.hostname) - 1] = '\0';
+    reverted.eth_use_static = prev.eth_use_static;
+    memcpy(reverted.eth_ip, prev.eth_ip, sizeof(reverted.eth_ip));
+    reverted.eth_ip[sizeof(reverted.eth_ip) - 1] = '\0';
+    memcpy(reverted.eth_netmask, prev.eth_netmask, sizeof(reverted.eth_netmask));
+    reverted.eth_netmask[sizeof(reverted.eth_netmask) - 1] = '\0';
+    memcpy(reverted.eth_gateway, prev.eth_gateway, sizeof(reverted.eth_gateway));
+    reverted.eth_gateway[sizeof(reverted.eth_gateway) - 1] = '\0';
+    memcpy(reverted.eth_dns, prev.eth_dns, sizeof(reverted.eth_dns));
+    reverted.eth_dns[sizeof(reverted.eth_dns) - 1] = '\0';
+    memcpy(reverted.server_url, prev.server_url, sizeof(reverted.server_url));
+    reverted.server_url[sizeof(reverted.server_url) - 1] = '\0';
+
+    if ((err = write_cfg_keys(h, &reverted)) == ESP_OK &&
+        (err = clear_trial_keys(h)) == ESP_OK &&
+        (err = nvs_set_u8(h, "last_chg", (uint8_t)DKS_TRIAL_CHG_REVERTED)) == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    nvs_close(h);
+
+    if (err == ESP_OK) {
+        s_cfg = reverted;
+        s_commit_retry_pending = false;
+        (void)dks_trial_on_revert(&s_trial_state);
+        ESP_LOGW(TAG, "Trial config reverted to previous network/server settings");
+    } else {
+        ESP_LOGE(TAG, "Failed reverting trial config: %s", esp_err_to_name(err));
+    }
+
+    return err;
+}
+
+esp_err_t config_store_revert_trial(void)
+{
+    ensure_mutex();
+    xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
+    esp_err_t err = revert_trial_locked();
+    xSemaphoreGive(s_cfg_mutex);
+    return err;
+}
+
+esp_err_t config_store_revert_trial_if_due(int64_t uptime_s, bool *out_reverted)
+{
+    if (out_reverted) {
+        *out_reverted = false;
+    }
+    ensure_mutex();
+    xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
+    if (!dks_trial_should_revert(&s_trial_state, uptime_s)) {
+        xSemaphoreGive(s_cfg_mutex);
+        return ESP_OK;
+    }
+    esp_err_t err = revert_trial_locked();
+    if (err == ESP_OK && out_reverted) {
+        *out_reverted = true;
+    }
+    xSemaphoreGive(s_cfg_mutex);
+    return err;
+}
+
+const char *config_store_get_last_change_str(void)
+{
+    ensure_mutex();
+    xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
+    dks_trial_last_change_t chg = s_trial_state.last_change;
+    xSemaphoreGive(s_cfg_mutex);
+    return dks_trial_last_change_str(chg);
 }

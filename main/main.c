@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "sdkconfig.h"
+#include "admin.h"
 #include "bridge_proto.h"
 #include "clock_trust.h"
 #include "config_store.h"
@@ -323,6 +324,15 @@ static void supervisor_task(void *arg)
                 diag_poll_pending_erase();
             }
 
+            config_store_poll_commit_retry();
+
+            bool reverted = false;
+            if (config_store_revert_trial_if_due(esp_timer_get_time() / 1000000LL, &reverted) == ESP_OK &&
+                reverted) {
+                ESP_LOGW(TAG, "Trial period (300s) expired without welcome; reverted config and restarting");
+                (void)dks_restart(DKS_RESTART_REASON_TRIAL_REVERT, DKS_RESTART_TIMER);
+            }
+
             bridge_config_t cfg;
             eth_status_t eth;
             ws_bridge_status_t ws;
@@ -431,6 +441,7 @@ void app_main(void)
     radio_txn_init();
     ESP_ERROR_CHECK(usb_serial_host_init(&cfg));
     clock_trust_boot();
+    ESP_ERROR_CHECK(admin_init());
     ESP_ERROR_CHECK(ws_bridge_init(&cfg));
     ESP_ERROR_CHECK(prov_mgr_init());
     ESP_ERROR_CHECK(console_init());

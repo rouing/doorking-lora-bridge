@@ -136,6 +136,7 @@ size_t diag_stack_report(diag_task_hwm_t *out, size_t max_entries)
         "ws_serial_writer",
         "ws_serial_reader",
         "ws_text_tx",
+        "dks_admin",
         "console",
         "prov_mgr",
         "usb_cdc_mgr",

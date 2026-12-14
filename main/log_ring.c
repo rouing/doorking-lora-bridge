@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
+#include "dks_log_page.h"
 #include "driver/uart.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -12,9 +13,8 @@
 
 #define LOG_LINE_BUF_SIZE 512
 
-static char *s_buf = NULL;
-static size_t s_head = 0;
-static size_t s_count = 0;
+static uint8_t *s_buf = NULL;
+static dks_log_ring_t s_ring = {0};
 static SemaphoreHandle_t s_mutex = NULL;
 static SemaphoreHandle_t s_out_mutex = NULL;
 static vprintf_like_t s_orig_vprintf = NULL;
@@ -29,30 +29,7 @@ static void ring_append_locked(const char *data, size_t len)
     if (!s_buf || !data || len == 0) {
         return;
     }
-
-    if (len >= LOG_RING_SIZE) {
-        memcpy(s_buf, data + (len - LOG_RING_SIZE), LOG_RING_SIZE);
-        s_head = 0;
-        s_count = LOG_RING_SIZE;
-        return;
-    }
-
-    size_t first = LOG_RING_SIZE - s_head;
-    if (first > len) {
-        first = len;
-    }
-    memcpy(s_buf + s_head, data, first);
-
-    size_t second = len - first;
-    if (second > 0) {
-        memcpy(s_buf, data + first, second);
-    }
-
-    s_head = (s_head + len) % LOG_RING_SIZE;
-    s_count += len;
-    if (s_count > LOG_RING_SIZE) {
-        s_count = LOG_RING_SIZE;
-    }
+    dks_log_ring_append(&s_ring, (const uint8_t *)data, len);
 }
 
 static int log_ring_vprintf(const char *fmt, va_list args)
@@ -126,9 +103,9 @@ esp_err_t log_ring_init(void)
         return ESP_ERR_NO_MEM;
     }
 
-    s_buf = (char *)heap_caps_malloc(LOG_RING_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    s_buf = (uint8_t *)heap_caps_malloc(LOG_RING_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!s_buf) {
-        s_buf = (char *)heap_caps_malloc(LOG_RING_SIZE, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        s_buf = (uint8_t *)heap_caps_malloc(LOG_RING_SIZE, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     }
     if (!s_buf) {
         vSemaphoreDelete(s_mutex);
@@ -138,8 +115,7 @@ esp_err_t log_ring_init(void)
         return ESP_ERR_NO_MEM;
     }
 
-    s_head = 0;
-    s_count = 0;
+    dks_log_ring_init(&s_ring, s_buf, LOG_RING_SIZE);
     s_orig_vprintf = esp_log_set_vprintf(log_ring_vprintf);
     return ESP_OK;
 }
@@ -156,22 +132,24 @@ size_t log_ring_read(char *out, size_t max_len)
 
     size_t copied = 0;
     if (xSemaphoreTake(s_mutex, portMAX_DELAY) == pdTRUE) {
-        if (s_count > 0 && max_len > 1) {
+        if (s_ring.len > 0 && max_len > 1) {
             size_t max_bytes = max_len - 1;
-            size_t oldest = (s_head + LOG_RING_SIZE - s_count) % LOG_RING_SIZE;
-            size_t skip = (s_count > max_bytes) ? (s_count - max_bytes) : 0;
-            size_t to_copy = s_count - skip;
-            size_t start = (oldest + skip) % LOG_RING_SIZE;
+            size_t oldest = (s_ring.head >= s_ring.len)
+                                ? (s_ring.head - s_ring.len)
+                                : (s_ring.cap - (s_ring.len - s_ring.head));
+            size_t skip = (s_ring.len > max_bytes) ? (s_ring.len - max_bytes) : 0;
+            size_t to_copy = s_ring.len - skip;
+            size_t start = (oldest + skip) % s_ring.cap;
 
-            size_t first = LOG_RING_SIZE - start;
+            size_t first = s_ring.cap - start;
             if (first > to_copy) {
                 first = to_copy;
             }
-            memcpy(out, s_buf + start, first);
+            memcpy(out, s_ring.buf + start, first);
 
             size_t second = to_copy - first;
             if (second > 0) {
-                memcpy(out + first, s_buf, second);
+                memcpy(out + first, s_ring.buf, second);
             }
             copied = to_copy;
         }
@@ -183,14 +161,51 @@ size_t log_ring_read(char *out, size_t max_len)
     return copied;
 }
 
+size_t log_ring_read_since(uint32_t since, char *out, size_t max_bytes, uint32_t *out_next, bool *out_lost)
+{
+    if (!out) {
+        if (out_next) {
+            *out_next = 0;
+        }
+        if (out_lost) {
+            *out_lost = false;
+        }
+        return 0;
+    }
+    if (!s_buf || !s_mutex) {
+        out[0] = '\0';
+        if (out_next) {
+            *out_next = 0;
+        }
+        if (out_lost) {
+            *out_lost = false;
+        }
+        return 0;
+    }
+
+    size_t copied = 0;
+    if (xSemaphoreTake(s_mutex, portMAX_DELAY) == pdTRUE) {
+        copied = dks_log_ring_read_since(&s_ring, since, out, max_bytes, out_next, out_lost);
+        xSemaphoreGive(s_mutex);
+    } else {
+        out[0] = '\0';
+        if (out_next) {
+            *out_next = 0;
+        }
+        if (out_lost) {
+            *out_lost = false;
+        }
+    }
+    return copied;
+}
+
 void log_ring_clear(void)
 {
     if (!s_buf || !s_mutex) {
         return;
     }
     if (xSemaphoreTake(s_mutex, portMAX_DELAY) == pdTRUE) {
-        s_head = 0;
-        s_count = 0;
+        dks_log_ring_init(&s_ring, s_buf, LOG_RING_SIZE);
         xSemaphoreGive(s_mutex);
     }
 }

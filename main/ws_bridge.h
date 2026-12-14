@@ -47,6 +47,7 @@ const char *ws_bridge_server_state_str(bridge_server_state_t state);
 const char *ws_bridge_get_server_stage(void);
 const char *ws_bridge_get_server_state(void);
 bool ws_bridge_is_mandated_wait(void);
+esp_err_t ws_bridge_send_admin_result(const char *json, size_t len);
 
 /* RTC_NOINIT_ATTR persisted backoff & button state (AD-23) */
 void ws_bridge_flush_rtc_state(void);

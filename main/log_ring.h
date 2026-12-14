@@ -13,6 +13,7 @@ extern "C" {
 
 esp_err_t log_ring_init(void);
 size_t log_ring_read(char *out, size_t max_len);
+size_t log_ring_read_since(uint32_t since, char *out, size_t max_bytes, uint32_t *out_next, bool *out_lost);
 void log_ring_clear(void);
 uint32_t log_ring_get_dropped_count(void);
 

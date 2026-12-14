@@ -23,6 +23,9 @@ idf_component_register(
         "src/radio_state.c"
         "src/console_parse.c"
         "src/clock_floor.c"
+        "src/admin_req.c"
+        "src/trial.c"
+        "src/log_page.c"
     INCLUDE_DIRS "include"
 )
 

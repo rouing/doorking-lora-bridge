@@ -21,6 +21,8 @@ static const char *TAG = "clock_trust";
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static dks_clock_state_t s_state = {0};
 static int64_t s_last_leaf_not_after = 0;
+static int64_t s_last_server_time_at = 0;
+static bool s_floor_set = false;
 
 static int dks_crt_verify_cb(void *buf, mbedtls_x509_crt *crt, int depth, uint32_t *flags)
 {
@@ -72,6 +74,8 @@ void clock_trust_boot(void)
         .last_floor_write_uptime_s = 0,
     };
     s_last_leaf_not_after = 0;
+    s_last_server_time_at = 0;
+    s_floor_set = (saved > 0);
     portEXIT_CRITICAL(&s_lock);
 
     int64_t boot_s = dks_clock_at_boot((int64_t)DKS_BUILD_EPOCH, saved);
@@ -139,6 +143,9 @@ bool clock_trust_on_welcome(int64_t server_time_s)
     if (act.write_floor) {
         esp_err_t err = config_store_set_clk_floor(act.new_floor_s);
         if (err == ESP_OK) {
+            portENTER_CRITICAL(&s_lock);
+            s_floor_set = (s_state.saved_floor > 0);
+            portEXIT_CRITICAL(&s_lock);
             ESP_LOGI(TAG, "Clock floor persisted: %" PRId64, act.new_floor_s);
         } else {
             ESP_LOGW(TAG, "Failed persisting clock floor: %s", esp_err_to_name(err));
@@ -146,8 +153,15 @@ bool clock_trust_on_welcome(int64_t server_time_s)
             s_state.saved_floor = prev.saved_floor;
             s_state.floor_written = prev.floor_written;
             s_state.last_floor_write_uptime_s = prev.last_floor_write_uptime_s;
+            s_floor_set = (prev.saved_floor > 0);
             portEXIT_CRITICAL(&s_lock);
         }
+    }
+
+    if (server_time_s > 0) {
+        portENTER_CRITICAL(&s_lock);
+        s_last_server_time_at = server_time_s;
+        portEXIT_CRITICAL(&s_lock);
     }
 
     return synced;
@@ -157,5 +171,17 @@ void clock_trust_on_disconnect(void)
 {
     portENTER_CRITICAL(&s_lock);
     s_last_leaf_not_after = 0;
+    portEXIT_CRITICAL(&s_lock);
+}
+
+void clock_trust_get_status(bool *floor_set, int64_t *last_server_time_at)
+{
+    portENTER_CRITICAL(&s_lock);
+    if (floor_set != NULL) {
+        *floor_set = s_floor_set;
+    }
+    if (last_server_time_at != NULL) {
+        *last_server_time_at = s_last_server_time_at;
+    }
     portEXIT_CRITICAL(&s_lock);
 }

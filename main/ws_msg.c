@@ -8,7 +8,9 @@
 #include <sys/time.h>
 #include <time.h>
 #include "bridge_proto.h"
+#include "admin.h"
 #include "clock_trust.h"
+#include "dks_admin_req.h"
 #include "dks_at_profile.h"
 #include "dks_clock_floor.h"
 #include "dks_proto_msg.h"
@@ -257,6 +259,50 @@ void ws_msg_on_connected(void)
     s_pending_st_str[0] = '\0';
 }
 
+void ws_bridge_append_features(cJSON *features)
+{
+    if (!cJSON_IsArray(features)) {
+        return;
+    }
+    cJSON_AddItemToArray(features, cJSON_CreateString("local_setup_page"));
+    if (dks_at_profile_validate(dks_at_profile_default())) {
+        cJSON_AddItemToArray(features, cJSON_CreateString("radio_at"));
+    }
+    cJSON_AddItemToArray(features, cJSON_CreateString("admin"));
+}
+
+void ws_bridge_populate_features(cJSON *features)
+{
+    if (!cJSON_IsArray(features)) {
+        return;
+    }
+#ifdef CONFIG_DKS_ENABLE_WIRELESS
+    cJSON_AddItemToArray(features, cJSON_CreateString("wifi"));
+    cJSON_AddItemToArray(features, cJSON_CreateString("ble"));
+#endif
+    if (strcmp(device_identity_get_key_source(), "ecdsa_efuse") == 0) {
+        cJSON_AddItemToArray(features, cJSON_CreateString("hw_ecdsa"));
+    }
+#if CONFIG_DKS_EXT_LED_GPIO >= 0
+    cJSON_AddItemToArray(features, cJSON_CreateString("identify_led"));
+#endif
+#if CONFIG_DKS_EXT_BTN_GPIO >= 0
+    cJSON_AddItemToArray(features, cJSON_CreateString("boot_button"));
+#endif
+    ws_bridge_append_features(features);
+}
+
+esp_err_t ws_bridge_send_admin_result(const char *json, size_t len)
+{
+    if (!json || len == 0 || len > DKS_ADMIN_MAX_BYTES) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!ws_msg_enqueue_text(DKS_TEXT_PRIO_3_ADMIN_RESULT, json, len)) {
+        return ESP_ERR_NO_MEM;
+    }
+    return ESP_OK;
+}
+
 void send_hello_msg(void)
 {
     usb_host_status_t usb;
@@ -297,12 +343,7 @@ void send_hello_msg(void)
     cJSON *root = dks_proto_build_hello(&params);
     if (root) {
         cJSON *features = cJSON_GetObjectItemCaseSensitive(root, "features");
-        if (cJSON_IsArray(features)) {
-            cJSON_AddItemToArray(features, cJSON_CreateString("local_setup_page"));
-            if (dks_at_profile_validate(dks_at_profile_default())) {
-                cJSON_AddItemToArray(features, cJSON_CreateString("radio_at"));
-            }
-        }
+        ws_bridge_append_features(features);
         (void)ws_msg_enqueue_cjson(DKS_TEXT_PRIO_1_AUTH_HELLO_ACK, root);
         cJSON_Delete(root);
     }
@@ -766,6 +807,8 @@ void handle_control_json(const char *json_str)
             s_has_pending_server_time = false;
         }
 
+        (void)config_store_commit_trial();
+
         if (has_ping_sec) {
             ESP_LOGI(TAG, "Received welcome; bridge authenticated (state=%s, pingSec=%" PRIu32 ")",
                      ws_bridge_server_state_str(cur_state), ping_sec);
@@ -893,6 +936,12 @@ void handle_control_json(const char *json_str)
                 ESP_LOGI(TAG, "Session close requested (draining TX buffer before ack)");
             }
         }
+    } else if (strcmp(msg_type, "admin") == 0) {
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        bool is_registered = (s_server_state == BRIDGE_SERVER_STATE_UNASSIGNED ||
+                              s_server_state == BRIDGE_SERVER_STATE_ASSIGNED);
+        xSemaphoreGive(s_state_mutex);
+        (void)admin_submit(json_str, strlen(json_str), is_registered);
     } else {
         ESP_LOGD(TAG, "Ignoring unknown control message type: %s", msg_type);
     }

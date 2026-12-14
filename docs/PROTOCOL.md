@@ -1,6 +1,6 @@
 # DoorKing RS-232 USB Bridge Wire Protocol (`docs/PROTOCOL.md`)
 
-This document specifies the device-side WebSocket wire contract (**DC-1 through DC-21** and **DC-27**) between the ESP32-P4 bridge firmware (`p4-eth` and `p4-wifi6`) and the DoorKing server (`/api/bridge/v1`), the local **Provisioning Contract (PC-1 through PC-15 and PC-21)**, the **Serial Console Contract (CC-1 through CC-9, CC-13, and CC-14)**, and **Radio Command Transactions (RCT) & `RC-9` AT Grammar**.
+This document specifies the device-side WebSocket wire contract (**DC-1 through DC-21** and **DC-27**) between the ESP32-P4 bridge firmware (`p4-eth` and `p4-wifi6`) and the DoorKing server (`/api/bridge/v1`), the local **Provisioning Contract (PC-1 through PC-15 and PC-21)**, the **Serial Console Contract (CC-1 through CC-9, CC-13, and CC-14)**, **Radio Command Transactions (RCT) & `RC-9` AT Grammar**, and the **Remote Administration Contract (RC-1 through RC-14)**.
 
 ---
 
@@ -272,9 +272,9 @@ If `+++\r\n` is forwarded during a board session, the bridge reports `radio_comm
 - After `welcome` (`clock_trust_on_welcome()`, `components/dks_core/src/clock_floor.c`), `serverTime` advances the clock to `min(serverTime, now + 7 days, leaf_not_after - 1 day)` only when later than `now` and at most once per 24 hours of uptime, and writes `clk_floor` to NVS at most once per 24 hours of uptime (never backwards and never later than `leaf_not_after - 1 day`).
 - Console `reset-settings` (`CC-14`) and `factory-reset` erase `bridge_cfg`, clearing `clk_floor`.
 
-### `DC-21` — Remote Administration (**Wave F6 — remote admin**)
-- **Status in Wave F3:** Reserved (`"admin"` is not yet advertised in `hello.features`).
-- **Wave F6 — remote admin:** Adds server-to-device `{"type":"admin","id":"<id>","op":"<op>",...}` requests and device-to-server `{"type":"admin_result","id":"<id>","ok":<bool>,...}` responses (Section 3.9 of the implementation plan), paced through `text_pacer.c` at priority tier 3 (`DC-12`) and advertised via `"admin"` in `hello.features` (`DC-6`). Extended in Wave F10 (`local_auth_grant`, `local_user_set`, `DC-23`) and Wave F12 (`ota_start`, `ota_status`, `ota_abort`, `DC-25`, `RC-26`).
+### `DC-21` — Remote Administration (**Wave F6**, `RC-1` – `RC-14`)
+- **Envelope & pacing (`AD-19`, `AD-28`):** Server-to-device `{"type":"admin","id":<int 1..2147483647>,"op":"<op>",...}` requests and device-to-server `{"type":"admin_result","id":<same>,"ok":<bool>,...}` responses (Section 8, `RC-1`–`RC-14`). Responses pass through `text_pacer.c` at priority tier 3 (`DC-12`), and `"admin"` is advertised in `hello.features` (`DC-6`).
+- **Extensions (`RC-14`):** Extended in Wave F10 (`local_auth_grant`, `local_user_set`, `RC-22`, `RC-23`) and Wave F12 (`ota_start`, `ota_status`, `ota_abort`, `RC-24`–`RC-26`). Builds before those waves answer `unknown_op`.
 
 ---
 
@@ -804,4 +804,82 @@ Shared by UART0 console `radio at` (`CC-8`) and server `radio_at` (`RC-5`):
 | **RCT confirmed `AT+EXIT\r\n` reply** | `"ok"` | `false` | `false` |
 | **USB stick unplugged (`usb_disconnected`)** | `"ok"` (bus-powered stick power-cycles on unplug) | `false` | `false` |
 | **Console `reset-settings` or `factory-reset` (`CC-14`)** | Cleared before reboot -> boots as `"ok"` | `false` | `false` |
+
+---
+
+## 8. Remote Administration Contract (`RC-1` – `RC-14`)
+
+### `RC-1` — Envelope (`AD-19`)
+- **Server request:** `{"type":"admin","id":<int 1..2147483647>,"op":"<op>", ...fields}`.
+- **Device response (success):** `{"type":"admin_result","id":<same>,"ok":true, ...}`.
+- **Device response (failure):** `{"type":"admin_result","id":<same>,"ok":false,"error":"<RC-13 code>"[, "field":"<name>"][, "index":<int>]}`.
+
+### `RC-2` — Server State Gate
+Every `admin` op requires the authenticated server state to be `unassigned` or `assigned`; otherwise the device replies `{"ok":false,"error":"not_registered"}`.
+
+### `RC-3` — Concurrency and Session Rules (`AD-28`, `AD-38`)
+- **Single in-flight request:** Only one `admin` request may be in flight at a time, guarded by an `in_flight` flag from acceptance until `admin_result` is handed to the outgoing text pacer. A second concurrent request receives `busy` immediately.
+- **Session exclusivity:** While a board serial session is active, ops marked *No session* (`config_set`, `radio_at`, `radio_recover`, `restart`, and Wave F12 `ota_start`) are refused with `session_open`. Read-only ops (`status_get`, `config_get`, `logs_get`) continue to work during a session.
+- **RCT & restart gate:** While a console-initiated RCT holds the serial port or a restart is pending, `config_set` and `restart` receive `busy` (`AD-38`). While any RCT is running, an incoming `session open` receives `session_ack` `busy` (`DC-11`).
+
+### `RC-4` — Size and Timing Limits (`DC-10`)
+- **Frame limit:** Both `admin` requests and `admin_result` responses are capped at **4,096 bytes**; the device trims variable text fields (`logs_get.text`, `radio_at` replies) so the serialized JSON fits within 4,096 bytes.
+- **`radio_at` limits:** At most **8 commands** of at most **48 characters** each, with at most **256 bytes** of reply per command, fitting inside the **20,000 ms** RCT time budget (allowing at most six 2-second commands such as `AT+VER` and `AT+HELP` in one request).
+- **Timeouts:** The device responds within **25 s**; the server timeout is **30 s**.
+
+### `RC-5` — Operations Table
+
+| Op | Request Fields | Result (`ok: true`) | No Session | Restarts |
+|---|---|---|---|---|
+| `status_get` | — | `RC-6` fields | No | No |
+| `config_get` | — | `hostname`, `ethUseStatic`, `ethIp`, `ethNetmask`, `ethGateway`, `ethDns`, `serverUrl`, `configured` (plus `wifiSsid`, `wifiPassSet` on `p4-wifi6` only) | No | No |
+| `config_set` | Any of `hostname`, `ethUseStatic`, `ethIp`, `ethNetmask`, `ethGateway`, `ethDns`, `serverUrl` (`DC-1` form) | `{"restarting":true,"trialSeconds":300}` or `{"restarting":false}` when nothing changed | Yes | Yes |
+| `radio_at` | `{"commands":["AT+...", ...]}` | `{"entered":true,"results":[{"command","reply","ok"}],"exitConfirmed":<bool>,"radio":"ok"\|"unknown"}` | Yes | No |
+| `radio_recover` | — | `{"entered":true,"exitConfirmed":<bool>,"radio":"ok"\|"unknown"}` | Yes | No |
+| `restart` | — | `{"restarting":true}`, then restarts after `500 ms` | Yes | Yes |
+| `logs_get` | `{"since":<uint32>,"max":1..2048}` | `{"since","next","lost":<bool>,"text"}` | No | No |
+| `local_auth_grant` *(Wave F10, `RC-22`)* | `{"grantId","saltB64","verifierB64","ttlS"}` | `{"grantId","expiresInS"}` | No | No |
+| `local_user_set` *(Wave F10, `RC-23`)* | `{"username","saltB64","verifierB64","generation"}` | `{"generation","linked":true}` | No | No |
+| `ota_start` *(Wave F12, `RC-24`, `RC-26`)* | `{"releaseId","version","boardVariant","sha256","size","otaToken","pqSig"?}` | `{"accepted":true,"releaseId"}` | Yes | Yes (after verify) |
+| `ota_status` *(Wave F12, `RC-25`)* | — | `{"state","releaseId"?,"version"?,"percent","bytesWritten","totalBytes","lastResult"?}` | No | No |
+| `ota_abort` *(Wave F12, `RC-25`)* | `{"releaseId"?}` | `{"aborted":true}` | No | No |
+
+- **Failed radio ops:** An `admin_result` with `ok: false` for `radio_at` or `radio_recover` still includes `radio` (post-attempt state), `exitConfirmed` (when exit was attempted), and `results` collected up to the failure (`radio_at`). A failed AT entry returns `ok: false` with `radio_no_entry_reply`.
+
+### `RC-6` — `status_get` Fields
+- **Device & security:** `firmware`, `idf`, `boardVariant` (`"p4-eth"` \| `"p4-wifi6"`), `chipRev`, `keySource` (`"ecdsa_efuse"` \| `"nvs_sw"`), `features`, `flashEncryptionEnabled` (`bool`), `nvsEncrypted` (`bool`), `uptimeS`, `resetReason`, `crash` (`null` or `{"task","pc"}` from the core dump summary, auto-erased after first display).
+- **Memory & stacks:** `heap {"internalFree","internalMinFree","psramFree"}` and `stacks {<task>: <high-water bytes>}`.
+- **Network:** `network {"link","ethLinkUp","ipv4Mode","ipv4","gateway","dns"}` plus `wifiSsid` and `wifiRssi` on `p4-wifi6` (`CONFIG_DKS_ENABLE_WIRELESS=y`) only.
+- **Server & serial:** `server {"url","state"}` and `serial {"ready","baud":19200,"usbVid","usbPid","rxBytes","txBytes","dropped"}`.
+- **Radio, config & clock:** `radio {"state","profileVerified","lastResult"}`, `config {"configured","linked","lastChange":"none"|"committed"|"reverted"}`, and `clock {"floorSet","lastServerTimeAt"}`.
+
+### `RC-7` — `config_set` 300 s Auto-Revert Trial (`AD-20`, `UD-F5`)
+Covers network settings, `hostname`, and `serverUrl`:
+1. The device saves the previous network values and `serverUrl` in NVS (`prev_net`), sets `trial=1`, replies `{"ok":true,"restarting":true,"trialSeconds":300}`, and restarts.
+2. After booting with `trial=1`, receiving `welcome` within **300 s** commits the change (`lastChange="committed"`).
+3. Otherwise, the device restores `prev_net` (including the previous `serverUrl`), sets `lastChange="reverted"`, and restarts through the restart gate.
+- A power loss during the trial restarts the 300 s timer. Local provisioning changes (`BLE`, `LAN`, `UART0`) do not run as a trial.
+
+### `RC-8` — Retired (`UD-F4 = A`)
+`serial_baud_set` is retired; the bridge communicates with the LoRa stick exclusively at `19200 8N1`.
+
+### `RC-9` — AT Command Grammar
+Shared with console `radio at` (`CC-8`); see Section 7.6.
+
+### `RC-10` — `radio_recover` (`UD-B7 = A`)
+Runs a 0-command RCT (`+++\r\n` entry + `AT+EXIT\r\n` exit) to recover a stick left in AT command mode back to transparent stream mode. Never triggered automatically.
+
+### `RC-11` — `restart` (`AD-38`)
+Passes through the `dks_restart` gate (refused with `session_open` or `busy` per `RC-3`), opens no local provisioning window, preserves any persisted back-off wait, replies `{"ok":true,"restarting":true}`, and restarts after `500 ms`.
+
+### `RC-12` — `logs_get` Paging & Secret Hygiene (`UD-F22`)
+- `since` is a `uint32` byte sequence number since boot (`0` means oldest available). `lost: true` indicates `since` is older than the 16 KiB `log_ring` buffer.
+- `next` is the next byte sequence number to request; invalid UTF-8 bytes are replaced with `?`.
+- `log_ring` never stores Wi-Fi passwords, private keys, nonces, signatures, `otaToken`, or plaintext `claimCode`.
+
+### `RC-13` — Canonical Error Codes
+`not_registered`, `busy`, `session_open`, `unknown_op`, `invalid_request`, `invalid_field` (with `field`), `radio_profile_unverified`, `radio_command_rejected` (with `index`), `radio_no_entry_reply`, `radio_no_reply`, `radio_line_busy`, `radio_update_mode`, `serial_unavailable`, `usb_disconnected`, `save_failed`, `internal_error`; plus Wave F10 `invalid_sec2_params` and Wave F12 `ota_in_progress`, `ota_invalid_release`, `ota_variant_mismatch`, `ota_redirect_refused`, `ota_download_failed`, `ota_sha256_mismatch`, `ota_verify_failed`, `ota_rollback_pending`, `ota_not_active`. (`RC-15`–`RC-21` stick-update codes remain reserved for conditional Wave F9.)
+
+### `RC-14` — Extensions
+Local-auth and break-glass ops (`local_auth_grant`, `local_user_set`) are added in Wave F10 (`RC-22`, `RC-23`), and network OTA ops (`ota_start`, `ota_status`, `ota_abort`) in Wave F12 (`RC-24`–`RC-26`). Builds prior to those waves return `unknown_op`.
 

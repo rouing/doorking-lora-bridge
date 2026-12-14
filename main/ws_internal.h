@@ -114,6 +114,8 @@ bool ws_send_bin_locked(const uint8_t *data, size_t len);
 bool ws_msg_enqueue_text(dks_text_prio_t prio, const char *text, size_t len);
 bool ws_msg_enqueue_cjson(dks_text_prio_t prio, cJSON *root);
 void ws_text_tx_task(void *arg);
+void ws_bridge_append_features(cJSON *features);
+void ws_bridge_populate_features(cJSON *features);
 void send_hello_msg(void);
 void send_status_msg(bool serial_ready);
 void send_session_ack(uint32_t session_id, const char *state);

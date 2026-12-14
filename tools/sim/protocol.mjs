@@ -4,6 +4,7 @@ export const BRIDGE_WS_PATH = '/api/bridge/v1';
 export const MAX_TEXT_FRAME_BYTES = 4096;
 export const MAX_BINARY_FRAME_BYTES = 1024;
 export const MAX_UINT32 = 0xffffffff;
+export const MAX_ADMIN_ID = 2147483647;
 export const SERIAL_BAUD_FIXED = 19200;
 
 export const CROCKFORD_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
@@ -405,4 +406,145 @@ export function getHttpBackoffSeconds(status, expBackoffS = 1) {
     return HTTP_STATUS_BACKOFF_S[status];
   }
   return Math.min(60, Math.max(1, expBackoffS));
+}
+
+export const ADMIN_NO_SESSION_OPS = new Set([
+  'config_set',
+  'radio_at',
+  'radio_recover',
+  'restart',
+  'ota_start',
+]);
+
+export const ADMIN_ERROR_CODES = Object.freeze([
+  'not_registered',
+  'busy',
+  'session_open',
+  'unknown_op',
+  'invalid_request',
+  'invalid_field',
+  'radio_profile_unverified',
+  'radio_command_rejected',
+  'radio_no_entry_reply',
+  'radio_no_reply',
+  'radio_line_busy',
+  'radio_update_mode',
+  'serial_unavailable',
+  'usb_disconnected',
+  'save_failed',
+  'internal_error',
+]);
+
+export function isValidAdminId(id) {
+  return Number.isInteger(id) && id >= 1 && id <= MAX_ADMIN_ID;
+}
+
+export function isValidHostname(hostname) {
+  return (
+    typeof hostname === 'string' &&
+    hostname.length >= 1 &&
+    hostname.length <= 32 &&
+    /^[a-z0-9-]+$/.test(hostname) &&
+    !hostname.startsWith('-') &&
+    !hostname.endsWith('-')
+  );
+}
+
+export function isValidIpv4(ip) {
+  return (
+    typeof ip === 'string' &&
+    /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/.test(ip)
+  );
+}
+
+const AT_QUERY_NAMES = new Set([
+  'SF',
+  'BW',
+  'CR',
+  'PWR',
+  'NETID',
+  'LBT',
+  'MODE',
+  'TXCH',
+  'RXCH',
+  'RSSI',
+  'ADDR',
+  'KEY',
+  'COMM',
+  'BAUD',
+]);
+
+export function isValidAtCommand(rawCmd) {
+  if (typeof rawCmd !== 'string') return false;
+  if (/[\r\n]/.test(rawCmd)) return false;
+  const cmd = rawCmd.trim().toUpperCase();
+  if (cmd.length === 0 || cmd.length > 48) return false;
+  if (!/^[A-Z0-9+=?",]+$/.test(cmd)) return false;
+  if (cmd === 'AT+VER' || cmd === 'AT+HELP') return true;
+
+  const queryMatch = /^AT\+([A-Z]+)\?$/.exec(cmd);
+  if (queryMatch) {
+    return AT_QUERY_NAMES.has(queryMatch[1]);
+  }
+
+  const setMatch = /^AT\+([A-Z]+)=(.+)$/.exec(cmd);
+  if (!setMatch) return false;
+  const [, name, val] = setMatch;
+
+  if (name === 'COMM') return val === '"8N1"';
+  if (!/^\d+$/.test(val)) return false;
+  const num = Number(val);
+  switch (name) {
+    case 'SF':
+      return num >= 7 && num <= 12;
+    case 'BW':
+      return num >= 0 && num <= 2;
+    case 'CR':
+      return num >= 1 && num <= 4;
+    case 'PWR':
+      return num >= 10 && num <= 22;
+    case 'NETID':
+    case 'ADDR':
+    case 'KEY':
+      return num >= 0 && num <= 65535;
+    case 'LBT':
+      return num >= 0 && num <= 1;
+    case 'MODE':
+      return num === 1;
+    case 'TXCH':
+    case 'RXCH':
+      return num >= 0 && num <= 80;
+    case 'RSSI':
+      return num === 0;
+    default:
+      return false;
+  }
+}
+
+export function buildAdminRequest(id, op, fields = {}) {
+  if (!isValidAdminId(id)) {
+    throw new Error(`Invalid admin id: ${id}`);
+  }
+  if (typeof op !== 'string' || op.length === 0) {
+    throw new Error(`Invalid admin op: ${op}`);
+  }
+  return { type: 'admin', id, op, ...fields };
+}
+
+export function validateAdminRequest(msg) {
+  if (!msg || typeof msg !== 'object') return false;
+  if (msg.type !== 'admin') return false;
+  if (!isValidAdminId(msg.id)) return false;
+  return typeof msg.op === 'string' && msg.op.length > 0;
+}
+
+export function validateAdminResult(msg) {
+  if (!msg || typeof msg !== 'object') return false;
+  if (msg.type !== 'admin_result') return false;
+  if (!isValidAdminId(msg.id)) return false;
+  if (typeof msg.ok !== 'boolean') return false;
+  if (!msg.ok && (typeof msg.error !== 'string' || msg.error.length === 0)) {
+    return false;
+  }
+  return true;
 }

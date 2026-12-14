@@ -5,8 +5,10 @@ import {
   BRIDGE_WS_PATH,
   MAX_BINARY_FRAME_BYTES,
   MAX_TEXT_FRAME_BYTES,
+  buildAdminRequest,
   buildSessionClose,
   buildSessionOpen,
+  validateAdminResult,
   validateCredit,
   validateHello,
   validateSessionAck,
@@ -294,6 +296,7 @@ export class SimServer {
       hello: null,
       statuses: [],
       errors: [],
+      adminResults: [],
       sessionAcks: [],
       credits: [],
       binaryReceived: [],
@@ -411,6 +414,14 @@ export class SimServer {
           resolveWaiter('error', msg);
           break;
         }
+        case 'admin_result': {
+          if (validateAdminResult(msg)) {
+            conn.adminResults.push(msg);
+            resolveWaiter('admin_result', msg);
+            resolveWaiter(`admin_result:${msg.id}`, msg);
+          }
+          break;
+        }
         case 'session_ack': {
           if (validateSessionAck(msg) && !this.withholdAck) {
             conn.sessionAcks.push(msg);
@@ -484,6 +495,30 @@ export class SimServer {
     const conn = this.devices.get(deviceId);
     if (!conn) throw new Error(`Unknown deviceId: ${deviceId}`);
     conn.ws.send(JSON.stringify(buildSessionClose(sessionId)));
+  }
+
+  sendState(deviceId, state) {
+    const conn = this.devices.get(deviceId);
+    if (!conn) throw new Error(`Unknown deviceId: ${deviceId}`);
+    conn.ws.send(JSON.stringify({ type: 'state', state }));
+  }
+
+  sendAdmin(deviceId, id, op, fields = {}) {
+    const conn = this.devices.get(deviceId);
+    if (!conn) throw new Error(`Unknown deviceId: ${deviceId}`);
+    const req = buildAdminRequest(id, op, fields);
+    const text = JSON.stringify(req);
+    if (Buffer.byteLength(text, 'utf8') > MAX_TEXT_FRAME_BYTES) {
+      throw new Error('Admin request exceeds MAX_TEXT_FRAME_BYTES');
+    }
+    conn.ws.send(text);
+    return req;
+  }
+
+  async requestAdmin(deviceId, id, op, fields = {}, timeoutMs = 5000) {
+    const p = this.waitForEvent(deviceId, `admin_result:${id}`, timeoutMs);
+    this.sendAdmin(deviceId, id, op, fields);
+    return p;
   }
 
   async sendBinaryWithCredits(deviceId, payload) {

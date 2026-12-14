@@ -48,6 +48,16 @@ void config_store_get(bridge_config_t *out);
 int64_t config_store_get_clk_floor(void);
 esp_err_t config_store_set_clk_floor(int64_t epoch_s);
 
+/* 300 s auto-revert trial for remote config_set (RC-7, UD-F5) */
+esp_err_t config_store_begin_trial(const bridge_config_t *new_cfg);
+bool config_store_is_trial_active(void);
+bool config_store_should_revert_trial(void);
+esp_err_t config_store_commit_trial(void);
+void config_store_poll_commit_retry(void);
+esp_err_t config_store_revert_trial(void);
+esp_err_t config_store_revert_trial_if_due(int64_t uptime_s, bool *out_reverted);
+const char *config_store_get_last_change_str(void);
+
 #ifdef __cplusplus
 }
 #endif
