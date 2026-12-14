@@ -12,7 +12,10 @@ export const CROCKFORD_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 export const BOARD_FOR_VARIANT = Object.freeze({
   'p4-eth': 'waveshare-esp32-p4-poe-eth',
   'p4-wifi6': 'waveshare-esp32-p4-nano-wifi6-db',
+  'p4-nano': 'waveshare-esp32-p4-nano',
 });
+
+export const VALID_BOARD_VARIANTS = Object.freeze(Object.keys(BOARD_FOR_VARIANT));
 
 export const VALID_KEY_SOURCES = Object.freeze(['ecdsa_efuse', 'nvs_sw']);
 export const VALID_ERROR_CODES = Object.freeze([

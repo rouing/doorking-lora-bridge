@@ -6,7 +6,7 @@ IMAGE="$(tr -d '[:space:]' < "$ROOT_DIR/tools/idf-image.txt")"
 
 "$ROOT_DIR/tools/build.sh" --clean --all
 
-for v in p4-eth p4-wifi6; do
+for v in p4-eth p4-wifi6 p4-nano; do
     echo "==> Merging flash image for '$v'"
     docker run --rm \
         -u "$(id -u):$(id -g)" \

@@ -17,7 +17,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Build and package dual-variant release
+      - name: Build and package multi-variant release (p4-eth, p4-wifi6, p4-nano)
         run: ./tools/release.sh
 
       - name: Verify release checksums

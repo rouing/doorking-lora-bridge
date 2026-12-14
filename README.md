@@ -13,7 +13,7 @@
   <p>
     <a href="https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32p4/"><img src="https://img.shields.io/badge/ESP--IDF-v6.1.1-E7352C?style=flat-square&logo=espressif&logoColor=white" alt="ESP-IDF v6.1.1" /></a>
     <img src="https://img.shields.io/badge/MCU-ESP32--P4%20Rev%203.x%20(RISC--V)-E7352C?style=flat-square&logo=riscv&logoColor=white" alt="ESP32-P4 Rev 3.x (RISC-V)" />
-    <img src="https://img.shields.io/badge/Boards-P4--POE--ETH%20%C2%B7%20P4--NANO--WIFI6-0078D4?style=flat-square" alt="Boards: P4-POE-ETH · P4-NANO-WIFI6" />
+    <img src="https://img.shields.io/badge/Boards-P4--POE--ETH%20%C2%B7%20P4--NANO--WIFI6%20%C2%B7%20P4--NANO-0078D4?style=flat-square" alt="Boards: P4-POE-ETH · P4-NANO-WIFI6 · P4-NANO" />
     <img src="https://img.shields.io/badge/Serial-19200%208N1%20%C2%B7%20LoRa%20USB-2EA44F?style=flat-square" alt="Serial: 19200 8N1 · LoRa USB" />
   </p>
 </div>
@@ -32,7 +32,7 @@ The bridge hosts a Waveshare `USB-TO-LoRa-HF` stick (`1A86:55D3`, CH343) or DSD 
 
 ## Features
 
-- **Dual ESP32-P4 Hardware Variants:** Single codebase targeting both the wired PoE **`ESP32-P4-POE-ETH`** (`p4-eth`) and the dual-band Wi-Fi 6 + BLE 5 **`ESP32-P4-NANO-WIFI6-DB`** (`p4-wifi6`, with onboard `ESP32-C5-MINI-1U` over SDIO), sharing 100 Mbps RMII Ethernet, 32 MB 200 MHz HEX PSRAM, and a dedicated USB-C CH343P UART0 console.
+- **Three ESP32-P4 Hardware Variants:** Single codebase targeting the wired PoE **`ESP32-P4-POE-ETH`** (`p4-eth`), the dual-band Wi-Fi 6 + BLE 5 **`ESP32-P4-NANO-WIFI6-DB`** (`p4-wifi6`, with onboard `ESP32-C5-MINI-1U` over SDIO), and the Wi-Fi 6 + BLE 5 **`ESP32-P4-NANO`** (`p4-nano`, with onboard `ESP32-C6-MINI-1` over SDIO), sharing 100 Mbps RMII Ethernet, 32 MB 200 MHz HEX PSRAM, and a dedicated USB-C CH343P UART0 console.
 - **Outbound ECDSA P-256 WebSocket Tunnel (`DC-1`–`DC-21`, `DC-27`):** Connects to `wss://<host>/api/bridge/v1` on TCP port `443` with CA-bundle TLS verification and hardware-sealed eFuse (`ecdsa_efuse` in `BLOCK_KEY5`) or NVS (`nvs_sw`) P-256 challenge-response signatures, credit-based flow control, and a unified 8 msg/s (burst 16) outgoing text pacer.
 - **Gate-Owned Bridge Claiming & 8-Char Local Claim Code (`DC-15`, `CC-11`–`CC-13`):** Unlinked bridges generate a 40-bit Crockford Base32 Local Claim Code (`XXXX-XXXX` in `RTC_NOINIT_ATTR`) and send only `claimCodeHash` on the wire. Admins claim bridges directly into a gate from the [Web UI](https://github.com/rouing/doorking-webui), [Android app](https://github.com/rouing/doorking-android), or [Windows client](https://github.com/rouing/doorking-win) (**System Settings → Bridge devices** or **Add Gate**), with support for **Active** and **Standby** gate-owned bridges—or claim and assign on-site from the USB-C `dks> ` console via password-less `login` + the VT100 arrow-key gate menu.
 - **Hardened Local Provisioning & Protocomm Security 2 (`PC-1`–`PC-21`):** Embedded `GET /` LAN setup page with build-time SHA-256 CSP hashes, `?serverUrl=` handoff, USB-C UART0 / Web Serial NDJSON provisioning (`PC-3`), conditional BLE 5 recovery on `p4-wifi6` (`PC-2`, `PC-18`, `PC-19`), and pure-JS Protocomm Security 2 (`ESP_NG_3072` SRP6a + AES-256-GCM) with single-use online grants (`local_auth_grant`) and offline break-glass verifiers (`local_user_set`).
@@ -44,12 +44,13 @@ The bridge hosts a Waveshare `USB-TO-LoRa-HF` stick (`1A86:55D3`, CH343) or DSD 
 
 ## Supported Hardware Variants
 
-A single repository builds two board variants (`DKS_VARIANT`), sharing the ESP32-P4's internal 100 Mbps EMAC + IP101GRI RMII PHY (`CRS_DV=28`, `RXD0=29`, `RXD1=30`, `MDC=31`, `TXD0=34`, `TXD1=35`, `TX_EN=49`, `REF_CLK=50` external 50 MHz input, `PHY_RST=51`, `MDIO=52`, PHY address `1`), 32 MB HEX PSRAM, and dedicated USB-C CH343P UART0 console (`GPIO37` TX / `GPIO38` RX):
+A single repository builds three board variants (`DKS_VARIANT`), sharing the ESP32-P4's internal 100 Mbps EMAC + IP101GRI RMII PHY (`CRS_DV=28`, `RXD0=29`, `RXD1=30`, `MDC=31`, `TXD0=34`, `TXD1=35`, `TX_EN=49`, `REF_CLK=50` external 50 MHz input, `PHY_RST=51`, `MDIO=52`, PHY address `1`), 32 MB HEX PSRAM, and dedicated USB-C CH343P UART0 console (`GPIO37` TX / `GPIO38` RX):
 
 | Variant (`DKS_VARIANT`) | Waveshare Board | Flash / PSRAM | Network & Radio Interfaces | USB 2.0 HS OTG Port (LoRa Stick) | `CONFIG_DKS_ENABLE_WIRELESS` |
 |---|---|---|---|---|---|
 | `p4-eth` *(default)* | `ESP32-P4-POE-ETH` | 32 MB flash / 32 MB HEX PSRAM | 100M Ethernet with PoE (wired-only; `wifi_mgr.c` and `prov_ble.c` are compiled out) | 4-pin MX1.25 connector (requires the included MX1.25-to-USB-A female adapter cable for the USB LoRa stick) | `n` |
 | `p4-wifi6` | `ESP32-P4-NANO-WIFI6-DB` | 16 MB flash / 32 MB HEX PSRAM | 100M Ethernet + onboard `ESP32-C5-MINI-1U` (dual-band 2.4/5 GHz Wi-Fi 6 + BLE 5 over 4-bit SDIO slot 1: `D0=14`, `D1=15`, `D2=16`, `D3=17`, `CLK=18`, `CMD=19`, `RST=54`) | Onboard USB Type-A female port | `y` |
+| `p4-nano` | `ESP32-P4-NANO` | 16 MB flash / 32 MB HEX PSRAM | 100M Ethernet + onboard `ESP32-C6-MINI-1` (2.4 GHz Wi-Fi 6 + BLE 5 over 4-bit SDIO slot 1: `D0=14`, `D1=15`, `D2=16`, `D3=17`, `CLK=18`, `CMD=19`, `RST=54`) | Onboard USB Type-A female port | `y` |
 
 ### Hardware Notes
 
@@ -63,7 +64,7 @@ A single repository builds two board variants (`DKS_VARIANT`), sharing the ESP32
 ## Quick Start
 
 ```bash
-# 1. Build both ESP32-P4 variants (p4-eth and p4-wifi6) in the pinned ESP-IDF v6.1.1 Docker image
+# 1. Build all ESP32-P4 variants (p4-eth, p4-wifi6, and p4-nano) in the pinned ESP-IDF v6.1.1 Docker image
 ./tools/build.sh --all
 
 # 2. Run the pure-C host unit test suite (Unity + cJSON + ASan + UBSan) and Node 24 simulator suite
@@ -73,7 +74,7 @@ A single repository builds two board variants (`DKS_VARIANT`), sharing the ESP32
 # 3. Flash a brand-new board over the dedicated USB-C CH343P UART0 port
 IMAGE="$(cat tools/idf-image.txt)"
 PORT=/dev/ttyACM0
-VARIANT=p4-eth   # or p4-wifi6
+VARIANT=p4-eth   # or p4-wifi6 or p4-nano
 docker run --rm -u "$(id -u):$(id -g)" \
   --tmpfs /opt/esp/root_managed_components:rw,mode=1777 \
   --group-add "$(stat -c %g "$PORT")" --device "$PORT" \
@@ -298,15 +299,16 @@ All firmware builds and host tests run inside the digest-pinned ESP-IDF **v6.1.1
 ### Build Firmware Variants
 
 ```bash
-# Build both variants sequentially (build/p4-eth/ and build/p4-wifi6/)
+# Build all variants sequentially (build/p4-eth/, build/p4-wifi6/, and build/p4-nano/)
 ./tools/build.sh --all
 
-# Clean-build both variants sequentially
+# Clean-build all variants sequentially
 ./tools/build.sh --clean --all
 
 # Build a single variant during iteration
 ./tools/build.sh --variant p4-eth
 ./tools/build.sh --variant p4-wifi6
+./tools/build.sh --variant p4-nano
 ```
 
 - `tools/build.sh` compiles with zero warnings permitted, verifies `tools/pinned-sources.sha256` against the container's ESP-IDF tree and managed components, and keeps separate tracked lockfiles (`dependencies.lock.p4-eth` and `dependencies.lock.p4-wifi6`).
@@ -380,7 +382,7 @@ Connect the board's **USB-C UART0** port to your workstation and run `idf.py fla
 ```bash
 IMAGE="$(cat tools/idf-image.txt)"
 PORT=/dev/ttyACM0
-VARIANT=p4-eth   # or p4-wifi6
+VARIANT=p4-eth   # or p4-wifi6 or p4-nano
 
 docker run --rm \
   -u "$(id -u):$(id -g)" \

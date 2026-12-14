@@ -13,7 +13,7 @@ while [[ $# -gt 0 ]]; do
         --variant)
             shift
             if [[ $# -eq 0 ]]; then
-                echo "error: --variant requires an argument (p4-eth|p4-wifi6|all)" >&2
+                echo "error: --variant requires an argument (p4-eth|p4-wifi6|p4-nano|all)" >&2
                 exit 2
             fi
             VARIANT="$1"
@@ -28,7 +28,7 @@ while [[ $# -gt 0 ]]; do
             RECORD_PINS=1
             ;;
         -h|--help)
-            echo "Usage: $0 [--variant p4-eth|p4-wifi6|all] [--all] [--clean] [--record-pins]"
+            echo "Usage: $0 [--variant p4-eth|p4-wifi6|p4-nano|all] [--all] [--clean] [--record-pins]"
             exit 0
             ;;
         *)
@@ -41,14 +41,14 @@ done
 
 declare -a VARIANTS
 case "$VARIANT" in
-    p4-eth|p4-wifi6)
+    p4-eth|p4-wifi6|p4-nano)
         VARIANTS=("$VARIANT")
         ;;
     all)
-        VARIANTS=("p4-eth" "p4-wifi6")
+        VARIANTS=("p4-eth" "p4-wifi6" "p4-nano")
         ;;
     *)
-        echo "error: invalid variant '$VARIANT' (expected p4-eth, p4-wifi6, or all)" >&2
+        echo "error: invalid variant '$VARIANT' (expected p4-eth, p4-wifi6, p4-nano, or all)" >&2
         exit 2
         ;;
 esac

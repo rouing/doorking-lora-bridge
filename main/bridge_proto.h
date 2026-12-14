@@ -6,7 +6,9 @@
 #define BRIDGE_DEFAULT_PATH        "/api/bridge/v1"
 #define BRIDGE_AUTH_HEADER_NAME    "Authorization"
 #define BRIDGE_AUTH_HEADER_PREFIX  "DKS-Bridge "
-#ifdef CONFIG_DKS_ENABLE_WIRELESS
+#if defined(CONFIG_SLAVE_IDF_TARGET_ESP32C6)
+#define BRIDGE_BOARD_NAME          "waveshare-esp32-p4-nano"
+#elif defined(CONFIG_DKS_ENABLE_WIRELESS)
 #define BRIDGE_BOARD_NAME          "waveshare-esp32-p4-nano-wifi6-db"
 #else
 #define BRIDGE_BOARD_NAME          "waveshare-esp32-p4-poe-eth"

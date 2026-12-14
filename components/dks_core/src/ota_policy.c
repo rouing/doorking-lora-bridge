@@ -44,7 +44,9 @@ bool dks_ota_is_valid_variant(const char *variant)
     if (!variant) {
         return false;
     }
-    return strcmp(variant, "p4-eth") == 0 || strcmp(variant, "p4-wifi6") == 0;
+    return strcmp(variant, "p4-eth") == 0 ||
+           strcmp(variant, "p4-wifi6") == 0 ||
+           strcmp(variant, "p4-nano") == 0;
 }
 
 dks_ota_err_t dks_ota_validate_variant(const char *req_variant, const char *compiled_variant)

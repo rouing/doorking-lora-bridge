@@ -24,9 +24,14 @@ static void test_ota_variant_validation(void)
 {
     TEST_ASSERT_EQUAL(DKS_OTA_OK, dks_ota_validate_variant("p4-eth", "p4-eth"));
     TEST_ASSERT_EQUAL(DKS_OTA_OK, dks_ota_validate_variant("p4-wifi6", "p4-wifi6"));
+    TEST_ASSERT_EQUAL(DKS_OTA_OK, dks_ota_validate_variant("p4-nano", "p4-nano"));
 
     TEST_ASSERT_EQUAL(DKS_OTA_ERR_VARIANT_MISMATCH, dks_ota_validate_variant("p4-wifi6", "p4-eth"));
     TEST_ASSERT_EQUAL(DKS_OTA_ERR_VARIANT_MISMATCH, dks_ota_validate_variant("p4-eth", "p4-wifi6"));
+    TEST_ASSERT_EQUAL(DKS_OTA_ERR_VARIANT_MISMATCH, dks_ota_validate_variant("p4-nano", "p4-wifi6"));
+    TEST_ASSERT_EQUAL(DKS_OTA_ERR_VARIANT_MISMATCH, dks_ota_validate_variant("p4-wifi6", "p4-nano"));
+    TEST_ASSERT_EQUAL(DKS_OTA_ERR_VARIANT_MISMATCH, dks_ota_validate_variant("p4-nano", "p4-eth"));
+    TEST_ASSERT_EQUAL(DKS_OTA_ERR_VARIANT_MISMATCH, dks_ota_validate_variant("p4-eth", "p4-nano"));
     TEST_ASSERT_EQUAL_STRING("ota_variant_mismatch", dks_ota_err_code(DKS_OTA_ERR_VARIANT_MISMATCH));
 
     TEST_ASSERT_EQUAL(DKS_OTA_ERR_INVALID_FIELD, dks_ota_validate_variant(NULL, "p4-eth"));
@@ -64,6 +69,15 @@ static void test_ota_check_app_desc_cases(void)
     /* Right magic, matching project_name -> OK */
     build_test_image(buf, sizeof(buf), DKS_OTA_APP_DESC_MAGIC, "dks-bridge-p4-eth", true);
     TEST_ASSERT_EQUAL(DKS_OTA_OK,
+                      dks_ota_check_app_desc(buf, sizeof(buf), "dks-bridge-p4-eth"));
+
+    /* p4-nano project_name accepted for p4-nano, rejected for p4-wifi6 / p4-eth */
+    build_test_image(buf, sizeof(buf), DKS_OTA_APP_DESC_MAGIC, "dks-bridge-p4-nano", true);
+    TEST_ASSERT_EQUAL(DKS_OTA_OK,
+                      dks_ota_check_app_desc(buf, sizeof(buf), "dks-bridge-p4-nano"));
+    TEST_ASSERT_EQUAL(DKS_OTA_ERR_VARIANT_MISMATCH,
+                      dks_ota_check_app_desc(buf, sizeof(buf), "dks-bridge-p4-wifi6"));
+    TEST_ASSERT_EQUAL(DKS_OTA_ERR_VARIANT_MISMATCH,
                       dks_ota_check_app_desc(buf, sizeof(buf), "dks-bridge-p4-eth"));
 }
 

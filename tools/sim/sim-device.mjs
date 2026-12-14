@@ -63,7 +63,7 @@ export class SimDevice {
     this.chipRev = options.chipRev ?? '3.0';
     this.keySource = options.keySource ?? 'nvs_sw';
     this.link =
-      options.link ?? (this.boardVariant === 'p4-wifi6' ? 'wifi' : 'ethernet');
+      options.link ?? (this._isWirelessVariant() ? 'wifi' : 'ethernet');
     this.serialReady = options.serialReady ?? true;
     this.linked = options.linked ?? false;
     this.localUserGen = options.localUserGen ?? 0;
@@ -151,9 +151,13 @@ export class SimDevice {
     };
   }
 
+  _isWirelessVariant(boardVariant = this.boardVariant) {
+    return boardVariant === 'p4-wifi6' || boardVariant === 'p4-nano';
+  }
+
   _defaultFeatures(boardVariant, keySource) {
     const f = [];
-    if (boardVariant === 'p4-wifi6') {
+    if (this._isWirelessVariant(boardVariant)) {
       f.push('wifi', 'ble');
     }
     if (keySource === 'ecdsa_efuse') {
@@ -580,7 +584,7 @@ export class SimDevice {
       gateway: this.config.ethGateway,
       dns: this.config.ethDns,
     };
-    if (this.boardVariant === 'p4-wifi6') {
+    if (this._isWirelessVariant()) {
       network.wifiSsid = this.config.wifiSsid;
       network.wifiRssi = -55;
     }
@@ -651,7 +655,7 @@ export class SimDevice {
       serverUrl: this.url,
       configured: this.configured,
     };
-    if (this.boardVariant === 'p4-wifi6') {
+    if (this._isWirelessVariant()) {
       res.wifiSsid = this.config.wifiSsid;
       res.wifiPassSet = this.config.wifiPassSet;
     }
@@ -1128,7 +1132,7 @@ export class SimDevice {
     const msg = buildStatus({
       serialReady: this.serialReady,
       link: this.link,
-      wifiRssi: this.boardVariant === 'p4-wifi6' && this.link === 'wifi' ? -55 : undefined,
+      wifiRssi: this._isWirelessVariant() && this.link === 'wifi' ? -55 : undefined,
       uptimeS: this.uptimeS,
       radio: this.radioState,
       linked: this.linked,
@@ -1151,7 +1155,7 @@ export class SimDevice {
       sec2Required: this.linked,
       identifying: false,
       bleReason:
-        this.boardVariant === 'p4-wifi6' ? (this.linked ? null : 'unlinked') : null,
+        this._isWirelessVariant() ? (this.linked ? null : 'unlinked') : null,
       features: [...this.features],
       network: {
         link: this.link,
@@ -1197,7 +1201,7 @@ export class SimDevice {
     if (body.op === 'configure') {
       for (const field of ['wifiSsid', 'wifiPass', 'wifiClear']) {
         if (body[field] !== undefined) {
-          if (this.boardVariant !== 'p4-wifi6' || carrier === 'lan_plain') {
+          if (!this._isWirelessVariant() || carrier === 'lan_plain') {
             return {
               status: 400,
               body: { ok: false, error: 'field_not_allowed', field },
@@ -1438,7 +1442,7 @@ export class SimDevice {
   }
 
   handleBleControlWrite(connHandle, rawData, nowMs = Date.now()) {
-    if (this.boardVariant !== 'p4-wifi6') {
+    if (!this._isWirelessVariant()) {
       throw new Error('BLE is compiled out on p4-eth');
     }
     const buf = Buffer.isBuffer(rawData) ? rawData : Buffer.from(rawData);

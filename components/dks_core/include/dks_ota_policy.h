@@ -63,14 +63,14 @@ typedef struct {
 /* Map dks_ota_err_t to RC-13 wire error code string, or NULL for OK / NEED_MORE. */
 const char *dks_ota_err_code(dks_ota_err_t err);
 
-/* True iff variant is "p4-eth" or "p4-wifi6". */
+/* True iff variant is "p4-eth", "p4-wifi6", or "p4-nano". */
 bool dks_ota_is_valid_variant(const char *variant);
 
 /*
  * Validate boardVariant (RC-24 / RC-26):
- *   - missing / empty / not ("p4-eth" | "p4-wifi6") -> DKS_OTA_ERR_INVALID_FIELD
- *   - valid value != compiled_variant               -> DKS_OTA_ERR_VARIANT_MISMATCH
- *   - matches compiled_variant                      -> DKS_OTA_OK
+ *   - missing / empty / not ("p4-eth" | "p4-wifi6" | "p4-nano") -> DKS_OTA_ERR_INVALID_FIELD
+ *   - valid value != compiled_variant                            -> DKS_OTA_ERR_VARIANT_MISMATCH
+ *   - matches compiled_variant                                   -> DKS_OTA_OK
  */
 dks_ota_err_t dks_ota_validate_variant(const char *req_variant, const char *compiled_variant);
 

@@ -22,7 +22,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Build both firmware variants (p4-eth & p4-wifi6)
+      - name: Build all firmware variants (p4-eth, p4-wifi6, p4-nano)
         run: ./tools/build.sh --all
 
       - name: Run host unit tests
@@ -66,4 +66,5 @@ jobs:
           path: |
             build/p4-eth/dks-bridge-p4-eth.bin
             build/p4-wifi6/dks-bridge-p4-wifi6.bin
+            build/p4-nano/dks-bridge-p4-nano.bin
           if-no-files-found: error

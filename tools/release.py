@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package dual-variant (p4-eth + p4-wifi6) ESP32-P4 release artifacts into dist/<version>/."""
+"""Package multi-variant (p4-eth + p4-wifi6 + p4-nano) ESP32-P4 release artifacts into dist/<version>/."""
 
 import argparse
 import hashlib
@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-VARIANTS = ("p4-eth", "p4-wifi6")
+VARIANTS = ("p4-eth", "p4-wifi6", "p4-nano")
 
 FORBIDDEN_FLAGS = (
     "CONFIG_DKS_BENCH_TRUST_TEST_CA=y",
@@ -25,6 +25,11 @@ VARIANT_REQUIRED_FLAGS = {
     "p4-wifi6": (
         "CONFIG_DKS_ENABLE_WIRELESS=y",
         'CONFIG_DKS_BOARD_VARIANT="p4-wifi6"',
+    ),
+    "p4-nano": (
+        "CONFIG_DKS_ENABLE_WIRELESS=y",
+        "CONFIG_SLAVE_IDF_TARGET_ESP32C6=y",
+        'CONFIG_DKS_BOARD_VARIANT="p4-nano"',
     ),
 }
 
@@ -115,7 +120,12 @@ def main() -> int:
             sys.exit(f"error: missing sdkconfig in --build-dir: {sdkconfig_path}")
         with open(sdkconfig_path, "r", encoding="utf-8") as f:
             line_set = {line.rstrip("\n") for line in f}
-        variant = "p4-wifi6" if "CONFIG_DKS_ENABLE_WIRELESS=y" in line_set else "p4-eth"
+        if "CONFIG_SLAVE_IDF_TARGET_ESP32C6=y" in line_set:
+            variant = "p4-nano"
+        elif "CONFIG_DKS_ENABLE_WIRELESS=y" in line_set:
+            variant = "p4-wifi6"
+        else:
+            variant = "p4-eth"
         validate_sdkconfig(variant, sdkconfig_path, required_flags)
         print(f"Validated --build-dir {bdir} ({variant})")
         return 0

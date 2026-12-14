@@ -1,17 +1,21 @@
 menu "DKS RS-232 USB Bridge"
 
     config DKS_ENABLE_WIRELESS
-        bool "Enable wireless (ESP32-C5 Wi-Fi 6 + BLE 5 via ESP-Hosted)"
+        bool "Enable wireless (ESP32-C5 / ESP32-C6 Wi-Fi 6 + BLE 5 via ESP-Hosted)"
         default n
         help
             Enable Wi-Fi 6 and BLE 5 over 4-bit SDIO to the onboard ESP32-C5-MINI-1U
-            (Waveshare ESP32-P4-NANO-WIFI6-DB / p4-wifi6). Leave disabled for wired-only
+            (Waveshare ESP32-P4-NANO-WIFI6-DB / p4-wifi6) or ESP32-C6-MINI-1
+            (Waveshare ESP32-P4-NANO / p4-nano). Leave disabled for wired-only
             Waveshare ESP32-P4-POE-ETH (p4-eth).
 
     config DKS_BOARD_VARIANT
         string
+        default "p4-nano" if SLAVE_IDF_TARGET_ESP32C6
         default "p4-wifi6" if DKS_ENABLE_WIRELESS
         default "p4-eth"
+        help
+            Compiled board variant identifier ("p4-eth", "p4-wifi6", or "p4-nano").
 
     config DKS_DEFAULT_SERVER_URL
         string "Default server URL"

@@ -6,10 +6,10 @@ WORKSPACE_DIR="$(cd "$ROOT_DIR/.." && pwd)"
 VARIANT="${1:-p4-eth}"
 
 case "$VARIANT" in
-    p4-eth|p4-wifi6)
+    p4-eth|p4-wifi6|p4-nano)
         ;;
     *)
-        echo "Usage: $0 [p4-eth|p4-wifi6]" >&2
+        echo "Usage: $0 [p4-eth|p4-wifi6|p4-nano]" >&2
         exit 2
         ;;
 esac

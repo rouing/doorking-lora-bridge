@@ -11,7 +11,7 @@ extern "C" {
 typedef struct {
     const char *device_id;
     const char *firmware;
-    const char *board_variant;  /* "p4-eth" | "p4-wifi6" */
+    const char *board_variant;  /* "p4-eth" | "p4-wifi6" | "p4-nano" */
     const char *chip_rev;       /* e.g. "3.0" */
     const char *key_source;     /* "ecdsa_efuse" | "nvs_sw" */
     bool configured;
