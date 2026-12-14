@@ -1,4 +1,5 @@
 <div align="center">
+  <img src="docs/icon.png" alt="DoorKing Gate Manager" width="96" />
   <h1>DoorKing Gate Manager — LoRa &amp; RS-232 Network Bridge</h1>
   <p><em>Dual-variant ESP-IDF v6.1.1 firmware (<code>v1.10.2</code>) for Waveshare ESP32-P4 PoE Ethernet and Wi-Fi 6 bridges connecting DoorKing Series-30 gate controllers to <a href="https://github.com/rouing/doorking-api"><code>doorking-api</code></a> over outbound TLS WebSockets.</em></p>
   <p>
