@@ -1,6 +1,7 @@
 #include "config_store.h"
 
 #include <inttypes.h>
+#include <stdio.h>
 #include <string.h>
 #include "sdkconfig.h"
 #include "dks_cfg_validate.h"
@@ -9,6 +10,7 @@
 #include "mbedtls/platform_util.h"
 #include "dks_url_host.h"
 #include "esp_log.h"
+#include "esp_mac.h"
 #include "esp_timer.h"
 #include "nvs.h"
 #include "ws_bridge.h"
@@ -50,13 +52,23 @@ static void ensure_mutex(void)
     }
 }
 
+static void fill_default_hostname(char *out, size_t out_size)
+{
+    uint8_t mac[6] = { 0 };
+    if (esp_efuse_mac_get_default(mac) == ESP_OK) {
+        snprintf(out, out_size, "doorking-%02x%02x%02x", mac[3], mac[4], mac[5]);
+    } else {
+        snprintf(out, out_size, "doorking-bridge");
+    }
+}
+
 void config_store_defaults(bridge_config_t *cfg)
 {
     if (!cfg) {
         return;
     }
     memset(cfg, 0, sizeof(*cfg));
-    strncpy(cfg->hostname, CONFIG_DEFAULT_HOSTNAME, sizeof(cfg->hostname) - 1);
+    fill_default_hostname(cfg->hostname, sizeof(cfg->hostname));
     cfg->eth_use_static = false;
     cfg->eth_ip[0] = '\0';
     strncpy(cfg->eth_netmask, CONFIG_DEFAULT_ETH_NETMASK, sizeof(cfg->eth_netmask) - 1);
@@ -134,6 +146,9 @@ esp_err_t config_store_load(void)
     read_nvs_str(h, "wifi_ssid", loaded.wifi_ssid, sizeof(loaded.wifi_ssid));
     read_nvs_str(h, "wifi_pass", loaded.wifi_pass, sizeof(loaded.wifi_pass));
     read_nvs_str(h, "hostname", loaded.hostname, sizeof(loaded.hostname));
+    if (loaded.hostname[0] == '\0' || strcmp(loaded.hostname, CONFIG_DEFAULT_HOSTNAME) == 0) {
+        fill_default_hostname(loaded.hostname, sizeof(loaded.hostname));
+    }
 
     uint8_t eth_static = 0;
     if (nvs_get_u8(h, "eth_static", &eth_static) == ESP_OK) {

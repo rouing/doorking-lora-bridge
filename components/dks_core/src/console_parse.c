@@ -140,7 +140,10 @@ dks_console_cmd_kind_t dks_console_parse(
                 local.kind = DKS_CMD_INVALID_ARGS;
             }
         } else if (ascii_eq_ci(toks[1], "hostname")) {
-            if (ntok == 3U &&
+            if (ntok == 2U) {
+                local.args.net_hostname.hostname[0] = '\0';
+                local.kind = DKS_CMD_NET_HOSTNAME;
+            } else if (ntok == 3U &&
                 copy_str(local.args.net_hostname.hostname, sizeof(local.args.net_hostname.hostname), toks[2])) {
                 local.kind = DKS_CMD_NET_HOSTNAME;
             } else {

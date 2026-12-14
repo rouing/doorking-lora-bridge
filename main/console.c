@@ -188,7 +188,7 @@ static void cmd_help(void)
         "  net                                Show Ethernet configuration and link\r\n"
         "  net dhcp                           Set Ethernet to DHCP\r\n"
         "  net static <ip> <mask> [gw] [dns]  Set static Ethernet IPv4\r\n"
-        "  net hostname <name>                Set mDNS/DHCP hostname\r\n"
+        "  net hostname [name]                Show or set mDNS/DHCP hostname\r\n"
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
         "  wifi                               Show Wi-Fi status\r\n"
         "  wifi off                           Clear saved Wi-Fi credentials\r\n"
@@ -1075,7 +1075,15 @@ static bool run_gate_menu(size_t gate_count, size_t hidden_gates, size_t *out_se
 static void cmd_login(void)
 {
     if (!ws_bridge_is_connected()) {
-        write_str("Offline: server sign-in unavailable (local settings still work without sign-in)\r\n");
+        bridge_config_t cfg;
+        config_store_get(&cfg);
+        bool has_server = (cfg.server_url[0] != '\0');
+        mbedtls_platform_zeroize(&cfg, sizeof(cfg));
+        if (!has_server) {
+            write_str("Offline: no server URL configured. Run 'server set wss://<host>/api/bridge/v1' first.\r\n");
+        } else {
+            write_str("Offline: server sign-in unavailable (local settings still work without sign-in)\r\n");
+        }
         return;
     }
 
@@ -1264,9 +1272,18 @@ static void handle_human_command(const dks_console_cmd_t *cmd)
         break;
     }
     case DKS_CMD_NET_HOSTNAME: {
-        cfg_mut_ctx_t ctx = { .cmd = cmd };
-        apply_config_update_with_restart(mut_net_hostname, &ctx, "invalid_hostname",
-                                         "Invalid hostname.");
+        if (cmd->args.net_hostname.hostname[0] == '\0') {
+            bridge_config_t cfg;
+            config_store_get(&cfg);
+            char buf[64];
+            snprintf(buf, sizeof(buf), "hostname: %s\r\n", cfg.hostname);
+            write_str(buf);
+            mbedtls_platform_zeroize(&cfg, sizeof(cfg));
+        } else {
+            cfg_mut_ctx_t ctx = { .cmd = cmd };
+            apply_config_update_with_restart(mut_net_hostname, &ctx, "invalid_hostname",
+                                             "Invalid hostname.");
+        }
         break;
     }
 #ifdef CONFIG_DKS_ENABLE_WIRELESS

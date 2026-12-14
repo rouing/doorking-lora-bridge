@@ -42,6 +42,8 @@ static void test_console_parse_wired_commands(void)
     TEST_ASSERT_TRUE(cmd.args.net_static.has_dns);
     TEST_ASSERT_EQUAL_STRING("1.1.1.1", cmd.args.net_static.dns);
 
+    TEST_ASSERT_EQUAL(DKS_CMD_NET_HOSTNAME, dks_console_parse("net hostname", false, &cmd));
+    TEST_ASSERT_EQUAL_STRING("", cmd.args.net_hostname.hostname);
     TEST_ASSERT_EQUAL(DKS_CMD_NET_HOSTNAME, dks_console_parse("net hostname gate-1", false, &cmd));
     TEST_ASSERT_EQUAL_STRING("gate-1", cmd.args.net_hostname.hostname);
 
