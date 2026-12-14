@@ -30,6 +30,7 @@ idf_component_register(
         "src/sec2_session.c"
         "src/bt_policy.c"
         "src/ota_policy.c"
+        "src/usb_serial.c"
     INCLUDE_DIRS "include"
 )
 

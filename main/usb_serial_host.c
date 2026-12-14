@@ -2,6 +2,7 @@
 
 #include <inttypes.h>
 #include <string.h>
+#include "dks_usb_serial.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -17,7 +18,14 @@ static const char *TAG = "usb_serial_host";
 #define USB_RX_STREAM_SIZE   4096
 #define USB_RCT_STREAM_SIZE  2048
 #define USB_CDC_BUF_SIZE     512
-#define USB_OPEN_TIMEOUT_MS  1000
+#define USB_OPEN_TIMEOUT_MS  250
+
+static const dks_usb_allow_entry_t s_usb_allowlist[] = {
+    { CONFIG_DKS_USB_VID, CONFIG_DKS_USB_PID, DKS_USB_DRV_CDC_ACM, "CH343" },
+#if CONFIG_DKS_USB_CP210X_ENABLE
+    { CONFIG_DKS_USB_CP210X_VID, CONFIG_DKS_USB_CP210X_PID, DKS_USB_DRV_CP210X, "CP210x" },
+#endif
+};
 
 static SemaphoreHandle_t s_dev_mutex = NULL;
 static SemaphoreHandle_t s_disconn_sem = NULL;
@@ -54,16 +62,60 @@ static void new_dev_cb(usb_device_handle_t usb_dev)
 {
     const usb_device_desc_t *dev_desc = NULL;
     if (usb_host_get_device_descriptor(usb_dev, &dev_desc) == ESP_OK && dev_desc != NULL) {
-        if (dev_desc->idVendor == CONFIG_DKS_USB_VID &&
-            dev_desc->idProduct == CONFIG_DKS_USB_PID) {
-            ESP_LOGI(TAG, "USB device attached (allowlisted): VID=0x%04X PID=0x%04X",
-                     dev_desc->idVendor, dev_desc->idProduct);
+        const dks_usb_allow_entry_t *match = dks_usb_allowlist_match(
+            s_usb_allowlist,
+            sizeof(s_usb_allowlist) / sizeof(s_usb_allowlist[0]),
+            dev_desc->idVendor,
+            dev_desc->idProduct);
+        if (match != NULL) {
+            ESP_LOGI(TAG, "USB device attached (%s): VID=0x%04X PID=0x%04X",
+                     match->name, dev_desc->idVendor, dev_desc->idProduct);
         } else {
-            ESP_LOGW(TAG, "Ignoring non-allowlisted USB device: VID=0x%04X PID=0x%04X (expected 0x%04X:0x%04X)",
-                     dev_desc->idVendor, dev_desc->idProduct,
-                     (unsigned)CONFIG_DKS_USB_VID, (unsigned)CONFIG_DKS_USB_PID);
+            ESP_LOGW(TAG, "Ignoring non-allowlisted USB device: VID=0x%04X PID=0x%04X",
+                     dev_desc->idVendor, dev_desc->idProduct);
         }
     }
+}
+
+static esp_err_t cp210x_configure(cdc_acm_dev_hdl_t dev,
+                                  uint32_t baud,
+                                  uint8_t data_bits,
+                                  uint8_t parity,
+                                  uint8_t stop_bits)
+{
+    esp_err_t err = cdc_acm_host_send_custom_request(
+        dev, DKS_CP210X_REQ_TYPE_OUT, DKS_CP210X_REQ_IFC_ENABLE, 0x0001U, 0, 0, NULL);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "CP210x IFC_ENABLE failed: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    uint8_t baud_le[4];
+    dks_cp210x_encode_baud_le(baud, baud_le);
+    err = cdc_acm_host_send_custom_request(
+        dev, DKS_CP210X_REQ_TYPE_OUT, DKS_CP210X_REQ_SET_BAUDRATE, 0, 0, sizeof(baud_le), baud_le);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "CP210x SET_BAUDRATE failed: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    uint16_t line_ctl = dks_cp210x_encode_line_ctl(data_bits, parity, stop_bits);
+    err = cdc_acm_host_send_custom_request(
+        dev, DKS_CP210X_REQ_TYPE_OUT, DKS_CP210X_REQ_SET_LINE_CTL, line_ctl, 0, 0, NULL);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "CP210x SET_LINE_CTL failed: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    uint16_t mhs = dks_cp210x_encode_mhs(true, true);
+    err = cdc_acm_host_send_custom_request(
+        dev, DKS_CP210X_REQ_TYPE_OUT, DKS_CP210X_REQ_SET_MHS, mhs, 0, 0, NULL);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "CP210x SET_MHS failed: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    return ESP_OK;
 }
 
 /*
@@ -161,8 +213,21 @@ static void usb_device_task(void *arg)
         (void)xSemaphoreTake(s_disconn_sem, 0);
 
         cdc_acm_dev_hdl_t dev = NULL;
-        esp_err_t err = cdc_acm_host_open(CONFIG_DKS_USB_VID, CONFIG_DKS_USB_PID, 0, &dev_cfg, &dev);
-        if (err != ESP_OK) {
+        const dks_usb_allow_entry_t *matched = NULL;
+        for (size_t i = 0; i < sizeof(s_usb_allowlist) / sizeof(s_usb_allowlist[0]); i++) {
+            const dks_usb_allow_entry_t *entry = &s_usb_allowlist[i];
+            esp_err_t err = ESP_ERR_NOT_SUPPORTED;
+            if (entry->drv == DKS_USB_DRV_CDC_ACM) {
+                err = cdc_acm_host_open(entry->vid, entry->pid, 0, &dev_cfg, &dev);
+            } else if (entry->drv == DKS_USB_DRV_CP210X) {
+                err = cdc_acm_host_open_vendor_specific(entry->vid, entry->pid, 0, &dev_cfg, &dev);
+            }
+            if (err == ESP_OK && dev != NULL) {
+                matched = entry;
+                break;
+            }
+        }
+        if (matched == NULL) {
             vTaskDelay(pdMS_TO_TICKS(500));
             continue;
         }
@@ -173,31 +238,39 @@ static void usb_device_task(void *arg)
         portENTER_CRITICAL(&s_stats_lock);
         s_conn_epoch++;
         s_connected = true;
-        s_active_vid = CONFIG_DKS_USB_VID;
-        s_active_pid = CONFIG_DKS_USB_PID;
+        s_active_vid = matched->vid;
+        s_active_pid = matched->pid;
         s_open_ms = esp_timer_get_time() / 1000LL;
         portEXIT_CRITICAL(&s_stats_lock);
 
-        cdc_acm_line_coding_t lc = {
-            .dwDTERate = s_baud_rate,
-            .bCharFormat = s_stop_bits,
-            .bParityType = s_parity,
-            .bDataBits = s_data_bits,
-        };
-        err = cdc_acm_host_line_coding_set(dev, &lc);
-        if (err != ESP_OK) {
-            ESP_LOGW(TAG, "line_coding_set failed: %s", esp_err_to_name(err));
-        }
+        if (matched->drv == DKS_USB_DRV_CDC_ACM) {
+            cdc_acm_line_coding_t lc = {
+                .dwDTERate = s_baud_rate,
+                .bCharFormat = s_stop_bits,
+                .bParityType = s_parity,
+                .bDataBits = s_data_bits,
+            };
+            esp_err_t err = cdc_acm_host_line_coding_set(dev, &lc);
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "line_coding_set failed: %s", esp_err_to_name(err));
+            }
 
-        err = cdc_acm_host_set_control_line_state(dev, true, true);
-        if (err != ESP_OK) {
-            ESP_LOGW(TAG, "set_control_line_state(DTR+RTS) failed: %s", esp_err_to_name(err));
+            err = cdc_acm_host_set_control_line_state(dev, true, true);
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "set_control_line_state(DTR+RTS) failed: %s", esp_err_to_name(err));
+            }
+        } else if (matched->drv == DKS_USB_DRV_CP210X) {
+            esp_err_t err = cp210x_configure(dev, s_baud_rate, s_data_bits, s_parity, s_stop_bits);
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "cp210x_configure failed: %s", esp_err_to_name(err));
+            }
         }
         xSemaphoreGive(s_dev_mutex);
 
-        ESP_LOGI(TAG, "CDC-ACM opened (VID=0x%04X PID=0x%04X) at %" PRIu32 " %u%c%u",
-                 s_active_vid,
-                 s_active_pid,
+        ESP_LOGI(TAG, "USB serial opened (%s, VID=0x%04X PID=0x%04X) at %" PRIu32 " %u%c%u",
+                 matched->name,
+                 matched->vid,
+                 matched->pid,
                  s_baud_rate,
                  s_data_bits,
                  s_parity == 0 ? 'N' : (s_parity == 1 ? 'O' : 'E'),

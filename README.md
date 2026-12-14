@@ -24,7 +24,7 @@
 
 `doorking-lora-bridge` (`DKS-RS232-USB-BRIDGE`) is the embedded ESP-IDF v6.1.1 firmware (`v1.10.2`) for Waveshare ESP32-P4 Rev 3.x (`ESP32-P4NRW32X`) network bridges in the **[DoorKing Gate Manager](https://github.com/rouing/doorking-api)** ecosystem.
 
-The bridge hosts a Waveshare `USB-TO-LoRa-HF` stick (`1A86:55D3`) on its USB 2.0 High-Speed OTG port at a fixed **19200 8N1** serial rate, dials out to [`doorking-api`](https://github.com/rouing/doorking-api) over an ECDSA P-256 authenticated `wss://` WebSocket on port `443`, and forwards DoorKing Series-30 RS-232 bytes between the server and the gate radio link (`serial_bridge`) without requiring site VPNs, static public IPs, or inbound port forwarding.
+The bridge hosts a Waveshare `USB-TO-LoRa-HF` stick (`1A86:55D3`, CH343) or DSD TECH `SH-L1A` USB-to-RS232/LoRa adapter (`10C4:EA60`, Silicon Labs CP2102/CP2102N) on its USB 2.0 High-Speed OTG port at a fixed **19200 8N1** serial rate, dials out to [`doorking-api`](https://github.com/rouing/doorking-api) over an ECDSA P-256 authenticated `wss://` WebSocket on port `443`, and forwards DoorKing Series-30 RS-232 bytes between the server and the gate radio link (`serial_bridge`) without requiring site VPNs, static public IPs, or inbound port forwarding.
 
 > **Hardware safety warning:** Before field installation, both the bridge's `USB-TO-LoRa-HF` stick and the gate's `SX1262-LoRa-DTU-HF` DIN-rail transceiver must be configured to **19200 8N1 transparent stream mode** on a PC. Do **not** press the `KEY` button on the gate DTU after installation (a short tap switches it off RS-232; holding > 3 s factory-resets it to RS-485 9600 baud).
 
@@ -54,7 +54,7 @@ A single repository builds two board variants (`DKS_VARIANT`), sharing the ESP32
 ### Hardware Notes
 
 - **Silicon revision:** Both variants set `CONFIG_ESP32P4_REV_MIN_300=y` so ESP32-P4 Rev v3.0, v3.1, and v3.2 (`ESP32-P4NRW32X`) boot cleanly.
-- **USB 2.0 HS OTG host port:** `p4-eth` (`ESP32-P4-POE-ETH`) connects to the Waveshare USB-TO-LoRa stick (`1A86:55D3`) through the included **4-pin MX1.25-to-USB-A female adapter cable**. `p4-wifi6` (`ESP32-P4-NANO-WIFI6-DB`) uses its onboard **USB Type-A female port**.
+- **USB 2.0 HS OTG host port:** `p4-eth` (`ESP32-P4-POE-ETH`) connects to the Waveshare USB-TO-LoRa stick (`1A86:55D3`, CH343) or DSD TECH `SH-L1A` (`10C4:EA60`, CP2102/CP2102N) through the included **4-pin MX1.25-to-USB-A female adapter cable**. `p4-wifi6` (`ESP32-P4-NANO-WIFI6-DB`) uses its onboard **USB Type-A female port**.
 - **External antenna required on `p4-wifi6`:** The `ESP32-C5-MINI-1U` module has no PCB trace antenna. Attach an external dual-band U.FL / IPEX antenna before enabling Wi-Fi or BLE.
 - **No mandatory runtime BOOT button or RGB LED (`UD-F22`, `INV-30`):** `GPIO35` (`BOOT`) is wired directly to Ethernet RMII `TXD1` on both boards and cannot be polled while Ethernet is active, and no `led_strip` driver is compiled in. First-time claiming uses the Local Claim Code (`DC-15`), local network setup uses the embedded `GET /` page (`PC-21`) or USB-C UART0 / BLE, and local resets use the USB-C UART0 console commands `reset-settings` and `factory-reset` (`CC-14`). Optional external header pins can be enabled via `CONFIG_DKS_EXT_BTN_GPIO` and `CONFIG_DKS_EXT_LED_GPIO` (both `-1` by default).
 

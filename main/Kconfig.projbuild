@@ -49,6 +49,27 @@ menu "DKS RS-232 USB Bridge"
         help
             USB product ID of the CDC-ACM radio stick.
 
+    config DKS_USB_CP210X_ENABLE
+        bool "Enable Silicon Labs CP210x USB-serial support (DSD TECH SH-L1A)"
+        default y
+        help
+            Enable vendor-specific USB-serial support for Silicon Labs CP2102/CP2102N
+            bridges such as the DSD TECH SH-L1A alongside the primary CDC-ACM stick.
+
+    config DKS_USB_CP210X_VID
+        hex "CP210x USB vendor ID"
+        default 0x10C4
+        depends on DKS_USB_CP210X_ENABLE
+        help
+            USB vendor ID of the CP210x USB-serial adapter.
+
+    config DKS_USB_CP210X_PID
+        hex "CP210x USB product ID"
+        default 0xEA60
+        depends on DKS_USB_CP210X_ENABLE
+        help
+            USB product ID of the CP210x USB-serial adapter.
+
     config DKS_RADIO_PROFILE_VERIFIED
         bool "Radio profile verified on the bench"
         default n
