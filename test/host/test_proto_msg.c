@@ -138,7 +138,7 @@ static void test_proto_hello_metadata_and_gpio_matrix(void)
     TEST_ASSERT_EQUAL_INT(0, cJSON_GetObjectItemCaseSensitive(h1, "localUserGen")->valueint);
     cJSON_Delete(h1);
 
-    /* p4-wifi6, linked=true (claimCodeHash omitted!), local_auth=true, ecdsa_efuse, LED=4, BTN=-1 */
+    /* p4-wifi6, linked=true (claimCodeHash omitted!), local_auth=true, console_auth=true, ecdsa_efuse, LED=4, BTN=-1 */
     p.board = "waveshare-esp32-p4-nano-wifi6-db";
     p.board_variant = "p4-wifi6";
     p.key_source = "ecdsa_efuse";
@@ -146,6 +146,7 @@ static void test_proto_hello_metadata_and_gpio_matrix(void)
     p.local_user_gen = 3U;
     p.wireless_enabled = true;
     p.local_auth_enabled = true;
+    p.console_auth_enabled = true;
     p.ext_led_gpio = 4;
     p.ext_btn_gpio = -1;
     cJSON *h2 = dks_proto_build_hello(&p);
@@ -157,6 +158,7 @@ static void test_proto_hello_metadata_and_gpio_matrix(void)
     TEST_ASSERT_TRUE(json_has_feature(f2, "wifi"));
     TEST_ASSERT_TRUE(json_has_feature(f2, "ble"));
     TEST_ASSERT_TRUE(json_has_feature(f2, "local_auth"));
+    TEST_ASSERT_TRUE(json_has_feature(f2, "console_auth"));
     TEST_ASSERT_TRUE(json_has_feature(f2, "hw_ecdsa"));
     TEST_ASSERT_TRUE(json_has_feature(f2, "identify_led"));
     TEST_ASSERT_FALSE(json_has_feature(f2, "boot_button"));

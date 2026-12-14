@@ -8,6 +8,8 @@ import {
   MAX_UINT32,
   SEC2_IDLE_TIMEOUT_S,
   SEC2_MAX_FAILURES,
+  buildConsoleAuthStart,
+  buildConsoleGateAssign,
   buildCredit,
   buildHello,
   buildSessionAck,
@@ -21,6 +23,7 @@ import {
   getHttpBackoffSeconds,
   isValidAdminId,
   isValidAtCommand,
+  isValidConsoleAuthId,
   isValidHostname,
   isValidIpv4,
   isValidPrintableAscii,
@@ -33,6 +36,9 @@ import {
   signAuthPayload,
   srpServerStart,
   srpServerStep2,
+  validateConsoleAuthChallenge,
+  validateConsoleAuthResult,
+  validateConsoleGateAssignResult,
   validateSessionMsg,
 } from './protocol.mjs';
 
@@ -116,6 +122,10 @@ export class SimDevice {
       lan: { failures: 0, lockedUntilMs: 0, session: null },
       ble: { failures: 0, lockedUntilMs: 0, session: null },
     };
+
+    // Console sign-in state (Wave F11: DC-24, CC-11, CC-12)
+    this._nextConsoleAuthId = 1;
+    this.consoleAuth = null;
   }
 
   _defaultFeatures(boardVariant, keySource) {
@@ -126,7 +136,7 @@ export class SimDevice {
     if (keySource === 'ecdsa_efuse') {
       f.push('hw_ecdsa');
     }
-    f.push('local_setup_page', 'admin', 'local_auth');
+    f.push('local_setup_page', 'admin', 'local_auth', 'console_auth');
     return f;
   }
 
@@ -194,6 +204,7 @@ export class SimDevice {
     this.rctInProgress = false;
     this.restartPending = false;
     this.localAuthGrant = null;
+    this.consoleAuth = null;
 
     const dialHost = this.connectHost ?? parsed.host;
     const dialPort = this.connectPort ?? parsed.port;
@@ -253,6 +264,7 @@ export class SimDevice {
           this.lastBackoffS = getCloseBackoffSeconds(code);
         }
         this.activeSessionId = null;
+        this.consoleAuth = null;
         this._resolveWaiter('close', code);
       });
 
@@ -343,6 +355,55 @@ export class SimDevice {
 
         if (msg.type === 'admin') {
           this._handleAdmin(msg, sendJson);
+          return;
+        }
+
+        if (msg.type === 'console_auth_challenge') {
+          if (
+            !this.consoleAuth ||
+            this.consoleAuth.id !== msg.id ||
+            this.consoleAuth.state !== 'awaiting_challenge' ||
+            !validateConsoleAuthChallenge(msg)
+          ) {
+            return;
+          }
+          this.consoleAuth.code = msg.code;
+          this.consoleAuth.url = msg.url;
+          this.consoleAuth.expiresInS = msg.expiresInS;
+          this.consoleAuth.state = 'awaiting_result';
+          this._resolveWaiter('console_auth_challenge', msg);
+          return;
+        }
+
+        if (msg.type === 'console_auth_result') {
+          if (
+            !this.consoleAuth ||
+            this.consoleAuth.id !== msg.id ||
+            this.consoleAuth.state !== 'awaiting_result' ||
+            !validateConsoleAuthResult(msg)
+          ) {
+            return;
+          }
+          this.consoleAuth.result = msg;
+          this.consoleAuth.user = msg.user ?? null;
+          this.consoleAuth.gates = msg.gates ?? [];
+          this.consoleAuth.state = msg.status === 'approved' ? 'approved' : 'done';
+          this._resolveWaiter('console_auth_result', msg);
+          return;
+        }
+
+        if (msg.type === 'console_gate_assign_result') {
+          if (
+            !this.consoleAuth ||
+            this.consoleAuth.id !== msg.id ||
+            this.consoleAuth.state !== 'assigning' ||
+            !validateConsoleGateAssignResult(msg)
+          ) {
+            return;
+          }
+          this.consoleAuth.assignResult = msg;
+          this.consoleAuth.state = 'done';
+          this._resolveWaiter('console_gate_assign_result', msg);
           return;
         }
 
@@ -1138,6 +1199,43 @@ export class SimDevice {
     }
 
     return { ok: false, body: { ok: false, error: 'sec2_invalid_payload' } };
+  }
+
+  startConsoleAuth(id = this._nextConsoleAuthId++) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.welcomed) {
+      return { ok: false, error: 'offline' };
+    }
+    if (!isValidConsoleAuthId(id)) {
+      throw new Error(`Invalid console auth id: ${id}`);
+    }
+    this.consoleAuth = {
+      id,
+      state: 'awaiting_challenge',
+      code: null,
+      url: null,
+      expiresInS: null,
+      user: null,
+      gates: [],
+      result: null,
+      assignResult: null,
+    };
+    this.ws.send(JSON.stringify(buildConsoleAuthStart(id)));
+    return { ok: true, id };
+  }
+
+  sendConsoleGateAssign(gatePhone, id = this.consoleAuth?.id) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.welcomed) {
+      throw new Error('Bridge is offline');
+    }
+    if (!this.consoleAuth || this.consoleAuth.id !== id) {
+      throw new Error('No matching active console_auth session');
+    }
+    this.consoleAuth.state = 'assigning';
+    this.ws.send(JSON.stringify(buildConsoleGateAssign(id, gatePhone)));
+  }
+
+  cancelConsoleAuth() {
+    this.consoleAuth = null;
   }
 
   async disconnect(code = 1000) {

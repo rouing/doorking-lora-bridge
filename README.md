@@ -1,10 +1,10 @@
 # DoorKing RS-232 USB Bridge (`DKS-RS232-USB-BRIDGE`)
 
-ESP-IDF v6.1.1 firmware (`v1.8.0`) for Waveshare ESP32-P4 Rev 3.x (`ESP32-P4NRW32X`) network bridges. The bridge hosts a Waveshare USB-TO-LoRa stick (`1A86:55D3`) on its USB 2.0 High-Speed OTG port at a fixed **19200 8N1** serial rate, dials out to the DoorKing server over an authenticated `wss://` WebSocket on port 443, and forwards Series 30 RS-232 bytes between the server and the gate radio link without requiring site VPNs or inbound port forwarding.
+ESP-IDF v6.1.1 firmware (`v1.9.0`) for Waveshare ESP32-P4 Rev 3.x (`ESP32-P4NRW32X`) network bridges. The bridge hosts a Waveshare USB-TO-LoRa stick (`1A86:55D3`) on its USB 2.0 High-Speed OTG port at a fixed **19200 8N1** serial rate, dials out to the DoorKing server over an authenticated `wss://` WebSocket on port 443, and forwards Series 30 RS-232 bytes between the server and the gate radio link without requiring site VPNs or inbound port forwarding.
 
 ## Documentation & Quickstart
 
-- **Wire & Provisioning Protocol Specification:** [`docs/PROTOCOL.md`](docs/PROTOCOL.md) (`DC-1`–`DC-21`, `DC-23`, `DC-26`, `DC-27`, `PC-1`–`PC-21`, `CC-1`–`CC-9`, `CC-13`, `CC-14`, `RC-1`–`RC-14`, `RC-22`–`RC-23`; `DC-22` and `RC-15`–`RC-21` reserved)
+- **Wire & Provisioning Protocol Specification:** [`docs/PROTOCOL.md`](docs/PROTOCOL.md) (`DC-1`–`DC-21`, `DC-23`, `DC-24`, `DC-26`, `DC-27`, `PC-1`–`PC-21`, `CC-1`–`CC-9`, `CC-11`–`CC-14`, `RC-1`–`RC-14`, `RC-22`–`RC-23`; `DC-22`, `CC-10`, and `RC-15`–`RC-21` reserved)
 - **Hardware Bench Verification Checklist:** [`docs/BENCH.md`](docs/BENCH.md) (`B-1`–`B-39`, with `B-16` gating conditional Wave F9)
 
 ```bash
@@ -14,7 +14,7 @@ ESP-IDF v6.1.1 firmware (`v1.8.0`) for Waveshare ESP32-P4 Rev 3.x (`ESP32-P4NRW3
 # Run the pure-C host unit test suite (Unity + cJSON + ASan + UBSan)
 ./tools/test-host.sh
 
-# Build release artifacts + manifests in dist/1.8.0/
+# Build release artifacts + manifests in dist/1.9.0/
 ./tools/release.sh
 ```
 
@@ -87,6 +87,16 @@ Wireless commands (`wifi`, `wifi off`, `setup-wifi`, `ble start`) are compiled i
 | `factory-reset` [`--yes`] | Both | Erases `bridge_cfg` and `bridge_id`, clears `RTC_NOINIT_ATTR` state, and restarts (`CC-14`) |
 | `restart` | Both | Checks the restart gate (`session_open` / `busy`) and reboots |
 | `log on\|off` | Both | Toggles live log output on UART0 (the 16 KiB `log_ring` always records) |
+| `login` | Both | Password-less device-code sign-in over the server WebSocket (`CC-11`) followed by the GRUB-style VT100 arrow-key gate picker menu (`CC-12`) |
+
+### Console Sign-In & Gate Menu (`login`, `CC-11`, `CC-12`)
+An on-site operator connected over the USB-C CH343P UART0 console (`GPIO37/38`) can claim an unlinked bridge and/or assign it to a gate without typing an account password on the bridge (`INV-29`):
+1. **Run `login`:** If the bridge is offline (no active `welcome`), `login` prints `Offline: server sign-in unavailable (local settings still work without sign-in)` and returns to `dks> `.
+2. **Approve device code:** When online, the console holds back live UART0 logs (`AD-37`) and prints an 8-character code (`XXXX-XXXX`) and approval URL (`https://<host>/approve`). Open the URL in your browser or DoorKing app to approve (or press `Esc`, `q`, or `Ctrl-C` on the console to cancel).
+3. **Pick a gate:** Once approved, the console renders a GRUB-style reverse-video gate menu:
+   - **ANSI terminals (`minicom`, `picocom`, `screen`, PuTTY):** Use **Up/Down** arrow keys (`ESC [ A`/`B` or `ESC O A`/`B`) to highlight a gate and press **Enter** to assign (`Esc`/`q`/`Ctrl-C` cancels).
+   - **Dumb terminals:** Type the gate number **`1..N`** and press **Enter**.
+4. **Audit & resume:** The server verifies `gate-admin` permission, updates the assignment, writes an audit log entry with the operator's identity, and the console prints `(N log lines held)` if any logs arrived during the dialog.
 
 ### Claiming and Local Resets (`claim-code`, `reset-settings`, `factory-reset`)
 Because `GPIO35` (`BOOT`) is shared with Ethernet RMII `TXD1` on both ESP32-P4 boards, claiming and local resets run from the USB-C UART0 console (`CC-13`, `CC-14`):
@@ -109,7 +119,7 @@ Because `GPIO35` (`BOOT`) is shared with Ethernet RMII `TXD1` on both ESP32-P4 b
   - A **short tap** after boot cycles the DTU's physical serial interface through `RS485 -> RS232 -> RS422`, moving it off `RS-232`.
   - A **long hold** (> 3 s after boot) factory-resets the DTU to `RS485 9600 8N1`.
   - Either action immediately cuts RS-232 communication with the DoorKing gate board until reconfigured on site.
-- **Stick firmware updates (not supported through the bridge in this release):** **This release (`1.8.0`) cannot update the USB LoRa stick firmware.** Bridge-hosted stick updates (Wave F9) are conditional on listen-only bench check `B-16` in [`docs/BENCH.md`](docs/BENCH.md) proving that the stick emits `3F 3E 01 0A` unprompted without writing a probe byte (`INV-20`). Update the stick (and DTU) on a computer away from the gate before installation. In [`docs/PROTOCOL.md`](docs/PROTOCOL.md), `DC-22` and `RC-15` through `RC-21` (and `CC-10`) are listed as reserved.
+- **Stick firmware updates (not supported through the bridge in this release):** **This release (`1.9.0`) cannot update the USB LoRa stick firmware.** Bridge-hosted stick updates (Wave F9) are conditional on listen-only bench check `B-16` in [`docs/BENCH.md`](docs/BENCH.md) proving that the stick emits `3F 3E 01 0A` unprompted without writing a probe byte (`INV-20`). Update the stick (and DTU) on a computer away from the gate before installation. In [`docs/PROTOCOL.md`](docs/PROTOCOL.md), `DC-22` and `RC-15` through `RC-21` (and `CC-10`) are listed as reserved.
 
 ## Setting it up
 

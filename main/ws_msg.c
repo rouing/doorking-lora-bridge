@@ -10,6 +10,7 @@
 #include "bridge_proto.h"
 #include "admin.h"
 #include "clock_trust.h"
+#include "console.h"
 #include "dks_admin_req.h"
 #include "dks_at_profile.h"
 #include "dks_clock_floor.h"
@@ -289,6 +290,7 @@ void ws_bridge_populate_features(cJSON *features)
     cJSON_AddItemToArray(features, cJSON_CreateString("ble"));
 #endif
     cJSON_AddItemToArray(features, cJSON_CreateString("local_auth"));
+    cJSON_AddItemToArray(features, cJSON_CreateString("console_auth"));
     if (strcmp(device_identity_get_key_source(), "ecdsa_efuse") == 0) {
         cJSON_AddItemToArray(features, cJSON_CreateString("hw_ecdsa"));
     }
@@ -307,6 +309,30 @@ esp_err_t ws_bridge_send_admin_result(const char *json, size_t len)
         return ESP_ERR_INVALID_ARG;
     }
     if (!ws_msg_enqueue_text(DKS_TEXT_PRIO_3_ADMIN_RESULT, json, len)) {
+        return ESP_ERR_NO_MEM;
+    }
+    return ESP_OK;
+}
+
+esp_err_t ws_bridge_send_console_auth_start(uint32_t id)
+{
+    char buf[128];
+    if (!dks_proto_build_console_auth_start(id, buf, sizeof(buf))) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!ws_msg_enqueue_text(DKS_TEXT_PRIO_4_TELEMETRY, buf, strlen(buf))) {
+        return ESP_ERR_NO_MEM;
+    }
+    return ESP_OK;
+}
+
+esp_err_t ws_bridge_send_console_gate_assign(uint32_t id, const char *gate_phone)
+{
+    char buf[256];
+    if (!dks_proto_build_console_gate_assign(id, gate_phone, buf, sizeof(buf))) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!ws_msg_enqueue_text(DKS_TEXT_PRIO_4_TELEMETRY, buf, strlen(buf))) {
         return ESP_ERR_NO_MEM;
     }
     return ESP_OK;
@@ -349,6 +375,7 @@ void send_hello_msg(void)
         .claim_code_hash = (!linked && s_claim_ready) ? s_claim_hash : NULL,
         .wireless_enabled = wireless_enabled,
         .local_auth_enabled = true,
+        .console_auth_enabled = true,
         .ext_led_gpio = CONFIG_DKS_EXT_LED_GPIO,
         .ext_btn_gpio = CONFIG_DKS_EXT_BTN_GPIO,
     };
@@ -956,6 +983,10 @@ void handle_control_json(const char *json_str)
                               s_server_state == BRIDGE_SERVER_STATE_ASSIGNED);
         xSemaphoreGive(s_state_mutex);
         (void)admin_submit(json_str, strlen(json_str), is_registered);
+    } else if (strcmp(msg_type, "console_auth_challenge") == 0 ||
+               strcmp(msg_type, "console_auth_result") == 0 ||
+               strcmp(msg_type, "console_gate_assign_result") == 0) {
+        console_on_ws_console_auth_message(msg_type, json_str);
     } else {
         ESP_LOGD(TAG, "Ignoring unknown control message type: %s", msg_type);
     }

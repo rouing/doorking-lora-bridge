@@ -22,6 +22,7 @@ idf_component_register(
         "src/at_txn.c"
         "src/radio_state.c"
         "src/console_parse.c"
+        "src/console_menu.c"
         "src/clock_floor.c"
         "src/admin_req.c"
         "src/trial.c"

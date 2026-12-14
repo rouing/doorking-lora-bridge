@@ -28,6 +28,8 @@ static void test_console_parse_wired_commands(void)
     TEST_ASSERT_EQUAL(DKS_CMD_RESTART, dks_console_parse("restart", false, &cmd));
     TEST_ASSERT_EQUAL(DKS_CMD_LOG_ON, dks_console_parse("LOG ON", false, &cmd));
     TEST_ASSERT_EQUAL(DKS_CMD_LOG_OFF, dks_console_parse("log off", false, &cmd));
+    TEST_ASSERT_EQUAL(DKS_CMD_LOGIN, dks_console_parse("login", false, &cmd));
+    TEST_ASSERT_EQUAL(DKS_CMD_LOGIN, dks_console_parse("LOGIN", true, &cmd));
 
     TEST_ASSERT_EQUAL(DKS_CMD_NET_SHOW, dks_console_parse("net", false, &cmd));
     TEST_ASSERT_EQUAL(DKS_CMD_NET_DHCP, dks_console_parse("NET DHCP", false, &cmd));
@@ -95,6 +97,7 @@ static void test_console_parse_invalid_args(void)
                       dks_console_parse("radio at c1 c2 c3 c4 c5 c6 c7 c8 c9", false, &cmd));
     TEST_ASSERT_EQUAL(DKS_CMD_INVALID_ARGS, dks_console_parse("reset-settings --no", false, &cmd));
     TEST_ASSERT_EQUAL(DKS_CMD_INVALID_ARGS, dks_console_parse("log maybe", false, &cmd));
+    TEST_ASSERT_EQUAL(DKS_CMD_INVALID_ARGS, dks_console_parse("login extra", false, &cmd));
 }
 
 void register_console_parse_tests(void)

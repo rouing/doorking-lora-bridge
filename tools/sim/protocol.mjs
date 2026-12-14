@@ -227,7 +227,7 @@ export function buildHello({
   linked = false,
   localUserGen = 0,
   claimCodeHash,
-  features = ['local_setup_page', 'admin', 'local_auth'],
+  features = ['local_setup_page', 'admin', 'local_auth', 'console_auth'],
 }) {
   const board = BOARD_FOR_VARIANT[boardVariant];
   if (!board) {
@@ -783,6 +783,143 @@ export function validateAdminResult(msg) {
   if (!msg || typeof msg !== 'object') return false;
   if (msg.type !== 'admin_result') return false;
   if (!isValidAdminId(msg.id)) return false;
+  if (typeof msg.ok !== 'boolean') return false;
+  if (!msg.ok && (typeof msg.error !== 'string' || msg.error.length === 0)) {
+    return false;
+  }
+  return true;
+}
+
+// --- DC-24: Console device-code sign-in and gate assignment ---
+
+export const VALID_CONSOLE_AUTH_STATUSES = Object.freeze([
+  'approved',
+  'denied',
+  'expired',
+]);
+
+export function isValidConsoleAuthId(id) {
+  return Number.isInteger(id) && id >= 1 && id <= MAX_UINT32;
+}
+
+export function buildConsoleAuthStart(id) {
+  if (!isValidConsoleAuthId(id)) {
+    throw new Error(`Invalid console_auth_start id: ${id}`);
+  }
+  return { type: 'console_auth_start', id };
+}
+
+export function validateConsoleAuthStart(msg) {
+  if (!msg || typeof msg !== 'object') return false;
+  if (msg.type !== 'console_auth_start') return false;
+  return isValidConsoleAuthId(msg.id);
+}
+
+export function buildConsoleAuthChallenge({ id, code, url, expiresInS = 300 }) {
+  if (!isValidConsoleAuthId(id)) {
+    throw new Error(`Invalid console_auth_challenge id: ${id}`);
+  }
+  if (!isValidClaimCode(code)) {
+    throw new Error(`Invalid console_auth_challenge code: ${code}`);
+  }
+  if (typeof url !== 'string' || !url.startsWith('https://')) {
+    throw new Error(`Invalid console_auth_challenge url: ${url}`);
+  }
+  if (!Number.isInteger(expiresInS) || expiresInS <= 0) {
+    throw new Error(`Invalid console_auth_challenge expiresInS: ${expiresInS}`);
+  }
+  return {
+    type: 'console_auth_challenge',
+    id,
+    code,
+    url,
+    expiresInS,
+  };
+}
+
+export function validateConsoleAuthChallenge(msg) {
+  if (!msg || typeof msg !== 'object') return false;
+  if (msg.type !== 'console_auth_challenge') return false;
+  if (!isValidConsoleAuthId(msg.id)) return false;
+  if (!isValidClaimCode(msg.code)) return false;
+  if (typeof msg.url !== 'string' || !msg.url.startsWith('https://')) return false;
+  if (!Number.isInteger(msg.expiresInS) || msg.expiresInS <= 0) return false;
+  return true;
+}
+
+export function buildConsoleAuthResult({ id, status, user, gates }) {
+  if (!isValidConsoleAuthId(id)) {
+    throw new Error(`Invalid console_auth_result id: ${id}`);
+  }
+  if (!VALID_CONSOLE_AUTH_STATUSES.includes(status)) {
+    throw new Error(`Invalid console_auth_result status: ${status}`);
+  }
+  const msg = {
+    type: 'console_auth_result',
+    id,
+    status,
+  };
+  if (user !== undefined) msg.user = user;
+  if (gates !== undefined) msg.gates = gates;
+  return msg;
+}
+
+export function validateConsoleAuthResult(msg) {
+  if (!msg || typeof msg !== 'object') return false;
+  if (msg.type !== 'console_auth_result') return false;
+  if (!isValidConsoleAuthId(msg.id)) return false;
+  if (!VALID_CONSOLE_AUTH_STATUSES.includes(msg.status)) return false;
+  if (msg.status === 'approved') {
+    if (typeof msg.user !== 'string' || msg.user.length === 0) return false;
+    if (!Array.isArray(msg.gates)) return false;
+    for (const g of msg.gates) {
+      if (!g || typeof g !== 'object') return false;
+      if (typeof g.phone !== 'string' || g.phone.length === 0) return false;
+      if (typeof g.name !== 'string' || g.name.length === 0) return false;
+      if (typeof g.assigned !== 'boolean') return false;
+    }
+  }
+  return true;
+}
+
+export function buildConsoleGateAssign(id, gatePhone) {
+  if (!isValidConsoleAuthId(id)) {
+    throw new Error(`Invalid console_gate_assign id: ${id}`);
+  }
+  if (typeof gatePhone !== 'string' || gatePhone.length === 0) {
+    throw new Error(`Invalid gatePhone: ${gatePhone}`);
+  }
+  return { type: 'console_gate_assign', id, gatePhone };
+}
+
+export function validateConsoleGateAssign(msg) {
+  if (!msg || typeof msg !== 'object') return false;
+  if (msg.type !== 'console_gate_assign') return false;
+  if (!isValidConsoleAuthId(msg.id)) return false;
+  return typeof msg.gatePhone === 'string' && msg.gatePhone.length > 0;
+}
+
+export function buildConsoleGateAssignResult({ id, ok, error }) {
+  if (!isValidConsoleAuthId(id)) {
+    throw new Error(`Invalid console_gate_assign_result id: ${id}`);
+  }
+  if (typeof ok !== 'boolean') {
+    throw new Error(`Invalid console_gate_assign_result ok: ${ok}`);
+  }
+  const msg = { type: 'console_gate_assign_result', id, ok };
+  if (!ok) {
+    if (typeof error !== 'string' || error.length === 0) {
+      throw new Error('Failed console_gate_assign_result requires error');
+    }
+    msg.error = error;
+  }
+  return msg;
+}
+
+export function validateConsoleGateAssignResult(msg) {
+  if (!msg || typeof msg !== 'object') return false;
+  if (msg.type !== 'console_gate_assign_result') return false;
+  if (!isValidConsoleAuthId(msg.id)) return false;
   if (typeof msg.ok !== 'boolean') return false;
   if (!msg.ok && (typeof msg.error !== 'string' || msg.error.length === 0)) {
     return false;

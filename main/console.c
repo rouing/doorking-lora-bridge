@@ -13,7 +13,9 @@
 #include "diag.h"
 #include "dks_at_profile.h"
 #include "dks_cfg_validate.h"
+#include "dks_console_menu.h"
 #include "dks_console_parse.h"
+#include "dks_proto_msg.h"
 #include "driver/uart.h"
 #include "esp_app_desc.h"
 #include "esp_chip_info.h"
@@ -22,6 +24,7 @@
 #include "esp_timer.h"
 #include "eth_mgr.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "log_ring.h"
 #include "mbedtls/platform_util.h"
@@ -48,6 +51,46 @@ static char s_line_buf[CONSOLE_NDJSON_MAX + 1];
 static char s_resp_buf[CONSOLE_RESP_BUF];
 static char s_out_buf[CONSOLE_OUT_BUF];
 static char s_prompt_buf[128];
+
+/* Wave F11 (CC-11, CC-12, DC-24): static buffers & one-slot hand-over (off 8 KB console stack) */
+typedef enum {
+    LOGIN_EXPECT_NONE = 0,
+    LOGIN_EXPECT_CHALLENGE,
+    LOGIN_EXPECT_RESULT,
+    LOGIN_EXPECT_ASSIGN_RESULT,
+} login_expect_t;
+
+typedef enum {
+    LOGIN_EVT_NONE = 0,
+    LOGIN_EVT_CHALLENGE,
+    LOGIN_EVT_RESULT,
+    LOGIN_EVT_ASSIGN_RESULT,
+    LOGIN_EVT_DISCONNECTED,
+} login_evt_t;
+
+typedef enum {
+    LOGIN_WAIT_OK = 0,
+    LOGIN_WAIT_CANCELLED,
+    LOGIN_WAIT_TIMEOUT,
+} login_wait_status_t;
+
+static SemaphoreHandle_t s_login_mutex = NULL;
+static SemaphoreHandle_t s_login_sem = NULL;
+static uint32_t s_login_seq = 0U;
+static uint32_t s_login_active_id = 0U;
+static login_expect_t s_login_expect = LOGIN_EXPECT_NONE;
+static login_evt_t s_login_event = LOGIN_EVT_NONE;
+static dks_console_auth_challenge_t s_ws_rx_challenge;
+static dks_console_auth_result_t s_ws_rx_result;
+static dks_console_gate_assign_result_t s_ws_rx_assign_result;
+static dks_console_auth_challenge_t s_rx_challenge;
+static dks_console_auth_result_t s_rx_result;
+static dks_console_gate_assign_result_t s_rx_assign_result;
+static dks_console_auth_challenge_t s_console_challenge;
+static dks_console_auth_result_t s_console_result;
+static dks_console_gate_assign_result_t s_console_assign_result;
+static dks_menu_gate_t s_menu_gates[DKS_MENU_MAX_GATES];
+static char s_menu_render_buf[4096];
 
 static void write_str(const char *s)
 {
@@ -158,6 +201,7 @@ static void cmd_help(void)
         "  server                             Show server URL and state\r\n"
         "  server set <wss://...>             Set server URL\r\n"
         "  server clear                       Clear server URL\r\n"
+        "  login                              Sign in via device code and assign bridge to a gate\r\n"
         "  radio                              Show radio state and USB stick info\r\n"
         "  radio at <cmd1> [cmd2 ...]         Run AT command transaction (RCT)\r\n"
         "  radio recover                      Probe/recover radio AT mode\r\n"
@@ -753,6 +797,386 @@ static void cmd_radio_txn(const char *const *cmds, size_t count)
     }
 }
 
+static void login_arm(uint32_t id, login_expect_t expect)
+{
+    if (!s_login_mutex || !s_login_sem) {
+        return;
+    }
+    xSemaphoreTake(s_login_mutex, portMAX_DELAY);
+    s_login_active_id = id;
+    s_login_expect = expect;
+    s_login_event = LOGIN_EVT_NONE;
+    (void)xSemaphoreTake(s_login_sem, 0);
+    xSemaphoreGive(s_login_mutex);
+}
+
+static void login_disarm(void)
+{
+    if (!s_login_mutex) {
+        return;
+    }
+    xSemaphoreTake(s_login_mutex, portMAX_DELAY);
+    s_login_active_id = 0U;
+    s_login_expect = LOGIN_EXPECT_NONE;
+    s_login_event = LOGIN_EVT_NONE;
+    xSemaphoreGive(s_login_mutex);
+}
+
+void console_on_ws_console_auth_message(const char *msg_type, const char *json_str)
+{
+    if (!s_login_mutex || !s_login_sem || !msg_type || !json_str) {
+        return;
+    }
+
+    xSemaphoreTake(s_login_mutex, portMAX_DELAY);
+    if (s_login_active_id == 0U || s_login_event != LOGIN_EVT_NONE) {
+        xSemaphoreGive(s_login_mutex);
+        return;
+    }
+
+    if (strcmp(msg_type, "console_auth_challenge") == 0 &&
+        s_login_expect == LOGIN_EXPECT_CHALLENGE) {
+        if (dks_proto_parse_console_auth_challenge(json_str, &s_ws_rx_challenge) &&
+            s_ws_rx_challenge.id == s_login_active_id) {
+            s_rx_challenge = s_ws_rx_challenge;
+            s_login_event = LOGIN_EVT_CHALLENGE;
+            xSemaphoreGive(s_login_sem);
+        }
+    } else if (strcmp(msg_type, "console_auth_result") == 0 &&
+               s_login_expect == LOGIN_EXPECT_RESULT) {
+        if (dks_proto_parse_console_auth_result(json_str, &s_ws_rx_result) &&
+            s_ws_rx_result.id == s_login_active_id) {
+            s_rx_result = s_ws_rx_result;
+            s_login_event = LOGIN_EVT_RESULT;
+            xSemaphoreGive(s_login_sem);
+        }
+    } else if (strcmp(msg_type, "console_gate_assign_result") == 0 &&
+               s_login_expect == LOGIN_EXPECT_ASSIGN_RESULT) {
+        if (dks_proto_parse_console_gate_assign_result(json_str, &s_ws_rx_assign_result) &&
+            s_ws_rx_assign_result.id == s_login_active_id) {
+            s_rx_assign_result = s_ws_rx_assign_result;
+            s_login_event = LOGIN_EVT_ASSIGN_RESULT;
+            xSemaphoreGive(s_login_sem);
+        }
+    }
+    xSemaphoreGive(s_login_mutex);
+}
+
+void console_on_ws_disconnect(void)
+{
+    if (!s_login_mutex || !s_login_sem) {
+        return;
+    }
+    xSemaphoreTake(s_login_mutex, portMAX_DELAY);
+    if (s_login_active_id != 0U && s_login_event == LOGIN_EVT_NONE) {
+        s_login_event = LOGIN_EVT_DISCONNECTED;
+        xSemaphoreGive(s_login_sem);
+    }
+    xSemaphoreGive(s_login_mutex);
+}
+
+static bool take_login_event_locked(login_expect_t next_expect, login_evt_t *out_evt)
+{
+    if (xSemaphoreTake(s_login_sem, 0) != pdTRUE) {
+        return false;
+    }
+    xSemaphoreTake(s_login_mutex, portMAX_DELAY);
+    login_evt_t evt = s_login_event;
+    s_login_event = LOGIN_EVT_NONE;
+    if (evt == LOGIN_EVT_CHALLENGE) {
+        s_console_challenge = s_rx_challenge;
+        s_login_expect = next_expect;
+    } else if (evt == LOGIN_EVT_RESULT) {
+        s_console_result = s_rx_result;
+        s_login_expect = next_expect;
+    } else if (evt == LOGIN_EVT_ASSIGN_RESULT) {
+        s_console_assign_result = s_rx_assign_result;
+        s_login_expect = next_expect;
+    } else {
+        s_login_expect = LOGIN_EXPECT_NONE;
+    }
+    xSemaphoreGive(s_login_mutex);
+    *out_evt = evt;
+    return evt != LOGIN_EVT_NONE;
+}
+
+static login_wait_status_t wait_login_event(
+    uint32_t timeout_s,
+    login_expect_t next_expect,
+    login_evt_t *out_evt)
+{
+    int64_t deadline_us = esp_timer_get_time() + ((int64_t)timeout_s * 1000000LL);
+    *out_evt = LOGIN_EVT_NONE;
+
+    while (true) {
+        (void)esp_task_wdt_reset();
+
+        if (take_login_event_locked(next_expect, out_evt)) {
+            return LOGIN_WAIT_OK;
+        }
+
+        if (!ws_bridge_is_connected()) {
+            *out_evt = LOGIN_EVT_DISCONNECTED;
+            return LOGIN_WAIT_OK;
+        }
+
+        if (esp_timer_get_time() >= deadline_us) {
+            return LOGIN_WAIT_TIMEOUT;
+        }
+
+        uint8_t ch = 0U;
+        int n = uart_read_bytes(CONSOLE_UART, &ch, 1, pdMS_TO_TICKS(50));
+        if (n > 0) {
+            if (ch == 0x03U || ch == 0x1BU || ch == (uint8_t)'q' || ch == (uint8_t)'Q') {
+                return LOGIN_WAIT_CANCELLED;
+            }
+        }
+
+        if (take_login_event_locked(next_expect, out_evt)) {
+            return LOGIN_WAIT_OK;
+        }
+    }
+}
+
+static void render_gate_menu(size_t gate_count, size_t selected, size_t hidden_gates)
+{
+    if (dks_menu_render(s_menu_gates, gate_count, selected,
+                        DKS_MENU_DEFAULT_WINDOW_ROWS,
+                        s_menu_render_buf, sizeof(s_menu_render_buf))) {
+        write_str(s_menu_render_buf);
+        if (hidden_gates > 0U) {
+            snprintf(s_out_buf, sizeof(s_out_buf),
+                     "(%u more gates not shown)\r\n",
+                     (unsigned)hidden_gates);
+            write_str(s_out_buf);
+        }
+    }
+}
+
+static bool run_gate_menu(size_t gate_count, size_t hidden_gates, size_t *out_selected)
+{
+    size_t selected = 0U;
+    for (size_t i = 0U; i < gate_count; i++) {
+        if (s_menu_gates[i].is_current) {
+            selected = i;
+            break;
+        }
+    }
+
+    render_gate_menu(gate_count, selected, hidden_gates);
+
+    dks_menu_parser_t parser;
+    dks_menu_parser_init(&parser);
+
+    while (true) {
+        (void)esp_task_wdt_reset();
+
+        if (!ws_bridge_is_connected()) {
+            write_str("\r\nDisconnected from server.\r\n");
+            return false;
+        }
+
+        uint8_t byte = 0U;
+        int n = uart_read_bytes(CONSOLE_UART, &byte, 1, pdMS_TO_TICKS(50));
+        uint64_t now_ms = (uint64_t)(esp_timer_get_time() / 1000LL);
+
+        dks_menu_key_t key = (n > 0)
+            ? dks_menu_parser_feed(&parser, byte, now_ms)
+            : dks_menu_parser_tick(&parser, now_ms);
+
+        switch (key) {
+        case DKS_MENU_KEY_UP:
+            selected = dks_menu_move_up(selected, gate_count);
+            render_gate_menu(gate_count, selected, hidden_gates);
+            break;
+        case DKS_MENU_KEY_DOWN:
+            selected = dks_menu_move_down(selected, gate_count);
+            render_gate_menu(gate_count, selected, hidden_gates);
+            break;
+        case DKS_MENU_KEY_CANCEL:
+            write_str("\r\nCancelled.\r\n");
+            return false;
+        case DKS_MENU_KEY_ENTER:
+            *out_selected = selected;
+            return true;
+        case DKS_MENU_KEY_SELECT_NUM:
+            if (parser.selected_num >= 1U && parser.selected_num <= gate_count) {
+                *out_selected = (size_t)(parser.selected_num - 1U);
+                return true;
+            }
+            render_gate_menu(gate_count, selected, hidden_gates);
+            write_str("\r\nInvalid selection.\r\n");
+            break;
+        case DKS_MENU_KEY_NONE:
+        default:
+            break;
+        }
+    }
+}
+
+static void cmd_login(void)
+{
+    if (!ws_bridge_is_connected()) {
+        write_str("Offline: server sign-in unavailable (local settings still work without sign-in)\r\n");
+        return;
+    }
+
+    (void)log_ring_set_dialog_active(true);
+
+    if (++s_login_seq == 0U) {
+        s_login_seq = 1U;
+    }
+    uint32_t id = s_login_seq;
+    login_arm(id, LOGIN_EXPECT_CHALLENGE);
+
+    if (ws_bridge_send_console_auth_start(id) != ESP_OK) {
+        write_str("error: failed to send console_auth_start\r\n");
+        goto cleanup;
+    }
+
+    write_str("Requesting sign-in code...\r\n");
+
+    login_evt_t evt = LOGIN_EVT_NONE;
+    login_wait_status_t wst = wait_login_event(15U, LOGIN_EXPECT_RESULT, &evt);
+    if (wst == LOGIN_WAIT_CANCELLED) {
+        write_str("Cancelled.\r\n");
+        goto cleanup;
+    }
+    if (wst == LOGIN_WAIT_TIMEOUT) {
+        write_str("error: timed out waiting for sign-in challenge.\r\n");
+        goto cleanup;
+    }
+    if (evt == LOGIN_EVT_DISCONNECTED) {
+        write_str("Disconnected from server.\r\n");
+        goto cleanup;
+    }
+    if (evt != LOGIN_EVT_CHALLENGE) {
+        write_str("error: unexpected response.\r\n");
+        goto cleanup;
+    }
+
+    uint32_t wait_s = s_console_challenge.expires_in_s;
+    if (wait_s == 0U) {
+        wait_s = 300U;
+    } else if (wait_s > 600U) {
+        wait_s = 600U;
+    }
+
+    snprintf(s_out_buf, sizeof(s_out_buf),
+             "Open: %s\r\n"
+             "Code: %s (expires in %" PRIu32 " s)\r\n"
+             "Waiting for approval (press Esc, q, or Ctrl-C to cancel)...\r\n",
+             s_console_challenge.url,
+             s_console_challenge.code,
+             wait_s);
+    write_str(s_out_buf);
+
+    wst = wait_login_event(wait_s, LOGIN_EXPECT_NONE, &evt);
+    if (wst == LOGIN_WAIT_CANCELLED) {
+        write_str("Cancelled.\r\n");
+        goto cleanup;
+    }
+    if (wst == LOGIN_WAIT_TIMEOUT) {
+        write_str("Sign-in expired.\r\n");
+        goto cleanup;
+    }
+    if (evt == LOGIN_EVT_DISCONNECTED) {
+        write_str("Disconnected from server.\r\n");
+        goto cleanup;
+    }
+    if (evt != LOGIN_EVT_RESULT) {
+        write_str("error: unexpected response.\r\n");
+        goto cleanup;
+    }
+
+    if (!s_console_result.ok) {
+        snprintf(s_out_buf, sizeof(s_out_buf), "Sign-in %s.\r\n",
+                 s_console_result.error[0] ? s_console_result.error : s_console_result.status);
+        write_str(s_out_buf);
+        goto cleanup;
+    }
+
+    snprintf(s_out_buf, sizeof(s_out_buf), "Signed in as %s.\r\n",
+             s_console_result.username[0] ? s_console_result.username : "operator");
+    write_str(s_out_buf);
+
+    size_t gate_count = s_console_result.gate_count;
+    if (gate_count > DKS_MENU_MAX_GATES) {
+        gate_count = DKS_MENU_MAX_GATES;
+    }
+    for (size_t i = 0U; i < gate_count; i++) {
+        s_menu_gates[i] = s_console_result.gates[i];
+    }
+    size_t hidden_gates = (s_console_result.gates_truncated &&
+                           s_console_result.total_gates > gate_count)
+        ? (s_console_result.total_gates - gate_count)
+        : 0U;
+    login_disarm();
+
+    if (gate_count == 0U) {
+        write_str("No gates available for this account.\r\n");
+        goto cleanup;
+    }
+
+    size_t selected = 0U;
+    if (!run_gate_menu(gate_count, hidden_gates, &selected)) {
+        goto cleanup;
+    }
+
+    write_str("\r\nAssigning bridge...\r\n");
+    if (++s_login_seq == 0U) {
+        s_login_seq = 1U;
+    }
+    uint32_t assign_id = s_login_seq;
+    login_arm(assign_id, LOGIN_EXPECT_ASSIGN_RESULT);
+
+    if (ws_bridge_send_console_gate_assign(assign_id, s_menu_gates[selected].phone) != ESP_OK) {
+        write_str("error: failed to send console_gate_assign\r\n");
+        goto cleanup;
+    }
+
+    wst = wait_login_event(15U, LOGIN_EXPECT_NONE, &evt);
+    if (wst == LOGIN_WAIT_CANCELLED) {
+        write_str("Cancelled (request may still complete on server).\r\n");
+        goto cleanup;
+    }
+    if (wst == LOGIN_WAIT_TIMEOUT) {
+        write_str("error: timed out waiting for gate assignment result.\r\n");
+        goto cleanup;
+    }
+    if (evt == LOGIN_EVT_DISCONNECTED) {
+        write_str("Disconnected from server.\r\n");
+        goto cleanup;
+    }
+    if (evt != LOGIN_EVT_ASSIGN_RESULT) {
+        write_str("error: unexpected response.\r\n");
+        goto cleanup;
+    }
+
+    if (s_console_assign_result.ok) {
+        const char *gname = s_console_assign_result.gate_name[0]
+            ? s_console_assign_result.gate_name : s_menu_gates[selected].name;
+        const char *gphone = s_console_assign_result.gate_phone[0]
+            ? s_console_assign_result.gate_phone : s_menu_gates[selected].phone;
+        snprintf(s_out_buf, sizeof(s_out_buf),
+                 "Assigned to \"%s\" (%s). Audit logged.\r\n",
+                 gname, gphone);
+        write_str(s_out_buf);
+    } else {
+        snprintf(s_out_buf, sizeof(s_out_buf), "error: %s\r\n",
+                 s_console_assign_result.error[0] ? s_console_assign_result.error : "assign_failed");
+        write_str(s_out_buf);
+    }
+
+cleanup:
+    login_disarm();
+    uint32_t held = log_ring_set_dialog_active(false);
+    if (held > 0U) {
+        snprintf(s_out_buf, sizeof(s_out_buf), "(%" PRIu32 " log lines held)\r\n", held);
+        write_str(s_out_buf);
+    }
+}
+
 static void handle_human_command(const dks_console_cmd_t *cmd)
 {
     switch (cmd->kind) {
@@ -932,6 +1356,9 @@ static void handle_human_command(const dks_console_cmd_t *cmd)
         log_ring_set_uart_enabled(false);
         write_str("UART log output disabled.\r\n");
         break;
+    case DKS_CMD_LOGIN:
+        cmd_login();
+        break;
     case DKS_CMD_LINE_TOO_LONG:
         write_str("error: line_too_long\r\n");
         break;
@@ -1081,6 +1508,19 @@ static void console_task(void *arg)
 
 esp_err_t console_init(void)
 {
+    if (!s_login_mutex) {
+        s_login_mutex = xSemaphoreCreateMutex();
+        if (!s_login_mutex) {
+            return ESP_ERR_NO_MEM;
+        }
+    }
+    if (!s_login_sem) {
+        s_login_sem = xSemaphoreCreateBinary();
+        if (!s_login_sem) {
+            return ESP_ERR_NO_MEM;
+        }
+    }
+
     if (!uart_is_driver_installed(CONSOLE_UART)) {
         esp_err_t err = uart_driver_install(CONSOLE_UART, 2048, 0, 0, NULL, 0);
         if (err != ESP_OK) {

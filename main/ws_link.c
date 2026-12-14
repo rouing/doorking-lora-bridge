@@ -11,6 +11,7 @@
 #include <sys/socket.h>
 #include "bridge_proto.h"
 #include "clock_trust.h"
+#include "console.h"
 #include "device_identity.h"
 #include "dks_backoff.h"
 #include "dks_backoff_persist.h"
@@ -333,6 +334,7 @@ static void ws_event_handler(void *handler_args, esp_event_base_t base, int32_t 
         clock_trust_on_disconnect();
         sec2_mgr_on_ws_disconnect();
         prov_mgr_on_ws_disconnect();
+        console_on_ws_disconnect();
         if (s_conn_done_sem) {
             xSemaphoreGive(s_conn_done_sem);
         }
@@ -789,6 +791,7 @@ static void ws_supervisor_task(void *arg)
 
         watchdog_safe_destroy_client(client, wdt_subscribed);
         clock_trust_on_disconnect();
+        console_on_ws_disconnect();
 
         uint32_t delay_s = compute_reconnect_backoff_s(close_code, http_status, &exp_backoff_s);
         bool mandated = is_mandated_wait_code(close_code, http_status);
@@ -921,6 +924,17 @@ void ws_bridge_get_status(ws_bridge_status_t *out)
     usb_serial_host_get_status(&usb);
     out->serial_ready = usb.connected;
     out->tx_buf_used = tx_rb_used();
+}
+
+bool ws_bridge_is_connected(void)
+{
+    if (!s_state_mutex) {
+        return false;
+    }
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    bool ready = s_connected && s_authenticated;
+    xSemaphoreGive(s_state_mutex);
+    return ready;
 }
 
 bool ws_bridge_is_session_open(void)

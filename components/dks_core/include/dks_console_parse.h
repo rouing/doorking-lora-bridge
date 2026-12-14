@@ -39,6 +39,7 @@ typedef enum {
     DKS_CMD_FACTORY_RESET,
     DKS_CMD_LOG_ON,
     DKS_CMD_LOG_OFF,
+    DKS_CMD_LOGIN,
 } dks_console_cmd_kind_t;
 
 typedef struct {

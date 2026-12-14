@@ -1,6 +1,6 @@
 # DoorKing RS-232 USB Bridge Wire Protocol (`docs/PROTOCOL.md`)
 
-This document specifies the device-side WebSocket wire contract (**DC-1 through DC-21**, **DC-23**, **DC-26**, and **DC-27**, with **DC-22** reserved) between the ESP32-P4 bridge firmware (`p4-eth` and `p4-wifi6`, `v1.8.0`) and the DoorKing server (`/api/bridge/v1`), the local **Provisioning Contract (PC-1 through PC-21)**, the **Serial Console Contract (CC-1 through CC-9, CC-13, and CC-14**, with **CC-10** reserved), **Radio Command Transactions (RCT) & `RC-9` AT Grammar**, and the **Remote Administration Contract (RC-1 through RC-14**, **RC-22**, and **RC-23**, with **RC-15 through RC-21** reserved). See [`docs/BENCH.md`](BENCH.md) for the hardware verification checklist (`B-1` through `B-39`).
+This document specifies the device-side WebSocket wire contract (**DC-1 through DC-21**, **DC-23**, **DC-24**, **DC-26**, and **DC-27**, with **DC-22** reserved) between the ESP32-P4 bridge firmware (`p4-eth` and `p4-wifi6`, `v1.9.0`) and the DoorKing server (`/api/bridge/v1`), the local **Provisioning Contract (PC-1 through PC-21)**, the **Serial Console Contract (CC-1 through CC-9**, **CC-11 through CC-14**, with **CC-10** reserved), **Radio Command Transactions (RCT) & `RC-9` AT Grammar**, and the **Remote Administration Contract (RC-1 through RC-14**, **RC-22**, and **RC-23**, with **RC-15 through RC-21** reserved). See [`docs/BENCH.md`](BENCH.md) for the hardware verification checklist (`B-1` through `B-39`).
 
 ---
 
@@ -285,12 +285,23 @@ If `+++\r\n` is forwarded during a board session, the bridge reports `radio_comm
 - **Extensions (`RC-14`):** Extended in Wave F10 (`local_auth_grant`, `local_user_set`, `RC-22`, `RC-23`) and Wave F12 (`ota_start`, `ota_status`, `ota_abort`, `RC-24`–`RC-26`). Builds before those waves answer `unknown_op`.
 
 ### `DC-22` — Stick Firmware Update *(Reserved — Conditional Wave F9, Gated on `B-16`)*
-- **Status in `v1.8.0`:** **Reserved (not built in this release).** Updating the Waveshare USB-TO-LoRa stick through the bridge is conditional on listen-only bench check `B-16` ([`docs/BENCH.md`](BENCH.md)) proving that the stick emits the exact ready line `3F 3E 01 0A` (`?>\x01\n`) unprompted upon entering bootloader update mode with zero bytes written (`INV-20`, `UD-F3`). Until `B-16` passes and conditional Wave F9 is built, sticks must be updated on a computer away from the gate, `"stick_update"` is omitted from `hello.features`, and `DC-22` (the `admin` operations `stick_update_info`, `stick_update_begin`, `stick_update_data`, `stick_update_cancel` and the unsolicited device-to-server `{"type":"stick_update",...}` event specified in `RC-15`–`RC-21`) remains reserved.
+- **Status in `v1.9.0`:** **Reserved (not built in this release).** Updating the Waveshare USB-TO-LoRa stick through the bridge is conditional on listen-only bench check `B-16` ([`docs/BENCH.md`](BENCH.md)) proving that the stick emits the exact ready line `3F 3E 01 0A` (`?>\x01\n`) unprompted upon entering bootloader update mode with zero bytes written (`INV-20`, `UD-F3`). Until `B-16` passes and conditional Wave F9 is built, sticks must be updated on a computer away from the gate, `"stick_update"` is omitted from `hello.features`, and `DC-22` (the `admin` operations `stick_update_info`, `stick_update_begin`, `stick_update_data`, `stick_update_cancel` and the unsolicited device-to-server `{"type":"stick_update",...}` event specified in `RC-15`–`RC-21`) remains reserved.
 
 ### `DC-23` — Local-Auth and Break-Glass Admin Messages (`AD-39`, `UD-F14`, `UD-F15`, Wave F10)
 - Carried inside the `admin` / `admin_result` envelope (`RC-1`, `RC-22`, `RC-23`) and paced through `text_pacer.c` (`DC-12`, priority tier 3).
 - **`local_auth_grant` (`RC-22`):** Server pushes a single-use, RAM-only SRP6a salt and 384-byte verifier with `grantId` and `ttlS` (`30..600` s, default `300` s). Cleared on first successful Security 2 handshake (`SETUP_OK`), TTL expiry, or WebSocket disconnect/reconnect.
 - **`local_user_set` (`RC-23`):** Server pushes `{username, saltB64, verifierB64, generation}` on first `welcome` (`unassigned` or `assigned`) and re-rolls it on reconnect after an offline event/reveal. Persisted atomically in NVS `bridge_cfg` alongside `linked = 1`, zeroizing the RAM/RTC Local Claim Code (`DC-15`).
+
+### `DC-24` — Console Device-Code Sign-In and Gate Assignment Messages (`AD-41`, `UD-F19`, Wave F11)
+- `hello.features` includes `"console_auth"` when UART0 `login` (`CC-11`, `CC-12`) is compiled in.
+- **Device -> server** (paced through `text_pacer.c`, priority tier 4, `DC-12`):
+  - `{"type":"console_auth_start","id":<uint32>}` — sent when the operator runs `login` on UART0 (`CC-11`). Allowed in `pending`, `unassigned`, and `assigned` server states (`welcome` active).
+  - `{"type":"console_gate_assign","id":<uint32>,"gatePhone":"<phone>"}` — sent after the operator selects a gate from the ANSI/numeric menu (`CC-12`).
+- **Server -> device:**
+  - `{"type":"console_auth_challenge","id":<uint32>,"code":"XXXX-XXXX","url":"https://<host>/approve","expiresInS":300}`.
+  - `{"type":"console_auth_result","id":<uint32>,"status":"approved"|"denied"|"expired","user"?:"<displayName>","gates"?:[{"phone":"...","name":"...","assigned":<bool>},...]}` (on a `pending` unlinked bridge, approval also claims the bridge to the approving user and pushes `local_user_set`).
+  - `{"type":"console_gate_assign_result","id":<uint32>,"ok":<bool>,"error"?:"<code>"}` — server re-checks `gate-admin` permission, updates assignment, and writes an audit log entry with the operator's identity.
+- Only one console sign-in flow may be active at a time; unsolicited or mismatched `id` messages are ignored. No account password is ever typed at or sent to the bridge (`INV-29`).
 
 ### `DC-26` — Link State and Break-Glass Generation in `hello` and `status` (`AD-39`, `UD-F14`, `UD-F15`, Wave F10)
 - Both `hello` (`DC-6`) and `status` (`DC-13`) carry `"linked": <bool>` (`bridge_cfg/linked == 1`) and `"localUserGen": <uint32>` (`0` when no break-glass credential has been persisted yet).
@@ -720,6 +731,31 @@ Leaving command mode... confirmed. Radio back in stream mode.
 - No console command ever reads, prints, or exports the P-256 private key (`PC-10`).
 - While `linked == 0`, the `RTC_NOINIT_ATTR` Local Claim Code (`XXXX-XXXX`) is written directly to UART0 (`DC-15`, `CC-13`) and is never written into the `log_ring` buffer returned by `logs_get` (`RC-12`).
 
+### `CC-11` — `login` Device-Code Sign-In (`AD-41`, `INV-29`, `UD-F19`, Wave F11)
+- Allowed whenever `welcome` is active (`pending`, `unassigned`, and `assigned` server states). On a `pending` (`linked == 0`) bridge, approving the code claims the bridge to the approving user and assigns a gate in one flow (`DC-24`).
+- If `welcome` is not active (offline), `login` prints:
+  ```text
+  Offline: server sign-in unavailable (local settings still work without sign-in)
+  ```
+  and returns to `dks> `.
+- When online, `login` enables the dialog-active holdback flag (`AD-37`, suspending live UART0 logs), sends `console_auth_start` (`DC-24`), and waits up to `15 s` in `<= 5 s` watchdog-safe slices for `console_auth_challenge`.
+- On challenge, prints:
+  ```text
+  Approve sign-in in your DoorKing app or browser:
+    URL:  https://<host>/approve
+    Code: XXXX-XXXX
+  Waiting for approval (300 s)... press Ctrl-C or Esc to cancel.
+  ```
+- Polls UART0 in `<= 5 s` watchdog-safe slices for `Ctrl-C` (`0x03`) or `Esc` (`0x1B`) to cancel locally while waiting for `console_auth_result`.
+- On `denied` or `expired`, prints the status, clears the dialog-active flag (printing `(N log lines held)` if `N > 0`), and returns to `dks> `. On `approved`, prints `Signed in as <user>.` and enters the gate picker menu (`CC-12`). No account password is ever prompted for or typed at UART0 (`INV-29`).
+
+### `CC-12` — ANSI VT100 Arrow-Key Gate Picker Menu (`AD-41`, `UD-F19`, Wave F11)
+- Implemented in pure-C `components/dks_core/src/console_menu.c` over raw UART0 bytes (`uart_read_bytes`; ESP-IDF `linenoise` consumes arrow keys internally and is not used).
+- Renders a GRUB-style menu using standard VT100 sequences (`ESC[7m` reverse-video highlight for the selected row, `ESC[0m` reset, `ESC[2J`/`ESC[H` redraw), showing each gate's index (`1..N`), name, phone, and `[current]` marker if already assigned.
+- **Keys:** `ESC [ A` or `ESC O A` (Up), `ESC [ B` or `ESC O B` (Down), `CR`/`LF` (Enter to confirm), `Esc` / `q` / `Ctrl-C` (cancel), plus **numeric `1..N` + Enter fallback** for dumb terminals without ANSI arrow keys.
+- **Lone `Esc` disambiguation (`R5-14`):** After an `ESC` byte (`0x1B`), the parser waits `80 ms` (`50..100 ms` window) for a following `[` or `O`. If none arrives within the timeout, `ESC` is treated as cancel; otherwise the CSI/SS3 sequence is parsed and unknown final bytes are ignored.
+- On selection, sends `console_gate_assign` (`DC-24`), waits up to `15 s` in `<= 5 s` slices for `console_gate_assign_result`, prints `Assigned to "<name>" (<phone>). Audit logged.` (or `error: <code>`), clears the dialog-active flag, and prints `(N log lines held)` (`CC-3`).
+
 ### `CC-13` — `claim-code` and `ble start` Commands (`UD-F21`, `UD-F22`, `DC-15`, `PC-19`)
 - **`claim-code`** (both `p4-eth` and `p4-wifi6`):
   - When `linked == 0`, prints `Claim Code: XXXX-XXXX` directly to UART0 (bypassing `log_ring`).
@@ -743,7 +779,7 @@ Replace the legacy 5 s and 15 s BOOT button holds on Waveshare ESP32-P4 boards w
     Warning: hardware ECDSA eFuse key in BLOCK_KEY5 is immutable; NVS settings erased, hardware identity unchanged. Restarting.
     ```
 
-*(Note: `CC-10` is reserved for conditional Wave F9 stick firmware updates, and `CC-11` – `CC-12` specify Wave F11 USB-C UART0 `login` device-code sign-in and the ANSI VT100 arrow-key gate picker menu.)*
+*(Note: `CC-10` is reserved for conditional Wave F9 stick firmware updates.)*
 
 ---
 

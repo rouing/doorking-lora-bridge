@@ -6,9 +6,15 @@ import {
   MAX_BINARY_FRAME_BYTES,
   MAX_TEXT_FRAME_BYTES,
   buildAdminRequest,
+  buildConsoleAuthChallenge,
+  buildConsoleAuthResult,
+  buildConsoleGateAssignResult,
   buildSessionClose,
   buildSessionOpen,
+  generateClaimCode,
   validateAdminResult,
+  validateConsoleAuthStart,
+  validateConsoleGateAssign,
   validateCredit,
   validateHello,
   validateSessionAck,
@@ -162,6 +168,14 @@ export class SimServer {
     this.creditWindow = options.creditWindow ?? 16384;
     this.messageFlood = options.messageFlood ?? 0;
     this.certMode = options.certMode ?? 'valid';
+    this.consoleAuthGates = (
+      options.consoleAuthGates ?? [
+        { phone: '+15550100100', name: 'Main Gate', assigned: false },
+        { phone: '+15550100200', name: 'North Gate', assigned: true },
+      ]
+    ).map((g) => ({ ...g }));
+    this.pendingConsoleAuths = new Map();
+    this.consoleAuthAuditLog = [];
 
     const { keyPem, certPem } =
       options.keyPem && options.certPem
@@ -300,6 +314,11 @@ export class SimServer {
       errors: [],
       adminResults: [],
       sessionAcks: [],
+      consoleAuthRequests: [],
+      consoleGateAssigns: [],
+      consoleAuthUser: null,
+      consoleAuthGates: null,
+      consoleAuthApproved: false,
       credits: [],
       binaryReceived: [],
       unackedBytes: 0,
@@ -448,6 +467,82 @@ export class SimServer {
           }
           break;
         }
+        case 'console_auth_start': {
+          if (!validateConsoleAuthStart(msg)) break;
+          conn.consoleAuthRequests.push(msg);
+          const code = generateClaimCode();
+          const url = `https://${this.expectedHost}/approve`;
+          const expiresInS = 300;
+          this.pendingConsoleAuths.set(code, {
+            deviceId: conn.deviceId,
+            id: msg.id,
+            code,
+            url,
+            expiresInS,
+            status: 'pending',
+            user: null,
+            gates: null,
+          });
+          sendJson(
+            buildConsoleAuthChallenge({
+              id: msg.id,
+              code,
+              url,
+              expiresInS,
+            }),
+          );
+          resolveWaiter('console_auth_start', { ...msg, code, url, expiresInS });
+          break;
+        }
+        case 'console_gate_assign': {
+          if (!validateConsoleGateAssign(msg)) break;
+          conn.consoleGateAssigns.push(msg);
+          if (!conn.consoleAuthApproved || !Array.isArray(conn.consoleAuthGates)) {
+            sendJson(
+              buildConsoleGateAssignResult({
+                id: msg.id,
+                ok: false,
+                error: 'unauthorized',
+              }),
+            );
+            resolveWaiter('console_gate_assign', msg);
+            break;
+          }
+          const gate = conn.consoleAuthGates.find((g) => g.phone === msg.gatePhone);
+          if (!gate) {
+            sendJson(
+              buildConsoleGateAssignResult({
+                id: msg.id,
+                ok: false,
+                error: 'gate_not_found',
+              }),
+            );
+            resolveWaiter('console_gate_assign', msg);
+            break;
+          }
+          for (const g of this.consoleAuthGates) {
+            g.assigned = g.phone === msg.gatePhone;
+          }
+          for (const g of conn.consoleAuthGates) {
+            g.assigned = g.phone === msg.gatePhone;
+          }
+          this.consoleAuthAuditLog.push({
+            deviceId: conn.deviceId,
+            id: msg.id,
+            user: conn.consoleAuthUser,
+            gatePhone: gate.phone,
+            gateName: gate.name,
+            at: Date.now(),
+          });
+          sendJson(
+            buildConsoleGateAssignResult({
+              id: msg.id,
+              ok: true,
+            }),
+          );
+          resolveWaiter('console_gate_assign', msg);
+          break;
+        }
         default:
           break;
       }
@@ -542,6 +637,80 @@ export class SimServer {
       { username, saltB64, verifierB64, generation },
       timeoutMs,
     );
+  }
+
+  approveConsoleAuth(code, { user = 'Operator Alice', gates } = {}) {
+    const pending = this.pendingConsoleAuths.get(code);
+    if (!pending || pending.status !== 'pending') {
+      throw new Error(`No pending console auth for code: ${code}`);
+    }
+    const conn = this.devices.get(pending.deviceId);
+    if (!conn || conn.closed || conn.ws.readyState !== WebSocket.OPEN) {
+      throw new Error(`Device ${pending.deviceId} is not connected`);
+    }
+    const gateList = (gates ?? this.consoleAuthGates).map((g) => ({ ...g }));
+    pending.status = 'approved';
+    pending.user = user;
+    pending.gates = gateList;
+    conn.consoleAuthUser = user;
+    conn.consoleAuthGates = gateList;
+    conn.consoleAuthApproved = true;
+    if (!conn.linked) {
+      conn.linked = true;
+    }
+    conn.ws.send(
+      JSON.stringify(
+        buildConsoleAuthResult({
+          id: pending.id,
+          status: 'approved',
+          user,
+          gates: gateList,
+        }),
+      ),
+    );
+    return pending;
+  }
+
+  denyConsoleAuth(code) {
+    const pending = this.pendingConsoleAuths.get(code);
+    if (!pending || pending.status !== 'pending') {
+      throw new Error(`No pending console auth for code: ${code}`);
+    }
+    const conn = this.devices.get(pending.deviceId);
+    if (!conn || conn.closed || conn.ws.readyState !== WebSocket.OPEN) {
+      throw new Error(`Device ${pending.deviceId} is not connected`);
+    }
+    pending.status = 'denied';
+    conn.ws.send(
+      JSON.stringify(
+        buildConsoleAuthResult({
+          id: pending.id,
+          status: 'denied',
+        }),
+      ),
+    );
+    return pending;
+  }
+
+  expireConsoleAuth(code) {
+    const pending = this.pendingConsoleAuths.get(code);
+    if (!pending || pending.status !== 'pending') {
+      throw new Error(`No pending console auth for code: ${code}`);
+    }
+    const conn = this.devices.get(pending.deviceId);
+    if (!conn || conn.closed || conn.ws.readyState !== WebSocket.OPEN) {
+      throw new Error(`Device ${pending.deviceId} is not connected`);
+    }
+    pending.status = 'expired';
+    conn.ws.send(
+      JSON.stringify(
+        buildConsoleAuthResult({
+          id: pending.id,
+          status: 'expired',
+        }),
+      ),
+    );
+    return pending;
   }
 
   async sendBinaryWithCredits(deviceId, payload) {

@@ -236,6 +236,8 @@ dks_console_cmd_kind_t dks_console_parse(
         } else {
             local.kind = DKS_CMD_INVALID_ARGS;
         }
+    } else if (ascii_eq_ci(cmd, "login")) {
+        local.kind = (ntok == 1U) ? DKS_CMD_LOGIN : DKS_CMD_INVALID_ARGS;
     } else {
         local.kind = DKS_CMD_UNKNOWN;
     }

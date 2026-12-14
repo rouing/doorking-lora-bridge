@@ -133,6 +133,9 @@ cJSON *dks_proto_build_hello(const dks_hello_params_t *p)
     if (p->local_auth_enabled) {
         cJSON_AddItemToArray(features, cJSON_CreateString("local_auth"));
     }
+    if (p->console_auth_enabled) {
+        cJSON_AddItemToArray(features, cJSON_CreateString("console_auth"));
+    }
     if (p->key_source && strcmp(p->key_source, "ecdsa_efuse") == 0) {
         cJSON_AddItemToArray(features, cJSON_CreateString("hw_ecdsa"));
     }
@@ -216,4 +219,315 @@ cJSON *dks_proto_build_credit(uint32_t session_id, uint32_t written)
         return NULL;
     }
     return root;
+}
+
+static bool serialize_cjson(cJSON *root, char *out, size_t cap)
+{
+    if (!root || !out || cap == 0U) {
+        if (root) {
+            cJSON_Delete(root);
+        }
+        return false;
+    }
+    char *printed = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (!printed) {
+        return false;
+    }
+    size_t len = strlen(printed);
+    if (len >= cap) {
+        cJSON_free(printed);
+        out[0] = '\0';
+        return false;
+    }
+    memcpy(out, printed, len + 1U);
+    cJSON_free(printed);
+    return true;
+}
+
+static bool copy_json_display_str(
+    const cJSON *obj,
+    const char *key,
+    bool required,
+    bool allow_empty,
+    char *dst,
+    size_t dst_cap)
+{
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(obj, key);
+    if (!item || cJSON_IsNull(item)) {
+        if (required) {
+            return false;
+        }
+        if (dst_cap > 0U) {
+            dst[0] = '\0';
+        }
+        return true;
+    }
+    if (!cJSON_IsString(item) || !item->valuestring || dst_cap == 0U) {
+        return false;
+    }
+    size_t out_len = 0U;
+    for (const unsigned char *p = (const unsigned char *)item->valuestring;
+         *p != '\0' && out_len + 1U < dst_cap;
+         p++) {
+        if (*p < 0x20U || *p == 0x7FU) {
+            continue;
+        }
+        dst[out_len++] = (char)*p;
+    }
+    dst[out_len] = '\0';
+    if (!allow_empty && out_len == 0U) {
+        return false;
+    }
+    return true;
+}
+
+static bool copy_json_strict_str(
+    const cJSON *obj,
+    const char *key,
+    bool required,
+    bool allow_empty,
+    char *dst,
+    size_t dst_cap)
+{
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(obj, key);
+    if (!item || cJSON_IsNull(item)) {
+        if (required) {
+            return false;
+        }
+        if (dst_cap > 0U) {
+            dst[0] = '\0';
+        }
+        return true;
+    }
+    if (!cJSON_IsString(item) || !item->valuestring || dst_cap == 0U) {
+        return false;
+    }
+    size_t len = strlen(item->valuestring);
+    if (!allow_empty && len == 0U) {
+        return false;
+    }
+    if (len >= dst_cap) {
+        return false;
+    }
+    for (size_t i = 0U; i < len; i++) {
+        unsigned char c = (unsigned char)item->valuestring[i];
+        if (c < 0x20U || c == 0x7FU) {
+            return false;
+        }
+    }
+    memcpy(dst, item->valuestring, len + 1U);
+    return true;
+}
+
+static cJSON *parse_dc24_object(const char *json, const char *expected_type, uint32_t *out_id)
+{
+    if (!json || !dks_json_check_depth(json, 16U)) {
+        return NULL;
+    }
+    cJSON *root = cJSON_Parse(json);
+    if (!root || !cJSON_IsObject(root)) {
+        cJSON_Delete(root);
+        return NULL;
+    }
+    const cJSON *type = cJSON_GetObjectItemCaseSensitive(root, "type");
+    if (!cJSON_IsString(type) || !type->valuestring ||
+        strcmp(type->valuestring, expected_type) != 0) {
+        cJSON_Delete(root);
+        return NULL;
+    }
+    if (!dks_proto_parse_session_id(cJSON_GetObjectItemCaseSensitive(root, "id"), out_id)) {
+        cJSON_Delete(root);
+        return NULL;
+    }
+    return root;
+}
+
+bool dks_proto_build_console_auth_start(uint32_t id, char *out, size_t cap)
+{
+    if (id == 0U || !out || cap == 0U) {
+        return false;
+    }
+    cJSON *root = cJSON_CreateObject();
+    if (!root) {
+        return false;
+    }
+    if (!cJSON_AddStringToObject(root, "type", "console_auth_start") ||
+        !cJSON_AddNumberToObject(root, "id", (double)id)) {
+        cJSON_Delete(root);
+        return false;
+    }
+    return serialize_cjson(root, out, cap);
+}
+
+bool dks_proto_build_console_gate_assign(
+    uint32_t id,
+    const char *gate_phone,
+    char *out,
+    size_t cap)
+{
+    if (id == 0U || !gate_phone || gate_phone[0] == '\0' || !out || cap == 0U) {
+        return false;
+    }
+    cJSON *root = cJSON_CreateObject();
+    if (!root) {
+        return false;
+    }
+    if (!cJSON_AddStringToObject(root, "type", "console_gate_assign") ||
+        !cJSON_AddNumberToObject(root, "id", (double)id) ||
+        !cJSON_AddStringToObject(root, "gatePhone", gate_phone)) {
+        cJSON_Delete(root);
+        return false;
+    }
+    return serialize_cjson(root, out, cap);
+}
+
+bool dks_proto_parse_console_auth_challenge(
+    const char *json,
+    dks_console_auth_challenge_t *out)
+{
+    if (!out) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+
+    uint32_t id = 0U;
+    cJSON *root = parse_dc24_object(json, "console_auth_challenge", &id);
+    if (!root) {
+        return false;
+    }
+    out->id = id;
+
+    if (!copy_json_display_str(root, "code", true, false, out->code, sizeof(out->code)) ||
+        !copy_json_display_str(root, "url", true, false, out->url, sizeof(out->url)) ||
+        !dks_proto_parse_u32(cJSON_GetObjectItemCaseSensitive(root, "expiresInS"),
+                             &out->expires_in_s) ||
+        out->expires_in_s == 0U) {
+        cJSON_Delete(root);
+        memset(out, 0, sizeof(*out));
+        return false;
+    }
+
+    cJSON_Delete(root);
+    return true;
+}
+
+bool dks_proto_parse_console_auth_result(
+    const char *json,
+    dks_console_auth_result_t *out)
+{
+    if (!out) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+
+    uint32_t id = 0U;
+    cJSON *root = parse_dc24_object(json, "console_auth_result", &id);
+    if (!root) {
+        return false;
+    }
+    out->id = id;
+
+    if (!copy_json_strict_str(root, "status", true, false, out->status, sizeof(out->status))) {
+        cJSON_Delete(root);
+        memset(out, 0, sizeof(*out));
+        return false;
+    }
+    if (strcmp(out->status, "approved") == 0) {
+        out->ok = true;
+    } else if (strcmp(out->status, "denied") == 0 || strcmp(out->status, "expired") == 0) {
+        out->ok = false;
+    } else {
+        cJSON_Delete(root);
+        memset(out, 0, sizeof(*out));
+        return false;
+    }
+
+    if (!copy_json_display_str(root, "error", false, true, out->error, sizeof(out->error)) ||
+        !copy_json_display_str(root, "user", false, true, out->username, sizeof(out->username))) {
+        cJSON_Delete(root);
+        memset(out, 0, sizeof(*out));
+        return false;
+    }
+
+    const cJSON *gates = cJSON_GetObjectItemCaseSensitive(root, "gates");
+    if (gates && !cJSON_IsNull(gates)) {
+        if (!cJSON_IsArray(gates)) {
+            cJSON_Delete(root);
+            memset(out, 0, sizeof(*out));
+            return false;
+        }
+        int arr_size = cJSON_GetArraySize(gates);
+        if (arr_size > 0) {
+            out->total_gates = (size_t)arr_size;
+            if ((size_t)arr_size > DKS_MENU_MAX_GATES) {
+                out->gates_truncated = true;
+            }
+        }
+        const cJSON *g = NULL;
+        cJSON_ArrayForEach(g, gates) {
+            if (out->gate_count >= DKS_MENU_MAX_GATES) {
+                break;
+            }
+            if (!cJSON_IsObject(g)) {
+                cJSON_Delete(root);
+                memset(out, 0, sizeof(*out));
+                return false;
+            }
+            dks_menu_gate_t *dst = &out->gates[out->gate_count];
+            if (!copy_json_display_str(g, "name", true, false, dst->name, sizeof(dst->name)) ||
+                !copy_json_strict_str(g, "phone", true, false, dst->phone, sizeof(dst->phone))) {
+                cJSON_Delete(root);
+                memset(out, 0, sizeof(*out));
+                return false;
+            }
+            const cJSON *assigned = cJSON_GetObjectItemCaseSensitive(g, "assigned");
+            if (!cJSON_IsBool(assigned)) {
+                cJSON_Delete(root);
+                memset(out, 0, sizeof(*out));
+                return false;
+            }
+            dst->is_current = cJSON_IsTrue(assigned);
+            out->gate_count++;
+        }
+    }
+
+    cJSON_Delete(root);
+    return true;
+}
+
+bool dks_proto_parse_console_gate_assign_result(
+    const char *json,
+    dks_console_gate_assign_result_t *out)
+{
+    if (!out) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+
+    uint32_t id = 0U;
+    cJSON *root = parse_dc24_object(json, "console_gate_assign_result", &id);
+    if (!root) {
+        return false;
+    }
+    out->id = id;
+
+    const cJSON *ok_item = cJSON_GetObjectItemCaseSensitive(root, "ok");
+    if (!cJSON_IsBool(ok_item)) {
+        cJSON_Delete(root);
+        memset(out, 0, sizeof(*out));
+        return false;
+    }
+    out->ok = cJSON_IsTrue(ok_item);
+
+    if (!copy_json_display_str(root, "error", false, true, out->error, sizeof(out->error)) ||
+        !copy_json_display_str(root, "gateName", false, true, out->gate_name, sizeof(out->gate_name)) ||
+        !copy_json_strict_str(root, "gatePhone", false, true, out->gate_phone, sizeof(out->gate_phone))) {
+        cJSON_Delete(root);
+        memset(out, 0, sizeof(*out));
+        return false;
+    }
+
+    cJSON_Delete(root);
+    return true;
 }

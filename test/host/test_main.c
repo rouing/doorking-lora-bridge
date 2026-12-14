@@ -21,6 +21,7 @@ void register_at_grammar_tests(void);
 void register_at_txn_tests(void);
 void register_radio_state_tests(void);
 void register_console_parse_tests(void);
+void register_console_menu_tests(void);
 void register_clock_floor_tests(void);
 void register_admin_req_tests(void);
 void register_trial_tests(void);
@@ -56,6 +57,7 @@ int main(void)
     register_at_txn_tests();
     register_radio_state_tests();
     register_console_parse_tests();
+    register_console_menu_tests();
     register_clock_floor_tests();
     register_admin_req_tests();
     register_trial_tests();
