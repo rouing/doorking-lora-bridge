@@ -59,6 +59,8 @@ add_library(dks_core STATIC
     "${REPO_ROOT}/components/dks_core/src/admin_req.c"
     "${REPO_ROOT}/components/dks_core/src/trial.c"
     "${REPO_ROOT}/components/dks_core/src/log_page.c"
+    "${REPO_ROOT}/components/dks_core/src/sec2_session.c"
+    "${REPO_ROOT}/components/dks_core/src/bt_policy.c"
 )
 target_include_directories(dks_core PUBLIC "${REPO_ROOT}/components/dks_core/include")
 target_link_libraries(dks_core PUBLIC cjson)
@@ -91,6 +93,8 @@ add_executable(dks_host_tests
     test_admin_req.c
     test_trial.c
     test_log_page.c
+    test_sec2_session.c
+    test_bt_policy.c
     test_vectors.c
 )
 target_compile_definitions(dks_host_tests PRIVATE

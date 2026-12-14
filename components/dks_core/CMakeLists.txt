@@ -26,6 +26,8 @@ idf_component_register(
         "src/admin_req.c"
         "src/trial.c"
         "src/log_page.c"
+        "src/sec2_session.c"
+        "src/bt_policy.c"
     INCLUDE_DIRS "include"
 )
 

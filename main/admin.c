@@ -25,9 +25,11 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "log_ring.h"
+#include "prov_mgr.h"
 #include "radio_txn.h"
 #include "restart_gate.h"
 #include "sdkconfig.h"
+#include "sec2_mgr.h"
 #include "usb_serial_host.h"
 #include "wifi_mgr.h"
 #include "ws_bridge.h"
@@ -568,6 +570,48 @@ static bool handle_logs_get(int32_t id)
     return ok;
 }
 
+static bool handle_local_auth_grant(int32_t id)
+{
+    uint64_t now_s = (uint64_t)(esp_timer_get_time() / 1000000ULL);
+    if (!sec2_mgr_set_grant(s_req.grant_id, s_req.sec2_salt, s_req.sec2_verifier,
+                            now_s + (uint64_t)s_req.ttl_s)) {
+        return build_error_resp(id, "invalid_sec2_params", NULL, -1);
+    }
+
+    cJSON *root = create_ok_root(id);
+    if (!root) {
+        return false;
+    }
+    cJSON_AddStringToObject(root, "grantId", s_req.grant_id);
+    cJSON_AddNumberToObject(root, "expiresInS", (double)s_req.ttl_s);
+    bool ok = dks_admin_serialize_trimmed(root, s_resp_buf, sizeof(s_resp_buf));
+    cJSON_Delete(root);
+    return ok;
+}
+
+static bool handle_local_user_set(int32_t id)
+{
+    esp_err_t err = config_store_set_local_user(
+        s_req.username, s_req.sec2_salt, s_req.sec2_verifier, s_req.generation);
+    if (err != ESP_OK) {
+        return build_error_resp(id, "save_failed", NULL, -1);
+    }
+
+    (void)sec2_mgr_set_local_user(
+        s_req.username, s_req.sec2_salt, s_req.sec2_verifier, s_req.generation);
+    prov_mgr_on_linked_changed(true);
+
+    cJSON *root = create_ok_root(id);
+    if (!root) {
+        return false;
+    }
+    cJSON_AddNumberToObject(root, "generation", (double)s_req.generation);
+    cJSON_AddBoolToObject(root, "linked", 1);
+    bool ok = dks_admin_serialize_trimmed(root, s_resp_buf, sizeof(s_resp_buf));
+    cJSON_Delete(root);
+    return ok;
+}
+
 static void admin_task(void *arg)
 {
     (void)arg;
@@ -621,6 +665,12 @@ static void admin_task(void *arg)
                 break;
             case DKS_ADMIN_OP_LOGS_GET:
                 built = handle_logs_get(s_req.id);
+                break;
+            case DKS_ADMIN_OP_LOCAL_AUTH_GRANT:
+                built = handle_local_auth_grant(s_req.id);
+                break;
+            case DKS_ADMIN_OP_LOCAL_USER_SET:
+                built = handle_local_user_set(s_req.id);
                 break;
             default:
                 built = build_error_resp(s_req.id, "unknown_op", NULL, -1);

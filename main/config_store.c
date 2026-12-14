@@ -4,11 +4,13 @@
 #include <string.h>
 #include "sdkconfig.h"
 #include "dks_cfg_validate.h"
+#include "dks_sec2_session.h"
 #include "dks_trial.h"
 #include "dks_url_host.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "nvs.h"
+#include "ws_bridge.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 
@@ -18,6 +20,12 @@ static bridge_config_t s_cfg;
 static dks_trial_state_t s_trial_state;
 static SemaphoreHandle_t s_cfg_mutex = NULL;
 static bool s_commit_retry_pending = false;
+
+static bool s_lu_valid = false;
+static char s_lu_user[DKS_SEC2_USERNAME_MAX];
+static uint8_t s_lu_salt[DKS_SEC2_SALT_LEN];
+static uint8_t s_lu_ver[DKS_SEC2_VERIFIER_LEN];
+static uint32_t s_lu_gen = 0;
 
 #define CONFIG_PREV_NET_VERSION 1
 
@@ -148,6 +156,25 @@ esp_err_t config_store_load(void)
         loaded.linked = (u8v != 0);
     }
 
+    bool lu_valid = false;
+    char lu_user[DKS_SEC2_USERNAME_MAX] = {0};
+    uint8_t lu_salt[DKS_SEC2_SALT_LEN] = {0};
+    uint8_t lu_ver[DKS_SEC2_VERIFIER_LEN] = {0};
+    uint32_t lu_gen = 0;
+    size_t lu_user_len = sizeof(lu_user);
+    size_t lu_salt_len = sizeof(lu_salt);
+    size_t lu_ver_len = sizeof(lu_ver);
+    if (nvs_get_str(h, "lu_user", lu_user, &lu_user_len) == ESP_OK &&
+        lu_user[0] != '\0' &&
+        nvs_get_blob(h, "lu_salt", lu_salt, &lu_salt_len) == ESP_OK &&
+        lu_salt_len == DKS_SEC2_SALT_LEN &&
+        nvs_get_blob(h, "lu_ver", lu_ver, &lu_ver_len) == ESP_OK &&
+        lu_ver_len == DKS_SEC2_VERIFIER_LEN &&
+        nvs_get_u32(h, "lu_gen", &lu_gen) == ESP_OK &&
+        lu_gen > 0U) {
+        lu_valid = true;
+    }
+
     uint8_t trial_u8 = 0;
     if (nvs_get_u8(h, "trial", &trial_u8) != ESP_OK) {
         trial_u8 = 0;
@@ -196,6 +223,18 @@ esp_err_t config_store_load(void)
 
     xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
     s_cfg = loaded;
+    s_lu_valid = lu_valid;
+    if (lu_valid) {
+        memcpy(s_lu_user, lu_user, sizeof(s_lu_user));
+        memcpy(s_lu_salt, lu_salt, sizeof(s_lu_salt));
+        memcpy(s_lu_ver, lu_ver, sizeof(s_lu_ver));
+        s_lu_gen = lu_gen;
+    } else {
+        memset(s_lu_user, 0, sizeof(s_lu_user));
+        memset(s_lu_salt, 0, sizeof(s_lu_salt));
+        memset(s_lu_ver, 0, sizeof(s_lu_ver));
+        s_lu_gen = 0;
+    }
     s_trial_state.active = trial_active;
     s_trial_state.last_change = (dks_trial_last_change_t)last_chg_u8;
     s_trial_state.armed_uptime_s = 0;
@@ -359,6 +398,111 @@ esp_err_t config_store_set_linked(bool linked)
     return err;
 }
 
+esp_err_t config_store_set_local_user(const char *username,
+                                      const uint8_t salt[16],
+                                      const uint8_t verifier[384],
+                                      uint32_t generation)
+{
+    if (!username || !salt || !verifier || generation == 0U) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    size_t ulen = strlen(username);
+    if (ulen == 0U || ulen >= DKS_SEC2_USERNAME_MAX) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    ensure_mutex();
+    xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
+
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(CONFIG_NVS_NAMESPACE, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        xSemaphoreGive(s_cfg_mutex);
+        return err;
+    }
+
+    if ((err = nvs_set_str(h, "lu_user", username)) == ESP_OK &&
+        (err = nvs_set_blob(h, "lu_salt", salt, DKS_SEC2_SALT_LEN)) == ESP_OK &&
+        (err = nvs_set_blob(h, "lu_ver", verifier, DKS_SEC2_VERIFIER_LEN)) == ESP_OK &&
+        (err = nvs_set_u32(h, "lu_gen", generation)) == ESP_OK &&
+        (err = nvs_set_u8(h, "linked", 1)) == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    nvs_close(h);
+
+    bool should_zeroize = false;
+    if (err == ESP_OK) {
+        dks_sec2_link_transition_t tr = dks_sec2_on_local_user_persisted(&s_cfg.linked);
+        should_zeroize = tr.should_zeroize_claim_code;
+        s_lu_valid = true;
+        memcpy(s_lu_user, username, ulen + 1U);
+        memcpy(s_lu_salt, salt, DKS_SEC2_SALT_LEN);
+        memcpy(s_lu_ver, verifier, DKS_SEC2_VERIFIER_LEN);
+        s_lu_gen = generation;
+    }
+    xSemaphoreGive(s_cfg_mutex);
+
+    if (err == ESP_OK) {
+        if (should_zeroize) {
+            ws_bridge_zeroize_claim_code();
+        }
+        ESP_LOGI(TAG, "Break-glass local user persisted (gen=%" PRIu32 ", linked=1)", generation);
+    } else {
+        ESP_LOGE(TAG, "Failed persisting break-glass local user: %s", esp_err_to_name(err));
+    }
+    return err;
+}
+
+bool config_store_is_linked(void)
+{
+    ensure_mutex();
+    xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
+    bool linked = s_cfg.linked;
+    xSemaphoreGive(s_cfg_mutex);
+    return linked;
+}
+
+bool config_store_get_local_user(char *out_username,
+                                 size_t user_cap,
+                                 uint8_t out_salt[16],
+                                 uint8_t out_verifier[384],
+                                 uint32_t *out_generation)
+{
+    ensure_mutex();
+    xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
+    bool valid = s_lu_valid;
+    if (valid) {
+        if (out_username && user_cap > 0U) {
+            size_t len = strnlen(s_lu_user, sizeof(s_lu_user));
+            if (len >= user_cap) {
+                len = user_cap - 1U;
+            }
+            memcpy(out_username, s_lu_user, len);
+            out_username[len] = '\0';
+        }
+        if (out_salt) {
+            memcpy(out_salt, s_lu_salt, DKS_SEC2_SALT_LEN);
+        }
+        if (out_verifier) {
+            memcpy(out_verifier, s_lu_ver, DKS_SEC2_VERIFIER_LEN);
+        }
+        if (out_generation) {
+            *out_generation = s_lu_gen;
+        }
+    }
+    xSemaphoreGive(s_cfg_mutex);
+    return valid;
+}
+
+uint32_t config_store_get_local_user_gen(void)
+{
+    ensure_mutex();
+    xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
+    uint32_t gen = s_lu_valid ? s_lu_gen : 0U;
+    xSemaphoreGive(s_cfg_mutex);
+    return gen;
+}
+
 esp_err_t config_store_reset(void)
 {
     ensure_mutex();
@@ -375,6 +519,11 @@ esp_err_t config_store_reset(void)
 
     xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
     config_store_defaults(&s_cfg);
+    s_lu_valid = false;
+    memset(s_lu_user, 0, sizeof(s_lu_user));
+    memset(s_lu_salt, 0, sizeof(s_lu_salt));
+    memset(s_lu_ver, 0, sizeof(s_lu_ver));
+    s_lu_gen = 0;
     memset(&s_trial_state, 0, sizeof(s_trial_state));
     s_trial_state.last_change = DKS_TRIAL_CHG_NONE;
     s_commit_retry_pending = false;

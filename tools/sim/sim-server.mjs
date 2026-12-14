@@ -294,6 +294,8 @@ export class SimServer {
       authenticated: false,
       welcomed: false,
       hello: null,
+      linked: false,
+      localUserGen: 0,
       statuses: [],
       errors: [],
       adminResults: [],
@@ -398,6 +400,8 @@ export class SimServer {
             return;
           }
           conn.hello = msg;
+          conn.linked = msg.linked;
+          conn.localUserGen = msg.localUserGen;
           resolveWaiter('hello', msg);
           if (this.closeCode && this.closeAfter === 'hello') {
             ws.close(this.closeCode, 'fault_after_hello');
@@ -406,6 +410,8 @@ export class SimServer {
         }
         case 'status': {
           conn.statuses.push(msg);
+          if (typeof msg.linked === 'boolean') conn.linked = msg.linked;
+          if (Number.isInteger(msg.localUserGen)) conn.localUserGen = msg.localUserGen;
           resolveWaiter('status', msg);
           break;
         }
@@ -519,6 +525,23 @@ export class SimServer {
     const p = this.waitForEvent(deviceId, `admin_result:${id}`, timeoutMs);
     this.sendAdmin(deviceId, id, op, fields);
     return p;
+  }
+
+  async sendLocalAuthGrant(deviceId, id, { grantId, saltB64, verifierB64, ttlS, username }, timeoutMs = 5000) {
+    const fields = { grantId, saltB64, verifierB64 };
+    if (ttlS !== undefined) fields.ttlS = ttlS;
+    if (username !== undefined) fields.username = username;
+    return this.requestAdmin(deviceId, id, 'local_auth_grant', fields, timeoutMs);
+  }
+
+  async sendLocalUserSet(deviceId, id, { username, saltB64, verifierB64, generation }, timeoutMs = 5000) {
+    return this.requestAdmin(
+      deviceId,
+      id,
+      'local_user_set',
+      { username, saltB64, verifierB64, generation },
+      timeoutMs,
+    );
   }
 
   async sendBinaryWithCredits(deviceId, payload) {

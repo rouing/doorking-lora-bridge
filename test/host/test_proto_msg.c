@@ -115,6 +115,7 @@ static void test_proto_hello_metadata_and_gpio_matrix(void)
         .local_user_gen = 0,
         .claim_code_hash = hash64,
         .wireless_enabled = false,
+        .local_auth_enabled = false,
         .ext_led_gpio = -1,
         .ext_btn_gpio = -1,
     };
@@ -129,25 +130,33 @@ static void test_proto_hello_metadata_and_gpio_matrix(void)
     const cJSON *f1 = cJSON_GetObjectItemCaseSensitive(h1, "features");
     TEST_ASSERT_FALSE(json_has_feature(f1, "wifi"));
     TEST_ASSERT_FALSE(json_has_feature(f1, "ble"));
+    TEST_ASSERT_FALSE(json_has_feature(f1, "local_auth"));
     TEST_ASSERT_FALSE(json_has_feature(f1, "hw_ecdsa"));
     TEST_ASSERT_FALSE(json_has_feature(f1, "identify_led"));
     TEST_ASSERT_FALSE(json_has_feature(f1, "boot_button"));
+    TEST_ASSERT_TRUE(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(h1, "linked")));
+    TEST_ASSERT_EQUAL_INT(0, cJSON_GetObjectItemCaseSensitive(h1, "localUserGen")->valueint);
     cJSON_Delete(h1);
 
-    /* p4-wifi6, linked=true (claimCodeHash omitted!), ecdsa_efuse, LED=4, BTN=-1 */
+    /* p4-wifi6, linked=true (claimCodeHash omitted!), local_auth=true, ecdsa_efuse, LED=4, BTN=-1 */
     p.board = "waveshare-esp32-p4-nano-wifi6-db";
     p.board_variant = "p4-wifi6";
     p.key_source = "ecdsa_efuse";
     p.linked = true;
+    p.local_user_gen = 3U;
     p.wireless_enabled = true;
+    p.local_auth_enabled = true;
     p.ext_led_gpio = 4;
     p.ext_btn_gpio = -1;
     cJSON *h2 = dks_proto_build_hello(&p);
     TEST_ASSERT_NOT_NULL(h2);
     TEST_ASSERT_NULL(cJSON_GetObjectItemCaseSensitive(h2, "claimCodeHash"));
+    TEST_ASSERT_TRUE(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(h2, "linked")));
+    TEST_ASSERT_EQUAL_INT(3, cJSON_GetObjectItemCaseSensitive(h2, "localUserGen")->valueint);
     const cJSON *f2 = cJSON_GetObjectItemCaseSensitive(h2, "features");
     TEST_ASSERT_TRUE(json_has_feature(f2, "wifi"));
     TEST_ASSERT_TRUE(json_has_feature(f2, "ble"));
+    TEST_ASSERT_TRUE(json_has_feature(f2, "local_auth"));
     TEST_ASSERT_TRUE(json_has_feature(f2, "hw_ecdsa"));
     TEST_ASSERT_TRUE(json_has_feature(f2, "identify_led"));
     TEST_ASSERT_FALSE(json_has_feature(f2, "boot_button"));

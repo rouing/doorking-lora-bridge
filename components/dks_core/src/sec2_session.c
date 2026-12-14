@@ -1,0 +1,587 @@
+#include "dks_sec2_session.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static int b64_val(unsigned char c)
+{
+    if (c >= 'A' && c <= 'Z') {
+        return (int)(c - 'A');
+    }
+    if (c >= 'a' && c <= 'z') {
+        return (int)(c - 'a') + 26;
+    }
+    if (c >= '0' && c <= '9') {
+        return (int)(c - '0') + 52;
+    }
+    if (c == '+') {
+        return 62;
+    }
+    if (c == '/') {
+        return 63;
+    }
+    return -1;
+}
+
+static bool decode_b64_exact(const char *b64, uint8_t *out, size_t expected_len)
+{
+    if (!b64 || !out || expected_len == 0U) {
+        return false;
+    }
+
+    size_t len = strlen(b64);
+    if (len == 0U || (len % 4U) != 0U) {
+        return false;
+    }
+
+    size_t max_decoded = (len / 4U) * 3U;
+    if (max_decoded < expected_len || max_decoded > expected_len + 2U) {
+        return false;
+    }
+
+    size_t out_idx = 0U;
+    for (size_t i = 0U; i < len; i += 4U) {
+        unsigned char c0 = (unsigned char)b64[i];
+        unsigned char c1 = (unsigned char)b64[i + 1U];
+        unsigned char c2 = (unsigned char)b64[i + 2U];
+        unsigned char c3 = (unsigned char)b64[i + 3U];
+
+        int v0 = b64_val(c0);
+        int v1 = b64_val(c1);
+        if (v0 < 0 || v1 < 0) {
+            return false;
+        }
+
+        bool pad2 = (c2 == '=');
+        bool pad3 = (c3 == '=');
+        bool is_last = (i + 4U == len);
+
+        if ((pad2 || pad3) && !is_last) {
+            return false;
+        }
+        if (pad2 && !pad3) {
+            return false;
+        }
+
+        int v2 = 0;
+        int v3 = 0;
+        if (!pad2) {
+            v2 = b64_val(c2);
+            if (v2 < 0) {
+                return false;
+            }
+        }
+        if (!pad3) {
+            v3 = b64_val(c3);
+            if (v3 < 0) {
+                return false;
+            }
+        }
+
+        /* Enforce zeroed unused trailing bits in padded quanta */
+        if (pad2 && (v1 & 0x0F) != 0) {
+            return false;
+        }
+        if (!pad2 && pad3 && (v2 & 0x03) != 0) {
+            return false;
+        }
+
+        uint32_t triple = ((uint32_t)v0 << 18) |
+                          ((uint32_t)v1 << 12) |
+                          ((uint32_t)v2 << 6) |
+                          (uint32_t)v3;
+
+        if (out_idx >= expected_len) {
+            return false;
+        }
+        out[out_idx++] = (uint8_t)((triple >> 16) & 0xFFU);
+
+        if (!pad2) {
+            if (out_idx >= expected_len) {
+                return false;
+            }
+            out[out_idx++] = (uint8_t)((triple >> 8) & 0xFFU);
+        }
+        if (!pad3) {
+            if (out_idx >= expected_len) {
+                return false;
+            }
+            out[out_idx++] = (uint8_t)(triple & 0xFFU);
+        }
+    }
+
+    return out_idx == expected_len;
+}
+
+bool dks_sec2_decode_salt_b64(const char *b64, uint8_t out_salt[DKS_SEC2_SALT_LEN])
+{
+    return decode_b64_exact(b64, out_salt, DKS_SEC2_SALT_LEN);
+}
+
+bool dks_sec2_decode_verifier_b64(const char *b64, uint8_t out_verifier[DKS_SEC2_VERIFIER_LEN])
+{
+    if (!decode_b64_exact(b64, out_verifier, DKS_SEC2_VERIFIER_LEN)) {
+        return false;
+    }
+    bool prefix_zero = true;
+    for (size_t i = 0U; i < DKS_SEC2_VERIFIER_LEN - 1U; i++) {
+        if (out_verifier[i] != 0U) {
+            prefix_zero = false;
+            break;
+        }
+    }
+    if (prefix_zero && (out_verifier[DKS_SEC2_VERIFIER_LEN - 1U] == 0U ||
+                        out_verifier[DKS_SEC2_VERIFIER_LEN - 1U] == 1U)) {
+        memset(out_verifier, 0, DKS_SEC2_VERIFIER_LEN);
+        return false;
+    }
+    return true;
+}
+
+static bool valid_transport(dks_sec2_transport_t t)
+{
+    return t == DKS_SEC2_TRANSPORT_LAN || t == DKS_SEC2_TRANSPORT_BLE;
+}
+
+static void build_effective_cred(const dks_sec2_mgr_t *mgr, dks_sec2_cred_slot_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (mgr->grant.active) {
+        out->source = DKS_SEC2_CRED_GRANT;
+        memcpy(out->salt, mgr->grant.salt, DKS_SEC2_SALT_LEN);
+        memcpy(out->verifier, mgr->grant.verifier, DKS_SEC2_VERIFIER_LEN);
+        snprintf(out->grant_id, sizeof(out->grant_id), "%s", mgr->grant.grant_id);
+        out->generation = 0U;
+    } else if (mgr->user.valid) {
+        out->source = DKS_SEC2_CRED_BREAK_GLASS;
+        memcpy(out->salt, mgr->user.salt, DKS_SEC2_SALT_LEN);
+        memcpy(out->verifier, mgr->user.verifier, DKS_SEC2_VERIFIER_LEN);
+        out->generation = mgr->user.generation;
+    } else {
+        out->source = DKS_SEC2_CRED_NONE;
+    }
+}
+
+static void apply_pending_if_present(dks_sec2_instance_t *inst)
+{
+    if (inst->has_pending_cred) {
+        inst->active_cred = inst->pending_cred;
+        memset(&inst->pending_cred, 0, sizeof(inst->pending_cred));
+        inst->has_pending_cred = false;
+    }
+}
+
+static void sync_instance_cred(const dks_sec2_mgr_t *mgr, dks_sec2_instance_t *inst)
+{
+    dks_sec2_cred_slot_t eff;
+    build_effective_cred(mgr, &eff);
+
+    if (inst->state == DKS_SEC2_STATE_NONE || inst->state == DKS_SEC2_STATE_EXPIRED) {
+        inst->active_cred = eff;
+        memset(&inst->pending_cred, 0, sizeof(inst->pending_cred));
+        inst->has_pending_cred = false;
+    } else {
+        inst->pending_cred = eff;
+        inst->has_pending_cred = true;
+    }
+}
+
+static void sync_all_instances_cred(dks_sec2_mgr_t *mgr)
+{
+    for (int i = 0; i < DKS_SEC2_TRANSPORT_COUNT; i++) {
+        sync_instance_cred(mgr, &mgr->instances[i]);
+    }
+}
+
+static void clear_grant(dks_sec2_mgr_t *mgr)
+{
+    memset(&mgr->grant, 0, sizeof(mgr->grant));
+    mgr->grant.active = false;
+}
+
+void dks_sec2_mgr_init(dks_sec2_mgr_t *mgr)
+{
+    if (!mgr) {
+        return;
+    }
+    memset(mgr, 0, sizeof(*mgr));
+    mgr->instances[DKS_SEC2_TRANSPORT_LAN].transport = DKS_SEC2_TRANSPORT_LAN;
+    mgr->instances[DKS_SEC2_TRANSPORT_BLE].transport = DKS_SEC2_TRANSPORT_BLE;
+}
+
+bool dks_sec2_set_grant(
+    dks_sec2_mgr_t *mgr,
+    const char *grant_id,
+    const uint8_t salt[DKS_SEC2_SALT_LEN],
+    const uint8_t verifier[DKS_SEC2_VERIFIER_LEN],
+    uint64_t expires_uptime_s)
+{
+    if (!mgr || !grant_id || grant_id[0] == '\0' || strlen(grant_id) >= DKS_SEC2_GRANT_ID_MAX ||
+        !salt || !verifier) {
+        return false;
+    }
+    mgr->grant.active = true;
+    snprintf(mgr->grant.grant_id, sizeof(mgr->grant.grant_id), "%s", grant_id);
+    memcpy(mgr->grant.salt, salt, DKS_SEC2_SALT_LEN);
+    memcpy(mgr->grant.verifier, verifier, DKS_SEC2_VERIFIER_LEN);
+    mgr->grant.expires_uptime_s = expires_uptime_s;
+
+    sync_all_instances_cred(mgr);
+    return true;
+}
+
+bool dks_sec2_set_break_glass_user(
+    dks_sec2_mgr_t *mgr,
+    const char *username,
+    const uint8_t salt[DKS_SEC2_SALT_LEN],
+    const uint8_t verifier[DKS_SEC2_VERIFIER_LEN],
+    uint32_t generation)
+{
+    if (!mgr || !username || username[0] == '\0' || strlen(username) >= DKS_SEC2_USERNAME_MAX ||
+        !salt || !verifier || generation == 0U) {
+        return false;
+    }
+    mgr->user.valid = true;
+    snprintf(mgr->user.username, sizeof(mgr->user.username), "%s", username);
+    memcpy(mgr->user.salt, salt, DKS_SEC2_SALT_LEN);
+    memcpy(mgr->user.verifier, verifier, DKS_SEC2_VERIFIER_LEN);
+    mgr->user.generation = generation;
+
+    sync_all_instances_cred(mgr);
+    return true;
+}
+
+void dks_sec2_on_ws_disconnect(dks_sec2_mgr_t *mgr)
+{
+    if (!mgr) {
+        return;
+    }
+    if (mgr->grant.active) {
+        clear_grant(mgr);
+        sync_all_instances_cred(mgr);
+    }
+}
+
+uint32_t dks_sec2_tick(dks_sec2_mgr_t *mgr, uint64_t now_s)
+{
+    if (!mgr) {
+        return 0U;
+    }
+    if (mgr->grant.active && now_s >= mgr->grant.expires_uptime_s) {
+        clear_grant(mgr);
+        sync_all_instances_cred(mgr);
+    }
+
+    uint32_t expired_mask = 0U;
+    for (int i = 0; i < DKS_SEC2_TRANSPORT_COUNT; i++) {
+        dks_sec2_instance_t *inst = &mgr->instances[i];
+        if ((inst->state == DKS_SEC2_STATE_HANDSHAKING ||
+             inst->state == DKS_SEC2_STATE_AUTHENTICATED) &&
+            now_s >= inst->last_activity_s &&
+            (now_s - inst->last_activity_s) >= DKS_SEC2_IDLE_TIMEOUT_S) {
+            inst->state = DKS_SEC2_STATE_EXPIRED;
+            inst->cookie = 0U;
+            apply_pending_if_present(inst);
+            expired_mask |= (1U << (unsigned)i);
+        }
+    }
+    return expired_mask;
+}
+
+static uint32_t rotate_cookie(uint32_t current_cookie, uint32_t next_cookie)
+{
+    uint32_t c = next_cookie;
+    if (c == 0U) {
+        c = 1U;
+    }
+    if (c == current_cookie) {
+        c = (c == UINT32_MAX) ? 1U : (c + 1U);
+    }
+    return c;
+}
+
+dks_sec2_decision_t dks_sec2_eval_request(
+    dks_sec2_mgr_t *mgr,
+    dks_sec2_transport_t transport,
+    bool cookie_present,
+    uint32_t cookie_val,
+    dks_sec2_msg_type_t msg_type,
+    size_t payload_len,
+    uint64_t now_s,
+    uint32_t next_cookie)
+{
+    dks_sec2_decision_t d;
+    memset(&d, 0, sizeof(d));
+    d.action = DKS_SEC2_ACTION_REJECT;
+    d.http_status = 400U;
+    d.error_code = "sec2_invalid_payload";
+
+    if (!mgr || !valid_transport(transport)) {
+        return d;
+    }
+
+    /* Advance timers before evaluating the request */
+    (void)dks_sec2_tick(mgr, now_s);
+
+    dks_sec2_instance_t *inst = &mgr->instances[transport];
+
+    /* PC-20: Lockout/backoff gate checked BEFORE any SRP6a or session work */
+    if (now_s < inst->blocked_until_s) {
+        d.action = DKS_SEC2_ACTION_REJECT;
+        d.cookie_op = DKS_SEC2_COOKIE_NONE;
+        d.http_status = 429U;
+        d.error_code = "auth_locked_out";
+        d.retry_after_s = (uint32_t)(inst->blocked_until_s - now_s);
+        return d;
+    }
+
+    if (msg_type == DKS_SEC2_MSG_CMD0) {
+        if (inst->state == DKS_SEC2_STATE_AUTHENTICATED) {
+            /* Active authenticated session cannot be evicted without its matching cookie */
+            if (!cookie_present || cookie_val != inst->cookie) {
+                d.action = DKS_SEC2_ACTION_REJECT;
+                d.cookie_op = DKS_SEC2_COOKIE_NONE;
+                d.http_status = 409U;
+                d.error_code = "busy";
+                return d;
+            }
+            /* Owner starting over with matching cookie */
+            uint32_t rotated = rotate_cookie(inst->cookie, next_cookie);
+            apply_pending_if_present(inst);
+            inst->state = DKS_SEC2_STATE_HANDSHAKING;
+            inst->cookie = rotated;
+            inst->last_activity_s = now_s;
+
+            d.action = DKS_SEC2_ACTION_REPLACE_SESSION;
+            d.cookie_op = DKS_SEC2_COOKIE_SET;
+            d.new_cookie = rotated;
+            d.http_status = 200U;
+            d.error_code = NULL;
+            return d;
+        }
+
+        if (inst->state == DKS_SEC2_STATE_HANDSHAKING) {
+            /* Fresh Cmd0 always starts clean on unauthenticated/half-finished session */
+            uint32_t rotated = rotate_cookie(inst->cookie, next_cookie);
+            apply_pending_if_present(inst);
+            inst->state = DKS_SEC2_STATE_HANDSHAKING;
+            inst->cookie = rotated;
+            inst->last_activity_s = now_s;
+
+            d.action = DKS_SEC2_ACTION_REPLACE_SESSION;
+            d.cookie_op = DKS_SEC2_COOKIE_SET;
+            d.new_cookie = rotated;
+            d.http_status = 200U;
+            d.error_code = NULL;
+            return d;
+        }
+
+        /* NONE or EXPIRED */
+        uint32_t rotated = rotate_cookie(0U, next_cookie);
+        apply_pending_if_present(inst);
+        inst->state = DKS_SEC2_STATE_HANDSHAKING;
+        inst->cookie = rotated;
+        inst->last_activity_s = now_s;
+
+        d.action = DKS_SEC2_ACTION_OPEN_SESSION;
+        d.cookie_op = DKS_SEC2_COOKIE_SET;
+        d.new_cookie = rotated;
+        d.http_status = 200U;
+        d.error_code = NULL;
+        return d;
+    }
+
+    if (msg_type == DKS_SEC2_MSG_CMD1) {
+        if (inst->state == DKS_SEC2_STATE_HANDSHAKING &&
+            cookie_present &&
+            cookie_val == inst->cookie &&
+            inst->cookie != 0U) {
+            inst->last_activity_s = now_s;
+            d.action = DKS_SEC2_ACTION_HANDLE;
+            d.cookie_op = DKS_SEC2_COOKIE_NONE;
+            d.http_status = 200U;
+            d.error_code = NULL;
+            return d;
+        }
+
+        if (inst->state == DKS_SEC2_STATE_AUTHENTICATED &&
+            cookie_present &&
+            cookie_val == inst->cookie) {
+            /* Unexpected CMD1 on already-authenticated session: close & clear cookie */
+            inst->state = DKS_SEC2_STATE_NONE;
+            inst->cookie = 0U;
+            apply_pending_if_present(inst);
+            d.close_protocomm = true;
+        } else if (inst->state == DKS_SEC2_STATE_EXPIRED) {
+            inst->state = DKS_SEC2_STATE_NONE;
+            inst->cookie = 0U;
+        }
+
+        d.action = DKS_SEC2_ACTION_REJECT;
+        d.cookie_op = DKS_SEC2_COOKIE_CLEAR;
+        d.http_status = 401U;
+        d.error_code = "sec2_session_expired";
+        return d;
+    }
+
+    /* DKS_SEC2_MSG_APP_CMD */
+    if (inst->state != DKS_SEC2_STATE_AUTHENTICATED ||
+        !cookie_present ||
+        cookie_val != inst->cookie ||
+        inst->cookie == 0U) {
+        if (inst->state == DKS_SEC2_STATE_EXPIRED) {
+            inst->state = DKS_SEC2_STATE_NONE;
+            inst->cookie = 0U;
+        }
+        d.action = DKS_SEC2_ACTION_REJECT;
+        d.cookie_op = DKS_SEC2_COOKIE_CLEAR;
+        d.http_status = 401U;
+        d.error_code = "sec2_session_expired";
+        return d;
+    }
+
+    /* PC-17 / security2.c:552 underflow guard BEFORE protocomm_req_handle() */
+    if (payload_len < DKS_SEC2_CMD_MIN_PAYLOAD) {
+        inst->state = DKS_SEC2_STATE_NONE;
+        inst->cookie = 0U;
+        apply_pending_if_present(inst);
+
+        d.action = DKS_SEC2_ACTION_REJECT;
+        d.cookie_op = DKS_SEC2_COOKIE_CLEAR;
+        d.http_status = 400U;
+        d.error_code = "sec2_invalid_payload";
+        d.close_protocomm = true;
+        return d;
+    }
+
+    inst->last_activity_s = now_s;
+    d.action = DKS_SEC2_ACTION_HANDLE;
+    d.cookie_op = DKS_SEC2_COOKIE_NONE;
+    d.http_status = 200U;
+    d.error_code = NULL;
+    return d;
+}
+
+dks_sec2_cmd1_result_t dks_sec2_on_cmd1_result(
+    dks_sec2_mgr_t *mgr,
+    dks_sec2_transport_t transport,
+    bool ok,
+    uint64_t now_s)
+{
+    dks_sec2_cmd1_result_t res;
+    memset(&res, 0, sizeof(res));
+
+    if (!mgr || !valid_transport(transport)) {
+        res.http_status = 401U;
+        res.error_code = "sec2_auth_failed";
+        res.cookie_op = DKS_SEC2_COOKIE_CLEAR;
+        return res;
+    }
+
+    dks_sec2_instance_t *inst = &mgr->instances[transport];
+
+    if (ok) {
+        if (inst->active_cred.source == DKS_SEC2_CRED_GRANT) {
+            if (!mgr->grant.active ||
+                now_s >= mgr->grant.expires_uptime_s ||
+                strcmp(mgr->grant.grant_id, inst->active_cred.grant_id) != 0) {
+                inst->state = DKS_SEC2_STATE_NONE;
+                inst->cookie = 0U;
+                apply_pending_if_present(inst);
+                res.authenticated = false;
+                res.http_status = 401U;
+                res.error_code = "sec2_auth_failed";
+                res.cookie_op = DKS_SEC2_COOKIE_CLEAR;
+                return res;
+            }
+        } else if (inst->active_cred.source == DKS_SEC2_CRED_BREAK_GLASS) {
+            if (!mgr->user.valid || mgr->user.generation != inst->active_cred.generation) {
+                inst->state = DKS_SEC2_STATE_NONE;
+                inst->cookie = 0U;
+                apply_pending_if_present(inst);
+                res.authenticated = false;
+                res.http_status = 401U;
+                res.error_code = "sec2_auth_failed";
+                res.cookie_op = DKS_SEC2_COOKIE_CLEAR;
+                return res;
+            }
+        }
+
+        inst->state = DKS_SEC2_STATE_AUTHENTICATED;
+        inst->last_activity_s = now_s;
+        inst->fail_count = 0U;
+        inst->blocked_until_s = 0U;
+
+        if (inst->active_cred.source == DKS_SEC2_CRED_GRANT) {
+            res.consumed_grant = true;
+            clear_grant(mgr);
+            sync_all_instances_cred(mgr);
+        }
+
+        res.authenticated = true;
+        res.http_status = 200U;
+        res.error_code = NULL;
+        res.cookie_op = DKS_SEC2_COOKIE_NONE;
+        return res;
+    }
+
+    /* Failed Cmd1: close session, clear cookie, apply deferred cred, increment transport counter */
+    inst->state = DKS_SEC2_STATE_NONE;
+    inst->cookie = 0U;
+    apply_pending_if_present(inst);
+
+    inst->fail_count++;
+    uint32_t backoff_s = 0U;
+    if (inst->fail_count >= DKS_SEC2_LOCKOUT_THRESHOLD) {
+        backoff_s = DKS_SEC2_LOCKOUT_S;
+    } else {
+        backoff_s = (uint32_t)(1U << (inst->fail_count - 1U));
+    }
+    inst->blocked_until_s = now_s + (uint64_t)backoff_s;
+
+    res.authenticated = false;
+    res.http_status = 401U;
+    res.error_code = "sec2_auth_failed";
+    res.cookie_op = DKS_SEC2_COOKIE_CLEAR;
+    res.fail_count = inst->fail_count;
+    res.backoff_s = backoff_s;
+    return res;
+}
+
+void dks_sec2_close_session(dks_sec2_mgr_t *mgr, dks_sec2_transport_t transport)
+{
+    if (!mgr || !valid_transport(transport)) {
+        return;
+    }
+    dks_sec2_instance_t *inst = &mgr->instances[transport];
+    inst->state = DKS_SEC2_STATE_NONE;
+    inst->cookie = 0U;
+    apply_pending_if_present(inst);
+}
+
+const dks_sec2_cred_slot_t *dks_sec2_get_active_cred(
+    const dks_sec2_mgr_t *mgr,
+    dks_sec2_transport_t transport)
+{
+    if (!mgr || !valid_transport(transport)) {
+        return NULL;
+    }
+    return &mgr->instances[transport].active_cred;
+}
+
+dks_sec2_link_transition_t dks_sec2_on_local_user_persisted(bool *linked_flag)
+{
+    dks_sec2_link_transition_t t = {
+        .transitioned_to_linked = false,
+        .should_zeroize_claim_code = false,
+    };
+    if (!linked_flag) {
+        return t;
+    }
+    if (!*linked_flag) {
+        *linked_flag = true;
+        t.transitioned_to_linked = true;
+        t.should_zeroize_claim_code = true;
+    }
+    return t;
+}

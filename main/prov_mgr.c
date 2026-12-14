@@ -25,7 +25,10 @@
 #include "ws_bridge.h"
 
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
+#include "dks_bt_policy.h"
+#include "dks_sec2_session.h"
 #include "prov_ble.h"
+#include "sec2_mgr.h"
 #include "wifi_mgr.h"
 #endif
 
@@ -33,7 +36,7 @@ static const char *TAG = "prov_mgr";
 
 static SemaphoreHandle_t s_mutex = NULL;
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
-static TaskHandle_t s_worker_task = NULL;
+static dks_bt_policy_t s_bt_policy;
 static bool s_ble_active = false;
 #endif
 static int64_t s_identify_end_us = 0;
@@ -57,39 +60,93 @@ static dks_prov_carrier_t to_core_carrier(prov_carrier_t carrier)
 }
 
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
-static void prov_mgr_worker_task(void *arg)
+static void apply_bt_action_unlocked(const dks_bt_action_t *act, bool was_active)
 {
-    (void)arg;
-    uint32_t wait_ms = 500U;
-
-    while (true) {
-        (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wait_ms));
-
-        bridge_config_t cfg;
-        config_store_get(&cfg);
-
-        bool need_start_ble = false;
-        xSemaphoreTake(s_mutex, portMAX_DELAY);
-        if (!cfg.linked && !s_ble_active) {
-            need_start_ble = true;
-        }
-        xSemaphoreGive(s_mutex);
-
-        if (need_start_ble) {
-            esp_err_t err = prov_ble_start();
-            if (err == ESP_OK) {
-                xSemaphoreTake(s_mutex, portMAX_DELAY);
-                s_ble_active = true;
-                xSemaphoreGive(s_mutex);
-                wait_ms = 500U;
-            } else {
-                ESP_LOGE(TAG, "prov_ble_start failed: %s (backing off 30s)", esp_err_to_name(err));
-                wait_ms = 30000U;
-            }
-        } else {
-            wait_ms = 500U;
-        }
+    if (!act) {
+        return;
     }
+    if (act->should_start_adv && !was_active) {
+        if (prov_ble_start() == ESP_OK) {
+            xSemaphoreTake(s_mutex, portMAX_DELAY);
+            s_ble_active = true;
+            xSemaphoreGive(s_mutex);
+        }
+    } else if (act->should_stop_adv && was_active) {
+        prov_ble_stop();
+        xSemaphoreTake(s_mutex, portMAX_DELAY);
+        s_ble_active = false;
+        xSemaphoreGive(s_mutex);
+    }
+}
+
+void prov_mgr_bt_tick(uint64_t now_s)
+{
+    if (!s_mutex) {
+        return;
+    }
+    bool sess_active = sec2_mgr_is_session_active(DKS_SEC2_TRANSPORT_BLE);
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    dks_bt_action_t act = dks_bt_policy_tick(&s_bt_policy, sess_active, now_s);
+    bool was_active = s_ble_active;
+    xSemaphoreGive(s_mutex);
+    apply_bt_action_unlocked(&act, was_active);
+}
+
+void prov_mgr_on_ws_welcome(void)
+{
+    if (!s_mutex) {
+        return;
+    }
+    uint64_t now_s = (uint64_t)(esp_timer_get_time() / 1000000ULL);
+    bool sess_active = sec2_mgr_is_session_active(DKS_SEC2_TRANSPORT_BLE);
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    dks_bt_action_t act = dks_bt_policy_set_ws_connected(&s_bt_policy, true, sess_active, now_s);
+    bool was_active = s_ble_active;
+    xSemaphoreGive(s_mutex);
+    apply_bt_action_unlocked(&act, was_active);
+}
+
+void prov_mgr_on_ws_disconnect(void)
+{
+    if (!s_mutex) {
+        return;
+    }
+    uint64_t now_s = (uint64_t)(esp_timer_get_time() / 1000000ULL);
+    bool sess_active = sec2_mgr_is_session_active(DKS_SEC2_TRANSPORT_BLE);
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    dks_bt_action_t act = dks_bt_policy_set_ws_connected(&s_bt_policy, false, sess_active, now_s);
+    bool was_active = s_ble_active;
+    xSemaphoreGive(s_mutex);
+    apply_bt_action_unlocked(&act, was_active);
+}
+
+void prov_mgr_on_linked_changed(bool linked)
+{
+    if (!s_mutex) {
+        return;
+    }
+    uint64_t now_s = (uint64_t)(esp_timer_get_time() / 1000000ULL);
+    bool sess_active = sec2_mgr_is_session_active(DKS_SEC2_TRANSPORT_BLE);
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    dks_bt_action_t act = dks_bt_policy_set_linked(&s_bt_policy, linked, sess_active, now_s);
+    bool was_active = s_ble_active;
+    xSemaphoreGive(s_mutex);
+    apply_bt_action_unlocked(&act, was_active);
+}
+
+dks_bt_manual_result_t prov_mgr_ble_manual_start(void)
+{
+    if (!s_mutex) {
+        return DKS_BT_MANUAL_IGNORED_UNLINKED;
+    }
+    uint64_t now_s = (uint64_t)(esp_timer_get_time() / 1000000ULL);
+    dks_bt_action_t act = {0};
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    dks_bt_manual_result_t res = dks_bt_policy_manual_start(&s_bt_policy, now_s, &act);
+    bool was_active = s_ble_active;
+    xSemaphoreGive(s_mutex);
+    apply_bt_action_unlocked(&act, was_active);
+    return res;
 }
 #endif
 
@@ -103,12 +160,20 @@ esp_err_t prov_mgr_init(void)
     }
 
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
-    if (!s_worker_task) {
-        if (xTaskCreate(prov_mgr_worker_task, "prov_mgr", 4096, NULL, 5, &s_worker_task) != pdPASS) {
-            return ESP_ERR_NO_MEM;
+    bridge_config_t cfg;
+    config_store_get(&cfg);
+    uint64_t now_s = (uint64_t)(esp_timer_get_time() / 1000000ULL);
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    dks_bt_policy_init(&s_bt_policy, cfg.linked, now_s);
+    bool need_start = s_bt_policy.ble_active;
+    xSemaphoreGive(s_mutex);
+    if (need_start) {
+        if (prov_ble_start() == ESP_OK) {
+            xSemaphoreTake(s_mutex, portMAX_DELAY);
+            s_ble_active = true;
+            xSemaphoreGive(s_mutex);
         }
     }
-    xTaskNotifyGive(s_worker_task);
 #endif
 
     return ESP_OK;
@@ -233,9 +298,10 @@ esp_err_t prov_mgr_build_info_json(char *out, size_t out_size)
     if (s_mutex) {
         xSemaphoreTake(s_mutex, portMAX_DELAY);
         bool ble_on = s_ble_active;
+        dks_bt_reason_t r = s_bt_policy.reason;
         xSemaphoreGive(s_mutex);
         if (ble_on) {
-            ble_reason = cfg.linked ? "offline" : "unlinked";
+            ble_reason = dks_bt_reason_str(r);
         }
     }
 #endif

@@ -1,12 +1,20 @@
+import crypto from 'node:crypto';
 import { WebSocket } from 'ws';
 import {
   ADMIN_NO_SESSION_OPS,
+  BLE_CHAN_SEC2_CMD,
+  BLE_CHAN_SEC2_SESSION,
   BRIDGE_WS_PATH,
-  MAX_TEXT_FRAME_BYTES,
+  MAX_UINT32,
+  SEC2_IDLE_TIMEOUT_S,
+  SEC2_MAX_FAILURES,
   buildCredit,
   buildHello,
   buildSessionAck,
+  buildStatus,
   computeClaimCodeHash,
+  decodeBleSec2Frame,
+  decodeStrictBase64,
   generateClaimCode,
   generateDeviceKeyPair,
   getCloseBackoffSeconds,
@@ -15,10 +23,16 @@ import {
   isValidAtCommand,
   isValidHostname,
   isValidIpv4,
+  isValidPrintableAscii,
   isValidUint32,
   isValidWssUrl,
   parseWssUrl,
+  sec2BackoffSeconds,
+  sec2Decrypt,
+  sec2Encrypt,
   signAuthPayload,
+  srpServerStart,
+  srpServerStep2,
   validateSessionMsg,
 } from './protocol.mjs';
 
@@ -93,6 +107,15 @@ export class SimDevice {
     };
     this.logBaseSeq = options.logBaseSeq ?? 0;
     this.logText = options.logText ?? 'boot: dks-bridge ready\nws: connected\n';
+
+    // Security 2 & local auth state (Wave F10: RC-22, RC-23, PC-16..PC-20)
+    this.localAuthGrant = null;
+    this.localUser = options.localUser ?? null;
+    this._nextSec2SessionId = 1;
+    this.sec2Transports = {
+      lan: { failures: 0, lockedUntilMs: 0, session: null },
+      ble: { failures: 0, lockedUntilMs: 0, session: null },
+    };
   }
 
   _defaultFeatures(boardVariant, keySource) {
@@ -103,7 +126,7 @@ export class SimDevice {
     if (keySource === 'ecdsa_efuse') {
       f.push('hw_ecdsa');
     }
-    f.push('local_setup_page', 'admin');
+    f.push('local_setup_page', 'admin', 'local_auth');
     return f;
   }
 
@@ -170,6 +193,7 @@ export class SimDevice {
     this.adminInFlight = false;
     this.rctInProgress = false;
     this.restartPending = false;
+    this.localAuthGrant = null;
 
     const dialHost = this.connectHost ?? parsed.host;
     const dialPort = this.connectPort ?? parsed.port;
@@ -375,6 +399,8 @@ export class SimDevice {
       'radio_recover',
       'restart',
       'logs_get',
+      'local_auth_grant',
+      'local_user_set',
     ]);
     if (!knownOps.has(op)) {
       reply({ ok: false, error: 'unknown_op' });
@@ -426,6 +452,12 @@ export class SimDevice {
             break;
           case 'logs_get':
             finish(this._opLogsGet(msg));
+            break;
+          case 'local_auth_grant':
+            finish(this._opLocalAuthGrant(msg));
+            break;
+          case 'local_user_set':
+            finish(this._opLocalUserSet(msg));
             break;
           default:
             finish({ ok: false, error: 'unknown_op' });
@@ -501,6 +533,7 @@ export class SimDevice {
       config: {
         configured: this.configured,
         linked: this.linked,
+        localUserGen: this.localUserGen,
         lastChange: this.lastChange,
       },
       clock: {
@@ -671,7 +704,444 @@ export class SimDevice {
     };
   }
 
+  _opLocalAuthGrant(msg) {
+    if (!isValidPrintableAscii(msg.grantId, 1, 64)) {
+      return { ok: false, error: 'invalid_sec2_params' };
+    }
+    const salt = decodeStrictBase64(msg.saltB64);
+    const verifier = decodeStrictBase64(msg.verifierB64);
+    if (!salt || salt.length < 16 || salt.length > 32) {
+      return { ok: false, error: 'invalid_sec2_params' };
+    }
+    if (!verifier || verifier.length !== 384) {
+      return { ok: false, error: 'invalid_sec2_params' };
+    }
+    const ttlS = msg.ttlS === undefined ? 300 : msg.ttlS;
+    if (!Number.isInteger(ttlS) || ttlS < 30 || ttlS > 600) {
+      return { ok: false, error: 'invalid_sec2_params' };
+    }
+    this.localAuthGrant = {
+      grantId: msg.grantId,
+      username: msg.username ?? 'dks-grant',
+      salt,
+      verifier,
+      ttlS,
+      expiresAtMs: Date.now() + ttlS * 1000,
+    };
+    return {
+      ok: true,
+      grantId: msg.grantId,
+      expiresInS: ttlS,
+    };
+  }
+
+  _opLocalUserSet(msg) {
+    if (!isValidPrintableAscii(msg.username, 1, 32)) {
+      return { ok: false, error: 'invalid_sec2_params' };
+    }
+    const salt = decodeStrictBase64(msg.saltB64);
+    const verifier = decodeStrictBase64(msg.verifierB64);
+    if (!salt || salt.length < 16 || salt.length > 32) {
+      return { ok: false, error: 'invalid_sec2_params' };
+    }
+    if (!verifier || verifier.length !== 384) {
+      return { ok: false, error: 'invalid_sec2_params' };
+    }
+    if (!Number.isInteger(msg.generation) || msg.generation < 1 || msg.generation > MAX_UINT32) {
+      return { ok: false, error: 'invalid_sec2_params' };
+    }
+    this.localUser = {
+      username: msg.username,
+      salt,
+      verifier,
+      generation: msg.generation,
+    };
+    this.localUserGen = msg.generation;
+    this.setLinked(true);
+    return {
+      ok: true,
+      generation: msg.generation,
+      linked: true,
+    };
+  }
+
+  sendStatus() {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.welcomed) {
+      throw new Error('Cannot send status before welcome');
+    }
+    const msg = buildStatus({
+      serialReady: this.serialReady,
+      link: this.link,
+      wifiRssi: this.boardVariant === 'p4-wifi6' && this.link === 'wifi' ? -55 : undefined,
+      uptimeS: this.uptimeS,
+      radio: this.radioState,
+      linked: this.linked,
+      localUserGen: this.localUserGen,
+    });
+    this.ws.send(JSON.stringify(msg));
+    return msg;
+  }
+
+  getInfoPayload(carrier = 'lan') {
+    const info = {
+      ok: true,
+      deviceId: this.deviceId,
+      firmware: this.firmware,
+      boardVariant: this.boardVariant,
+      chipRev: this.chipRev,
+      keySource: this.keySource,
+      configured: this.configured,
+      linked: this.linked,
+      sec2Required: this.linked,
+      identifying: false,
+      bleReason:
+        this.boardVariant === 'p4-wifi6' ? (this.linked ? null : 'unlinked') : null,
+      features: [...this.features],
+      network: {
+        link: this.link,
+        ipv4Mode: this.config.ethUseStatic ? 'static' : 'dhcp',
+        hostname: this.config.hostname,
+      },
+      server: {
+        url: this.url,
+        stage: this.welcomed ? 'connected' : 'no_network',
+        state: this.serverState ?? 'unknown',
+      },
+      serialReady: this.serialReady,
+    };
+    if (!this.linked && carrier !== 'ble' && this.claimCode) {
+      info.claimCode = this.claimCode;
+    }
+    return info;
+  }
+
+  _activeSec2Credential(nowMs = Date.now()) {
+    if (this.localAuthGrant && nowMs < this.localAuthGrant.expiresAtMs) {
+      return { kind: 'grant', ...this.localAuthGrant };
+    }
+    if (this.localAuthGrant && nowMs >= this.localAuthGrant.expiresAtMs) {
+      this.localAuthGrant = null;
+    }
+    if (this.localUser) {
+      return { kind: 'user', ...this.localUser };
+    }
+    return null;
+  }
+
+  _handleProvJson(carrier, body) {
+    if (!body || typeof body !== 'object') {
+      return { status: 400, body: { ok: false, error: 'invalid_json' } };
+    }
+    if (body.op === 'info') {
+      return { status: 200, body: this.getInfoPayload(carrier) };
+    }
+    if (body.op === 'identify') {
+      return { status: 200, body: { ok: true, op: 'identify', seconds: body.seconds ?? 5 } };
+    }
+    if (body.op === 'configure') {
+      for (const field of ['wifiSsid', 'wifiPass', 'wifiClear']) {
+        if (body[field] !== undefined) {
+          if (this.boardVariant !== 'p4-wifi6' || carrier === 'lan_plain') {
+            return {
+              status: 400,
+              body: { ok: false, error: 'field_not_allowed', field },
+            };
+          }
+        }
+      }
+      if (body.serverUrl !== undefined && !isValidWssUrl(body.serverUrl)) {
+        return { status: 400, body: { ok: false, error: 'invalid_server_url' } };
+      }
+      if (body.hostname !== undefined && !isValidHostname(body.hostname)) {
+        return { status: 400, body: { ok: false, error: 'invalid_hostname' } };
+      }
+      if (body.serverUrl !== undefined) this.url = body.serverUrl;
+      if (body.hostname !== undefined) this.config.hostname = body.hostname;
+      if (body.wifiSsid !== undefined) this.config.wifiSsid = body.wifiSsid;
+      if (body.wifiPass !== undefined) this.config.wifiPassSet = body.wifiPass.length > 0;
+      if (body.wifiClear === true) {
+        this.config.wifiSsid = '';
+        this.config.wifiPassSet = false;
+      }
+      this.configured = true;
+      return {
+        status: 200,
+        body: { ok: true, op: 'configure', configured: true, restart: true },
+      };
+    }
+    return { status: 400, body: { ok: false, error: 'unknown_op' } };
+  }
+
+  handleLanProvCmd(body) {
+    if (this.linked) {
+      return { status: 401, body: { ok: false, error: 'auth_required' } };
+    }
+    return this._handleProvJson('lan_plain', body);
+  }
+
+  _checkSec2Lockout(transportName, nowMs) {
+    const t = this.sec2Transports[transportName];
+    if (t.lockedUntilMs > nowMs) {
+      return true;
+    }
+    if (t.failures >= SEC2_MAX_FAILURES && t.lockedUntilMs > 0 && nowMs >= t.lockedUntilMs) {
+      t.failures = 0;
+      t.lockedUntilMs = 0;
+    }
+    return false;
+  }
+
+  _recordSec2Failure(transportName, nowMs) {
+    const t = this.sec2Transports[transportName];
+    t.failures += 1;
+    const waitS = sec2BackoffSeconds(t.failures);
+    t.lockedUntilMs = nowMs + waitS * 1000;
+  }
+
+  _resetSec2Failures(transportName) {
+    const t = this.sec2Transports[transportName];
+    t.failures = 0;
+    t.lockedUntilMs = 0;
+  }
+
+  _handleSec2SessionMsg(transportName, sessionId, msg, nowMs) {
+    const t = this.sec2Transports[transportName];
+    if (!msg || typeof msg !== 'object') {
+      return { ok: false, status: 400, error: 'sec2_invalid_payload', clearCookie: false };
+    }
+    if (msg.step === 'cmd0') {
+      if (
+        transportName === 'lan' &&
+        t.session &&
+        t.session.authenticated &&
+        nowMs - t.session.lastActivityMs < SEC2_IDLE_TIMEOUT_S * 1000 &&
+        sessionId !== t.session.id
+      ) {
+        return { ok: false, status: 409, error: 'busy', clearCookie: false };
+      }
+      const cred = this._activeSec2Credential(nowMs);
+      if (!cred) {
+        return { ok: false, status: 401, error: 'sec2_auth_failed', clearCookie: true };
+      }
+      const srp = srpServerStart({
+        username: cred.username,
+        salt: cred.salt,
+        verifier: cred.verifier,
+      });
+      const noncePrefix = crypto.randomBytes(8);
+      const newId =
+        transportName === 'ble' ? sessionId : (this._nextSec2SessionId += 1);
+      t.session = {
+        id: newId,
+        credKind: cred.kind,
+        grantId: cred.grantId ?? null,
+        srp,
+        noncePrefix,
+        clientCounter: 1,
+        serverCounter: 1,
+        sessionKey: null,
+        authenticated: false,
+        lastActivityMs: nowMs,
+      };
+      return {
+        ok: true,
+        status: 200,
+        sessionId: newId,
+        resp: {
+          step: 'resp0',
+          salt: cred.salt,
+          B: srp.BBuf,
+          noncePrefix,
+        },
+      };
+    }
+
+    if (msg.step === 'cmd1') {
+      if (!t.session || t.session.id !== sessionId || t.session.authenticated) {
+        return { ok: false, status: 401, error: 'sec2_session_expired', clearCookie: true };
+      }
+      if (nowMs - t.session.lastActivityMs >= SEC2_IDLE_TIMEOUT_S * 1000) {
+        t.session = null;
+        return { ok: false, status: 401, error: 'sec2_session_expired', clearCookie: true };
+      }
+      if (!Buffer.isBuffer(msg.A) || !Buffer.isBuffer(msg.M1)) {
+        t.session = null;
+        return { ok: false, status: 400, error: 'sec2_invalid_payload', clearCookie: true };
+      }
+      const step2 = srpServerStep2(t.session.srp, { ABuf: msg.A, M1: msg.M1 });
+      if (!step2) {
+        t.session = null;
+        this._recordSec2Failure(transportName, nowMs);
+        return { ok: false, status: 401, error: 'sec2_auth_failed', clearCookie: true };
+      }
+      t.session.sessionKey = step2.sessionKey;
+      t.session.authenticated = true;
+      t.session.lastActivityMs = nowMs;
+      this._resetSec2Failures(transportName);
+      if (t.session.credKind === 'grant') {
+        this.localAuthGrant = null;
+      }
+      return {
+        ok: true,
+        status: 200,
+        sessionId: t.session.id,
+        resp: {
+          step: 'resp1',
+          M2: step2.M2,
+        },
+      };
+    }
+
+    return { ok: false, status: 400, error: 'sec2_invalid_payload', clearCookie: false };
+  }
+
+  _handleSec2CmdPayload(transportName, carrierName, sessionId, payload, nowMs) {
+    const t = this.sec2Transports[transportName];
+    if (!Buffer.isBuffer(payload) || payload.length < 17) {
+      return { ok: false, status: 400, error: 'sec2_invalid_payload', clearCookie: false };
+    }
+    if (!t.session || t.session.id !== sessionId || !t.session.authenticated) {
+      return { ok: false, status: 401, error: 'sec2_session_expired', clearCookie: true };
+    }
+    if (nowMs - t.session.lastActivityMs >= SEC2_IDLE_TIMEOUT_S * 1000) {
+      t.session = null;
+      return { ok: false, status: 401, error: 'sec2_session_expired', clearCookie: true };
+    }
+
+    const plain = sec2Decrypt(
+      t.session.sessionKey,
+      t.session.noncePrefix,
+      t.session.clientCounter,
+      payload,
+    );
+    if (!plain) {
+      t.session = null;
+      return { ok: false, status: 400, error: 'sec2_invalid_payload', clearCookie: true };
+    }
+    t.session.clientCounter += 1;
+    t.session.lastActivityMs = nowMs;
+
+    let reqJson;
+    try {
+      reqJson = JSON.parse(plain.toString('utf8'));
+    } catch {
+      t.session = null;
+      return { ok: false, status: 400, error: 'invalid_json', clearCookie: true };
+    }
+
+    const res = this._handleProvJson(carrierName, reqJson);
+    const encReply = sec2Encrypt(
+      t.session.sessionKey,
+      t.session.noncePrefix,
+      t.session.serverCounter,
+      Buffer.from(JSON.stringify(res.body), 'utf8'),
+    );
+    t.session.serverCounter += 1;
+    return { ok: true, status: 200, payload: encReply };
+  }
+
+  handleLanSec2Session({ cookieSessionId = null, msg, nowMs = Date.now() }) {
+    if (this._checkSec2Lockout('lan', nowMs)) {
+      return { status: 429, body: { ok: false, error: 'auth_locked_out' } };
+    }
+    const r = this._handleSec2SessionMsg('lan', cookieSessionId, msg, nowMs);
+    if (!r.ok) {
+      return {
+        status: r.status,
+        body: { ok: false, error: r.error },
+        clearCookie: r.clearCookie,
+      };
+    }
+    return {
+      status: 200,
+      setCookieSessionId: r.sessionId,
+      resp: r.resp,
+    };
+  }
+
+  handleLanSec2Cmd({ cookieSessionId = null, payload, nowMs = Date.now() }) {
+    if (this._checkSec2Lockout('lan', nowMs)) {
+      return { status: 429, body: { ok: false, error: 'auth_locked_out' } };
+    }
+    const r = this._handleSec2CmdPayload('lan', 'lan_sec2', cookieSessionId, payload, nowMs);
+    if (!r.ok) {
+      return {
+        status: r.status,
+        body: { ok: false, error: r.error },
+        clearCookie: r.clearCookie,
+      };
+    }
+    return { status: 200, payload: r.payload };
+  }
+
+  closeBleConnection(connHandle) {
+    const t = this.sec2Transports.ble;
+    if (t.session && t.session.id === connHandle) {
+      t.session = null;
+    }
+  }
+
+  handleBleControlWrite(connHandle, rawData, nowMs = Date.now()) {
+    if (this.boardVariant !== 'p4-wifi6') {
+      throw new Error('BLE is compiled out on p4-eth');
+    }
+    const buf = Buffer.isBuffer(rawData) ? rawData : Buffer.from(rawData);
+    if (!this.linked) {
+      let json;
+      try {
+        json = JSON.parse(buf.toString('utf8'));
+      } catch {
+        return { ok: false, body: { ok: false, error: 'invalid_json' } };
+      }
+      return this._handleProvJson('ble_plain', json);
+    }
+
+    // When linked === true, plain JSON is rejected with auth_required; framed binary [0x01|0x02][len][payload] is required
+    if (buf.length > 0 && buf[0] === 0x7b) {
+      return { ok: false, body: { ok: false, error: 'auth_required' } };
+    }
+
+    if (this._checkSec2Lockout('ble', nowMs)) {
+      return { ok: false, body: { ok: false, error: 'auth_locked_out' } };
+    }
+
+    const decoded = decodeBleSec2Frame(buf);
+    if (!decoded) {
+      return { ok: false, body: { ok: false, error: 'sec2_invalid_payload' } };
+    }
+
+    if (decoded.channel === BLE_CHAN_SEC2_SESSION) {
+      let msg;
+      try {
+        const parsed = JSON.parse(decoded.payload.toString('utf8'));
+        msg = {
+          step: parsed.step,
+          A: parsed.A ? Buffer.from(parsed.A, 'base64') : undefined,
+          M1: parsed.M1 ? Buffer.from(parsed.M1, 'base64') : undefined,
+        };
+      } catch {
+        return { ok: false, body: { ok: false, error: 'sec2_invalid_payload' } };
+      }
+      const r = this._handleSec2SessionMsg('ble', connHandle, msg, nowMs);
+      if (!r.ok) {
+        return { ok: false, body: { ok: false, error: r.error } };
+      }
+      return { ok: true, channel: BLE_CHAN_SEC2_SESSION, resp: r.resp };
+    }
+
+    if (decoded.channel === BLE_CHAN_SEC2_CMD) {
+      const r = this._handleSec2CmdPayload('ble', 'ble_sec2', connHandle, decoded.payload, nowMs);
+      if (!r.ok) {
+        return { ok: false, body: { ok: false, error: r.error } };
+      }
+      return { ok: true, channel: BLE_CHAN_SEC2_CMD, payload: r.payload };
+    }
+
+    return { ok: false, body: { ok: false, error: 'sec2_invalid_payload' } };
+  }
+
   async disconnect(code = 1000) {
+    this.localAuthGrant = null;
     if (!this.ws) return;
     if (
       this.ws.readyState === WebSocket.OPEN ||

@@ -17,10 +17,12 @@ h1{font-size:1.3rem;margin:0 0 12px}
 .kv span:first-child{color:var(--muted)}
 .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all}
 label{display:block;font-size:.82rem;color:var(--muted);margin:10px 0 4px}
-input[type=text],input[type=url]{width:100%;padding:8px 10px;border-radius:6px;border:1px solid var(--border);background:#0f172a;color:var(--text);font-size:.9rem}
+input[type=text],input[type=url],input[type=password]{width:100%;padding:8px 10px;border-radius:6px;border:1px solid var(--border);background:#0f172a;color:var(--text);font-size:.9rem}
 .chk{display:flex;align-items:center;gap:8px;margin:12px 0 6px;font-size:.88rem;color:var(--text)}
 .chk input{width:auto}
-button{margin-top:12px;border:none;border-radius:6px;padding:9px 16px;font-size:.9rem;font-weight:600;cursor:pointer;background:var(--accent);color:#0f172a}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+button{border:none;border-radius:6px;padding:9px 16px;font-size:.9rem;font-weight:600;cursor:pointer;background:var(--accent);color:#0f172a}
+button.sec{background:#334155;color:var(--text)}
 button:disabled{opacity:.5;cursor:not-allowed}
 .notice{font-size:.84rem;color:var(--accent);margin:8px 0 0;min-height:1.2em}
 .msg{font-size:.86rem;margin:10px 0 0;min-height:1.2em}
@@ -41,18 +43,32 @@ button:disabled{opacity:.5;cursor:not-allowed}
     <div class="kv"><span>Network</span><span id="network">-</span></div>
     <div class="kv"><span>Server</span><span id="server" class="mono">-</span></div>
   </div>
-  <div class="card hidden" id="linkedCard">
-    <h2>Device Linked</h2>
-    <p>This bridge is linked to a server. Plain HTTP configuration is disabled.</p>
+  <div class="card hidden" id="loginCard">
+    <h2>Local Sign-In (Security 2)</h2>
+    <form id="loginForm">
+      <label for="loginUser">Username</label>
+      <input id="loginUser" type="text" autocomplete="username" placeholder="dks-local or grantId">
+      <label for="loginPass">Secret / Passphrase</label>
+      <input id="loginPass" type="password" autocomplete="current-password">
+      <div class="row"><button id="loginBtn" type="submit">Sign In</button></div>
+      <p id="loginMsg" class="msg"></p>
+    </form>
   </div>
   <div class="card" id="setupCard">
-    <h2>First-Time Setup</h2>
+    <h2 id="setupTitle">First-Time Setup</h2>
     <form id="setupForm">
       <label for="serverUrl">Server WebSocket URL (wss://.../api/bridge/v1)</label>
       <input id="serverUrl" type="url" autocomplete="off" placeholder="wss://example.com/api/bridge/v1">
       <p id="targetHost" class="notice"></p>
       <label for="hostname">Hostname (a-z, 0-9, -)</label>
       <input id="hostname" type="text" autocomplete="off" placeholder="dks-lora-bridge">
+      <div id="wifiFields" class="hidden">
+        <label for="wifiSsid">Wi-Fi SSID</label>
+        <input id="wifiSsid" type="text" autocomplete="off">
+        <label for="wifiPass">Wi-Fi Passphrase (8-63 chars)</label>
+        <input id="wifiPass" type="password" autocomplete="off">
+        <label class="chk"><input id="wifiClear" type="checkbox"> Clear Saved Wi-Fi Credentials</label>
+      </div>
       <label class="chk"><input id="ethUseStatic" type="checkbox"> Use Static Ethernet IP</label>
       <div id="staticFields" class="hidden">
         <label for="ethIp">IPv4 Address</label>
@@ -64,7 +80,11 @@ button:disabled{opacity:.5;cursor:not-allowed}
         <label for="ethDns">DNS Server</label>
         <input id="ethDns" type="text" autocomplete="off">
       </div>
-      <button id="saveBtn" type="submit">Save &amp; Restart</button>
+      <div class="row">
+        <button id="saveBtn" type="submit">Save &amp; Restart</button>
+        <button id="identBtn" type="button" class="sec hidden">Identify LED</button>
+        <button id="logoutBtn" type="button" class="sec hidden">Sign Out</button>
+      </div>
       <p id="statusMsg" class="msg"></p>
     </form>
   </div>
@@ -73,204 +93,566 @@ button:disabled{opacity:.5;cursor:not-allowed}
 (function () {
   "use strict";
   var SERVER_URL_RE = /^wss:\/\/[A-Za-z0-9.-]{1,253}(:443)?\/api\/bridge\/v1$/;
+  var te = new TextEncoder(), td = new TextDecoder();
 
-  function byId(id) {
-    return document.getElementById(id);
+  function byId(id) { return document.getElementById(id); }
+  function cat() {
+    var total = 0, i, out, off = 0;
+    for (i = 0; i < arguments.length; i++) total += arguments[i].length;
+    out = new Uint8Array(total);
+    for (i = 0; i < arguments.length; i++) { out.set(arguments[i], off); off += arguments[i].length; }
+    return out;
+  }
+  function eqConst(a, b) {
+    if (a.length !== b.length) return false;
+    var d = 0, i;
+    for (i = 0; i < a.length; i++) d |= a[i] ^ b[i];
+    return d === 0;
+  }
+  function u8ToBig(u) {
+    var hex = "", i;
+    for (i = 0; i < u.length; i++) hex += (u[i] < 16 ? "0" : "") + u[i].toString(16);
+    return hex ? BigInt("0x" + hex) : 0n;
+  }
+  function bigToBytes(n, padLen) {
+    var hex = n.toString(16), out, i;
+    if (hex.length & 1) hex = "0" + hex;
+    var len = hex.length >> 1;
+    var outLen = padLen ? Math.max(padLen, len) : (n === 0n ? 0 : len);
+    out = new Uint8Array(outLen);
+    var off = outLen - len;
+    for (i = 0; i < len; i++) out[off + i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+    return out;
+  }
+  function modPow(base, exp, mod) {
+    var res = 1n, b = ((base % mod) + mod) % mod, e = exp;
+    while (e > 0n) {
+      if (e & 1n) res = (res * b) % mod;
+      b = (b * b) % mod;
+      e >>= 1n;
+    }
+    return res;
   }
 
+  /* Pure-JS SHA-512 (FIPS 180-4) */
+  var K512 = new Uint32Array([
+    0x428a2f98,0xd728ae22,0x71374491,0x23ef65cd,0xb5c0fbcf,0xec4d3b2f,0xe9b5dba5,0x8189dbbc,
+    0x3956c25b,0xf348b538,0x59f111f1,0xb605d019,0x923f82a4,0xaf194f9b,0xab1c5ed5,0xda6d8118,
+    0xd807aa98,0xa3030242,0x12835b01,0x45706fbe,0x243185be,0x4ee4b28c,0x550c7dc3,0xd5ffb4e2,
+    0x72be5d74,0xf27b896f,0x80deb1fe,0x3b1696b1,0x9bdc06a7,0x25c71235,0xc19bf174,0xcf692694,
+    0xe49b69c1,0x9ef14ad2,0xefbe4786,0x384f25e3,0x0fc19dc6,0x8b8cd5b5,0x240ca1cc,0x77ac9c65,
+    0x2de92c6f,0x592b0275,0x4a7484aa,0x6ea6e483,0x5cb0a9dc,0xbd41fbd4,0x76f988da,0x831153b5,
+    0x983e5152,0xee66dfab,0xa831c66d,0x2db43210,0xb00327c8,0x98fb213f,0xbf597fc7,0xbeef0ee4,
+    0xc6e00bf3,0x3da88fc2,0xd5a79147,0x930aa725,0x06ca6351,0xe003826f,0x14292967,0x0a0e6e70,
+    0x27b70a85,0x46d22ffc,0x2e1b2138,0x5c26c926,0x4d2c6dfc,0x5ac42aed,0x53380d13,0x9d95b3df,
+    0x650a7354,0x8baf63de,0x766a0abb,0x3c77b2a8,0x81c2c92e,0x47edaee6,0x92722c85,0x1482353b,
+    0xa2bfe8a1,0x4cf10364,0xa81a664b,0xbc423001,0xc24b8b70,0xd0f89791,0xc76c51a3,0x0654be30,
+    0xd192e819,0xd6ef5218,0xd6990624,0x5565a910,0xf40e3585,0x5771202a,0x106aa070,0x32bbd1b8,
+    0x19a4c116,0xb8d2d0c8,0x1e376c08,0x5141ab53,0x2748774c,0xdf8eeb99,0x34b0bcb5,0xe19b48a8,
+    0x391c0cb3,0xc5c95a63,0x4ed8aa4a,0xe3418acb,0x5b9cca4f,0x7763e373,0x682e6ff3,0xd6b2b8a3,
+    0x748f82ee,0x5defb2fc,0x78a5636f,0x43172f60,0x84c87814,0xa1f0ab72,0x8cc70208,0x1a6439ec,
+    0x90befffa,0x23631e28,0xa4506ceb,0xde82bde9,0xbef9a3f7,0xb2c67915,0xc67178f2,0xe372532b,
+    0xca273ece,0xea26619c,0xd186b8c7,0x21c0c207,0xeada7dd6,0xcde0eb1e,0xf57d4f7f,0xee6ed178,
+    0x06f067aa,0x72176fba,0x0a637dc5,0xa2c898a6,0x113f9804,0xbef90dae,0x1b710b35,0x131c471b,
+    0x28db77f5,0x23047d84,0x32caab7b,0x40c72493,0x3c9ebe0a,0x15c9bebc,0x431d67c4,0x9c100d4c,
+    0x4cc5d4be,0xcb3e42b6,0x597f299c,0xfc657e2a,0x5fcb6fab,0x3ad6faec,0x6c44198c,0x4a475817
+  ]);
+  function sha512(msg) {
+    var H = new Uint32Array([
+      0x6a09e667,0xf3bcc908,0xbb67ae85,0x84caa73b,0x3c6ef372,0xfe94f82b,0xa54ff53a,0x5f1d36f1,
+      0x510e527f,0xade682d1,0x9b05688c,0x2b3e6c1f,0x1f83d9ab,0xfb41bd6b,0x5be0cd19,0x137e2179
+    ]);
+    var l = msg.length, padLen = ((l + 17 + 127) >> 7) << 7;
+    var buf = new Uint8Array(padLen);
+    buf.set(msg); buf[l] = 0x80;
+    var bits = l * 8;
+    buf[padLen - 4] = (bits >>> 24) & 255; buf[padLen - 3] = (bits >>> 16) & 255;
+    buf[padLen - 2] = (bits >>> 8) & 255; buf[padLen - 1] = bits & 255;
+    var bitHi = Math.floor(bits / 4294967296);
+    buf[padLen - 8] = (bitHi >>> 24) & 255; buf[padLen - 7] = (bitHi >>> 16) & 255;
+    buf[padLen - 6] = (bitHi >>> 8) & 255; buf[padLen - 5] = bitHi & 255;
+    var W = new Uint32Array(160), off, i;
+    function rotrH(h, l2, n) { return n < 32 ? ((h >>> n) | (l2 << (32 - n))) : ((l2 >>> (n - 32)) | (h << (64 - n))); }
+    function rotrL(h, l2, n) { return n < 32 ? ((l2 >>> n) | (h << (32 - n))) : ((h >>> (n - 32)) | (l2 << (64 - n))); }
+    for (off = 0; off < padLen; off += 128) {
+      for (i = 0; i < 32; i++) {
+        var p = off + i * 4;
+        W[i] = ((buf[p] << 24) | (buf[p + 1] << 16) | (buf[p + 2] << 8) | buf[p + 3]) >>> 0;
+      }
+      for (i = 16; i < 80; i++) {
+        var xh = W[(i - 2) * 2], xl = W[(i - 2) * 2 + 1];
+        var s1h = rotrH(xh, xl, 19) ^ rotrH(xh, xl, 61) ^ (xh >>> 6);
+        var s1l = rotrL(xh, xl, 19) ^ rotrL(xh, xl, 61) ^ ((xl >>> 6) | (xh << 26));
+        var yh = W[(i - 15) * 2], yl = W[(i - 15) * 2 + 1];
+        var s0h = rotrH(yh, yl, 1) ^ rotrH(yh, yl, 8) ^ (yh >>> 7);
+        var s0l = rotrL(yh, yl, 1) ^ rotrL(yh, yl, 8) ^ ((yl >>> 7) | (yh << 25));
+        var sumL = (s1l >>> 0) + (W[(i - 7) * 2 + 1] >>> 0) + (s0l >>> 0) + (W[(i - 16) * 2 + 1] >>> 0);
+        var c = Math.floor(sumL / 4294967296);
+        W[i * 2 + 1] = sumL >>> 0;
+        W[i * 2] = (s1h + W[(i - 7) * 2] + s0h + W[(i - 16) * 2] + c) >>> 0;
+      }
+      var ah = H[0], al = H[1], bh = H[2], bl = H[3], ch = H[4], cl = H[5], dh = H[6], dl = H[7];
+      var eh = H[8], el = H[9], fh = H[10], fl = H[11], gh = H[12], gl = H[13], hh = H[14], hl = H[15];
+      for (i = 0; i < 80; i++) {
+        var S1h = rotrH(eh, el, 14) ^ rotrH(eh, el, 18) ^ rotrH(eh, el, 41);
+        var S1l = rotrL(eh, el, 14) ^ rotrL(eh, el, 18) ^ rotrL(eh, el, 41);
+        var chh = (eh & fh) ^ ((~eh) & gh), chl = (el & fl) ^ ((~el) & gl);
+        var t1l = (hl >>> 0) + (S1l >>> 0) + (chl >>> 0) + (K512[i * 2 + 1] >>> 0) + (W[i * 2 + 1] >>> 0);
+        var t1c = Math.floor(t1l / 4294967296);
+        var t1h = (hh + S1h + chh + K512[i * 2] + W[i * 2] + t1c) >>> 0;
+        t1l >>>= 0;
+        var S0h = rotrH(ah, al, 28) ^ rotrH(ah, al, 34) ^ rotrH(ah, al, 39);
+        var S0l = rotrL(ah, al, 28) ^ rotrL(ah, al, 34) ^ rotrL(ah, al, 39);
+        var majh = (ah & bh) ^ (ah & ch) ^ (bh & ch), majl = (al & bl) ^ (al & cl) ^ (bl & cl);
+        var t2l = (S0l >>> 0) + (majl >>> 0), t2c = Math.floor(t2l / 4294967296);
+        var t2h = (S0h + majh + t2c) >>> 0;
+        t2l >>>= 0;
+        hh = gh; hl = gl; gh = fh; gl = fl; fh = eh; fl = el;
+        var nel = (dl >>> 0) + (t1l >>> 0);
+        eh = (dh + t1h + (nel >= 4294967296 ? 1 : 0)) >>> 0; el = nel >>> 0;
+        dh = ch; dl = cl; ch = bh; cl = bl; bh = ah; bl = al;
+        var nal = (t1l >>> 0) + (t2l >>> 0);
+        ah = (t1h + t2h + (nal >= 4294967296 ? 1 : 0)) >>> 0; al = nal >>> 0;
+      }
+      var add = [ah, al, bh, bl, ch, cl, dh, dl, eh, el, fh, fl, gh, gl, hh, hl];
+      for (i = 0; i < 16; i += 2) {
+        var nl = (H[i + 1] >>> 0) + (add[i + 1] >>> 0);
+        H[i] = (H[i] + add[i] + (nl >= 4294967296 ? 1 : 0)) >>> 0;
+        H[i + 1] = nl >>> 0;
+      }
+    }
+    var out = new Uint8Array(64);
+    for (i = 0; i < 16; i++) {
+      out[i * 4] = (H[i] >>> 24) & 255; out[i * 4 + 1] = (H[i] >>> 16) & 255;
+      out[i * 4 + 2] = (H[i] >>> 8) & 255; out[i * 4 + 3] = H[i] & 255;
+    }
+    return out;
+  }
+
+  /* Pure-JS AES-256-GCM (NIST SP 800-38D) */
+  var SBOX = new Uint8Array(256), RCON = [0x01,0x02,0x04,0x08,0x10,0x20,0x40,0x80,0x1b,0x36];
+  (function () {
+    var p = 1, q = 1, xf, i;
+    function rotl8(v, s) { return ((v << s) | (v >>> (8 - s))) & 255; }
+    SBOX[0] = 0x63;
+    for (i = 0; i < 255; i++) {
+      p = (p ^ (p << 1) ^ (p & 0x80 ? 0x1b : 0)) & 255;
+      q ^= q << 1; q ^= q << 2; q ^= q << 4; q ^= (q & 0x80 ? 0x09 : 0); q &= 255;
+      xf = q ^ rotl8(q, 1) ^ rotl8(q, 2) ^ rotl8(q, 3) ^ rotl8(q, 4);
+      SBOX[p] = (xf ^ 0x63) & 255;
+    }
+  })();
+  function aes256KeyExp(key) {
+    var w = new Uint32Array(60), i, t;
+    for (i = 0; i < 8; i++) w[i] = ((key[i * 4] << 24) | (key[i * 4 + 1] << 16) | (key[i * 4 + 2] << 8) | key[i * 4 + 3]) >>> 0;
+    for (i = 8; i < 60; i++) {
+      t = w[i - 1];
+      if (i % 8 === 0) {
+        t = ((SBOX[(t >>> 16) & 255] << 24) | (SBOX[(t >>> 8) & 255] << 16) | (SBOX[t & 255] << 8) | SBOX[(t >>> 24) & 255]) ^ (RCON[(i / 8) - 1] << 24);
+      } else if (i % 8 === 4) {
+        t = (SBOX[(t >>> 24) & 255] << 24) | (SBOX[(t >>> 16) & 255] << 16) | (SBOX[(t >>> 8) & 255] << 8) | SBOX[t & 255];
+      }
+      w[i] = (w[i - 8] ^ t) >>> 0;
+    }
+    return w;
+  }
+  function aesEncBlock(w, inp) {
+    var s = new Uint8Array(inp), i, r, a, b, c, d, t;
+    function xtime(x) { return ((x << 1) ^ (x & 0x80 ? 0x1b : 0)) & 255; }
+    function addRK(rnd) {
+      for (i = 0; i < 4; i++) {
+        var k = w[rnd * 4 + i];
+        s[i * 4] ^= (k >>> 24) & 255; s[i * 4 + 1] ^= (k >>> 16) & 255;
+        s[i * 4 + 2] ^= (k >>> 8) & 255; s[i * 4 + 3] ^= k & 255;
+      }
+    }
+    addRK(0);
+    for (r = 1; r <= 14; r++) {
+      for (i = 0; i < 16; i++) s[i] = SBOX[s[i]];
+      t = s[1]; s[1] = s[5]; s[5] = s[9]; s[9] = s[13]; s[13] = t;
+      t = s[2]; s[2] = s[10]; s[10] = t; t = s[6]; s[6] = s[14]; s[14] = t;
+      t = s[15]; s[15] = s[11]; s[11] = s[7]; s[7] = s[3]; s[3] = t;
+      if (r < 14) {
+        for (i = 0; i < 16; i += 4) {
+          a = s[i]; b = s[i + 1]; c = s[i + 2]; d = s[i + 3]; t = a ^ b ^ c ^ d;
+          s[i] ^= t ^ xtime(a ^ b); s[i + 1] ^= t ^ xtime(b ^ c);
+          s[i + 2] ^= t ^ xtime(c ^ d); s[i + 3] ^= t ^ xtime(d ^ a);
+        }
+      }
+      addRK(r);
+    }
+    return s;
+  }
+  function gfMul(x, y) {
+    var z = new Uint8Array(16), v = new Uint8Array(y), i, j, lsb;
+    for (i = 0; i < 16; i++) {
+      for (j = 7; j >= 0; j--) {
+        if ((x[i] >>> j) & 1) { for (var k = 0; k < 16; k++) z[k] ^= v[k]; }
+        lsb = v[15] & 1;
+        for (k = 15; k > 0; k--) v[k] = (v[k] >>> 1) | ((v[k - 1] & 1) << 7);
+        v[0] >>>= 1;
+        if (lsb) v[0] ^= 0xe1;
+      }
+    }
+    return z;
+  }
+  function ghash(H, ct) {
+    var y = new Uint8Array(16), blk = new Uint8Array(16), i, j;
+    for (i = 0; i < ct.length; i += 16) {
+      blk.fill(0);
+      blk.set(ct.subarray(i, Math.min(i + 16, ct.length)));
+      for (j = 0; j < 16; j++) y[j] ^= blk[j];
+      y = gfMul(y, H);
+    }
+    blk.fill(0);
+    var bitLen = ct.length * 8;
+    blk[12] = (bitLen >>> 24) & 255; blk[13] = (bitLen >>> 16) & 255;
+    blk[14] = (bitLen >>> 8) & 255; blk[15] = bitLen & 255;
+    for (j = 0; j < 16; j++) y[j] ^= blk[j];
+    return gfMul(y, H);
+  }
+  function gcmCrypt(key, iv12, inp, isEnc) {
+    var w = aes256KeyExp(key), H = aesEncBlock(w, new Uint8Array(16));
+    var j0 = new Uint8Array(16); j0.set(iv12); j0[15] = 1;
+    var ctr = new Uint8Array(j0);
+    function inc32(b) {
+      for (var i = 15; i >= 12; i--) { b[i] = (b[i] + 1) & 255; if (b[i] !== 0) break; }
+    }
+    var dataLen = isEnc ? inp.length : inp.length - 16;
+    if (dataLen < 0) return null;
+    var out = new Uint8Array(dataLen), off, ks, i;
+    for (off = 0; off < dataLen; off += 16) {
+      inc32(ctr);
+      ks = aesEncBlock(w, ctr);
+      for (i = 0; i < 16 && off + i < dataLen; i++) out[off + i] = inp[off + i] ^ ks[i];
+    }
+    var ct = isEnc ? out : inp.subarray(0, dataLen);
+    var s = ghash(H, ct), t0 = aesEncBlock(w, j0), tag = new Uint8Array(16);
+    for (i = 0; i < 16; i++) tag[i] = s[i] ^ t0[i];
+    if (isEnc) return cat(out, tag);
+    return eqConst(tag, inp.subarray(dataLen)) ? out : null;
+  }
+
+  /* Minimal Protobuf for SessionData / Sec2Payload */
+  function pbVarint(n) {
+    var out = [];
+    while (n >= 128) { out.push((n & 127) | 128); n >>>= 7; }
+    out.push(n & 127);
+    return new Uint8Array(out);
+  }
+  function pbBytes(fn, b) { return cat(pbVarint((fn << 3) | 2), pbVarint(b.length), b); }
+  function pbEnum(fn, v) { return v ? cat(pbVarint(fn << 3), pbVarint(v)) : new Uint8Array(0); }
+  function pbDecode(buf) {
+    var pos = 0, m = {};
+    function rVar() {
+      var v = 0, sh = 0, b;
+      while (pos < buf.length) {
+        b = buf[pos++]; v += (b & 127) * Math.pow(2, sh);
+        if ((b & 128) === 0) return v;
+        sh += 7;
+      }
+      throw new Error("pb");
+    }
+    while (pos < buf.length) {
+      var tag = rVar(), fn = tag >>> 3, wt = tag & 7;
+      if (wt === 0) { m[fn] = rVar(); }
+      else if (wt === 2) { var len = rVar(); m[fn] = buf.slice(pos, pos + len); pos += len; }
+      else throw new Error("wt");
+    }
+    return m;
+  }
+  function encodeCmd0(userBytes, pubA) {
+    var sc0 = cat(pbBytes(1, userBytes), pbBytes(2, pubA));
+    var s2 = pbBytes(20, sc0);
+    return cat(pbEnum(2, 2), pbBytes(12, s2));
+  }
+  function encodeCmd1(proofM1) {
+    var sc1 = pbBytes(1, proofM1);
+    var s2 = cat(pbEnum(1, 2), pbBytes(22, sc1));
+    return cat(pbEnum(2, 2), pbBytes(12, s2));
+  }
+  function decodeResp(buf) {
+    var sd = pbDecode(buf), s2 = pbDecode(sd[12]);
+    if (s2[21]) { var r0 = pbDecode(s2[21]); return { status: r0[1] || 0, B: r0[2] || new Uint8Array(0), salt: r0[3] || new Uint8Array(0) }; }
+    if (s2[23]) { var r1 = pbDecode(s2[23]); return { status: r1[1] || 0, M2: r1[2] || new Uint8Array(0), nonce: r1[3] || new Uint8Array(0) }; }
+    throw new Error("resp");
+  }
+
+  /* ESP_NG_3072 SRP6a */
+  var N_HEX =
+    "FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74" +
+    "020BBEA63B139B22514A08798E3404DDEF9519B3CD3A431B302B0A6DF25F1437" +
+    "4FE1356D6D51C245E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7ED" +
+    "EE386BFB5A899FA5AE9F24117C4B1FE649286651ECE45B3DC2007CB8A163BF05" +
+    "98DA48361C55D39A69163FA8FD24CF5F83655D23DCA3AD961C62F356208552BB" +
+    "9ED529077096966D670C354E4ABC9804F1746C08CA18217C32905E462E36CE3B" +
+    "E39E772C180E86039B2783A2EC07A28FB5C55DF06F4C52C9DE2BCBF695581718" +
+    "3995497CEA956AE515D2261898FA051015728E5A8AAAC42DAD33170D04507A33" +
+    "A85521ABDF1CBA64ECFB850458DBEF0A8AEA71575D060C7DB3970F85A6E1E4C7" +
+    "ABF5AE8CDB0933D71E8C94E04A25619DCEE3D2261AD2EE6BF12FFA06D98A0864" +
+    "D87602733EC86A64521F2B18177B200CBBE117577A615D6C770988C0BAD946E2" +
+    "08E24FA074E5AB3143DB5BFCE0FD108E4B82D120A93AD2CAFFFFFFFFFFFFFFFF";
+  var N_3072 = BigInt("0x" + N_HEX), G_3072 = 5n;
+  var N_BYTES = bigToBytes(N_3072, 384), G_PAD = bigToBytes(G_3072, 384);
+
+  /* Sec2 Session State (single-flight, discard-on-error) */
+  var sec2Key = null, sec2Iv = null, sec2Queue = Promise.resolve();
+  var isLinked = false, hasWifi = false, loadedServerUrl = "";
+
+  function clearSec2Session() {
+    if (sec2Key) sec2Key.fill(0);
+    if (sec2Iv) sec2Iv.fill(0);
+    sec2Key = null; sec2Iv = null;
+  }
+  function nextIvBytes() {
+    var cur = new Uint8Array(sec2Iv);
+    var c = ((sec2Iv[8] << 24) | (sec2Iv[9] << 16) | (sec2Iv[10] << 8) | sec2Iv[11]) >>> 0;
+    c = (c + 1) >>> 0;
+    sec2Iv[8] = (c >>> 24) & 255; sec2Iv[9] = (c >>> 16) & 255;
+    sec2Iv[10] = (c >>> 8) & 255; sec2Iv[11] = c & 255;
+    return cur;
+  }
+  function postSec2Bin(path, bytes) {
+    return fetch(path, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/octet-stream", "X-DKS-Bridge": "1" },
+      body: bytes
+    }).then(function (res) {
+      if (!res.ok) {
+        return res.json().catch(function () { return {}; }).then(function (j) {
+          var err = new Error((j && j.error) ? String(j.error) : ("http_" + res.status));
+          err.retryAfter = (j && j.retryAfter) ? Number(j.retryAfter) : 0;
+          throw err;
+        });
+      }
+      return res.arrayBuffer().then(function (ab) { return new Uint8Array(ab); });
+    });
+  }
+  function sec2Handshake(user, pass) {
+    var userBytes = te.encode(user), passBytes = te.encode(pass);
+    var aBytes = new Uint8Array(32); crypto.getRandomValues(aBytes);
+    var a = u8ToBig(aBytes), A = modPow(G_3072, a, N_3072), ABytes = bigToBytes(A, 384);
+    return postSec2Bin("/api/prov/sec2/session", encodeCmd0(userBytes, ABytes)).then(function (r0Bytes) {
+      var r0 = decodeResp(r0Bytes);
+      if (r0.status !== 0 || r0.B.length === 0) throw new Error("sec2_resp0");
+      var B = u8ToBig(r0.B);
+      if (B % N_3072 === 0n) throw new Error("sec2_invalid_B");
+      var BPad = bigToBytes(B, 384);
+      var u = u8ToBig(sha512(cat(ABytes, BPad)));
+      if (u === 0n) throw new Error("sec2_invalid_u");
+      var k = u8ToBig(sha512(cat(N_BYTES, G_PAD)));
+      var x = u8ToBig(sha512(cat(r0.salt, sha512(cat(userBytes, te.encode(":"), passBytes)))));
+      var gx = modPow(G_3072, x, N_3072);
+      var base = ((B - (k * gx) % N_3072) % N_3072 + N_3072) % N_3072;
+      var S = modPow(base, a + u * x, N_3072);
+      var K = sha512(bigToBytes(S, 0));
+      var hn = sha512(N_BYTES), hg = sha512(G_PAD), hng = new Uint8Array(64);
+      for (var i = 0; i < 64; i++) hng[i] = hn[i] ^ hg[i];
+      var M1 = sha512(cat(hng, sha512(userBytes), r0.salt, ABytes, r0.B, K));
+      var expM2 = sha512(cat(ABytes, M1, K));
+      return postSec2Bin("/api/prov/sec2/session", encodeCmd1(M1)).then(function (r1Bytes) {
+        var r1 = decodeResp(r1Bytes);
+        if (r1.status !== 0 || !eqConst(r1.M2, expM2) || r1.nonce.length !== 12) {
+          throw new Error("sec2_auth_failed");
+        }
+        sec2Key = K.slice(0, 32);
+        sec2Iv = new Uint8Array(r1.nonce);
+      });
+    });
+  }
+  function sendSec2Cmd(obj) {
+    var p = sec2Queue.then(function () {
+      if (!sec2Key || !sec2Iv) throw new Error("sec2_not_authenticated");
+      var pt = te.encode(JSON.stringify(obj));
+      var ct = gcmCrypt(sec2Key, nextIvBytes(), pt, true);
+      return postSec2Bin("/api/prov/sec2/cmd", ct).then(function (respCt) {
+        var respPt = gcmCrypt(sec2Key, nextIvBytes(), respCt, false);
+        if (!respPt) throw new Error("sec2_decrypt_failed");
+        return JSON.parse(td.decode(respPt));
+      });
+    });
+    sec2Queue = p.catch(function () {});
+    return p;
+  }
+
+  /* UI helpers */
   function extractHost(url) {
-    if (!SERVER_URL_RE.test(url)) {
-      return "";
-    }
-    var rest = url.slice(6);
-    var slash = rest.indexOf("/");
-    var hostPort = slash >= 0 ? rest.slice(0, slash) : rest;
-    return hostPort.replace(/:443$/, "");
+    if (!SERVER_URL_RE.test(url)) return "";
+    var rest = url.slice(6), slash = rest.indexOf("/");
+    return (slash >= 0 ? rest.slice(0, slash) : rest).replace(/:443$/, "");
   }
-
   function updateTargetNotice(url) {
-    var el = byId("targetHost");
-    if (!el) {
-      return;
-    }
-    var host = extractHost(url);
-    if (host) {
-      el.textContent = "Target server host: " + host + " (review before Save).";
-    } else {
-      el.textContent = "";
-    }
+    var el = byId("targetHost"), host = extractHost(url);
+    if (el) el.textContent = host ? ("Target server host: " + host + " (review before Save).") : "";
   }
-
   function formatNetwork(net) {
-    if (!net || typeof net !== "object") {
-      return "-";
-    }
+    if (!net || typeof net !== "object") return "-";
     var parts = [];
-    if (net.link) { parts.push(String(net.link)); }
-    if (net.ipv4Mode) { parts.push(String(net.ipv4Mode)); }
-    if (net.hostname) { parts.push(String(net.hostname) + ".local"); }
-    if (net.ip) { parts.push(String(net.ip)); }
+    if (net.link) parts.push(String(net.link));
+    if (net.ipv4Mode) parts.push(String(net.ipv4Mode));
+    if (net.hostname) parts.push(String(net.hostname) + ".local");
+    if (net.ip) parts.push(String(net.ip));
     return parts.length > 0 ? parts.join(" / ") : "-";
   }
-
   function formatServer(srv) {
-    if (!srv || typeof srv !== "object") {
-      return "-";
-    }
+    if (!srv || typeof srv !== "object") return "-";
     var url = srv.url ? String(srv.url) : "(none)";
-    var stage = srv.stage ? String(srv.stage) : "unknown";
-    var state = srv.state ? String(srv.state) : "unknown";
-    return url + " [" + stage + ", " + state + "]";
+    return url + " [" + (srv.stage || "unknown") + ", " + (srv.state || "unknown") + "]";
   }
-
-  function setStatus(text, isErr) {
-    var el = byId("statusMsg");
-    if (!el) {
-      return;
-    }
-    el.textContent = text;
-    el.className = isErr ? "msg err" : "msg ok";
+  function setMsg(id, text, isErr) {
+    var el = byId(id);
+    if (el) { el.textContent = text; el.className = isErr ? "msg err" : "msg ok"; }
   }
-
   function syncStaticVisibility() {
-    var chk = byId("ethUseStatic");
-    var box = byId("staticFields");
-    if (!chk || !box) {
-      return;
+    var chk = byId("ethUseStatic"), box = byId("staticFields");
+    if (chk && box) box.classList.toggle("hidden", !chk.checked);
+  }
+  function showLinkedSignedOut(msg) {
+    clearSec2Session();
+    byId("setupCard").classList.add("hidden");
+    byId("loginCard").classList.remove("hidden");
+    byId("loginBtn").disabled = false;
+    if (msg) setMsg("loginMsg", msg, true);
+  }
+  function populateFormFromInfo(info, handedOffUrl) {
+    byId("deviceId").textContent = info.deviceId ? String(info.deviceId) : "-";
+    byId("boardVariant").textContent = info.boardVariant ? String(info.boardVariant) : "-";
+    byId("chipRev").textContent = info.chipRev ? String(info.chipRev) : "-";
+    byId("network").textContent = formatNetwork(info.network);
+    byId("server").textContent = formatServer(info.server);
+    hasWifi = Array.isArray(info.features) && info.features.indexOf("wifi") >= 0;
+    byId("wifiFields").classList.toggle("hidden", !(isLinked && hasWifi));
+    if (info.network && typeof info.network === "object") {
+      if (info.network.hostname) byId("hostname").value = String(info.network.hostname);
+      byId("ethUseStatic").checked = (info.network.ipv4Mode === "static");
+      syncStaticVisibility();
     }
-    if (chk.checked) {
-      box.classList.remove("hidden");
-    } else {
-      box.classList.add("hidden");
-    }
+    if (info.server && info.server.url) loadedServerUrl = String(info.server.url);
+    if (handedOffUrl) { byId("serverUrl").value = handedOffUrl; updateTargetNotice(handedOffUrl); }
+    else if (loadedServerUrl) { byId("serverUrl").value = loadedServerUrl; updateTargetNotice(loadedServerUrl); }
   }
 
   function init() {
     var params = new URLSearchParams(location.search || "");
     var rawServerUrl = params.get("serverUrl");
-    if (location.search) {
-      history.replaceState(null, "", location.pathname || "/");
-    }
+    if (location.search) history.replaceState(null, "", location.pathname || "/");
     var handedOffUrl = (rawServerUrl && SERVER_URL_RE.test(rawServerUrl)) ? rawServerUrl : "";
-    var loadedServerUrl = "";
 
-    var ethChk = byId("ethUseStatic");
-    if (ethChk) {
-      ethChk.addEventListener("change", syncStaticVisibility);
-    }
+    byId("ethUseStatic").addEventListener("change", syncStaticVisibility);
+    byId("serverUrl").addEventListener("input", function () { updateTargetNotice(byId("serverUrl").value.trim()); });
 
-    var srvInput = byId("serverUrl");
-    if (srvInput) {
-      srvInput.addEventListener("input", function () {
-        updateTargetNotice(srvInput.value.trim());
+    byId("loginForm").addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      var u = byId("loginUser").value.trim(), p = byId("loginPass").value;
+      if (!u || !p) { setMsg("loginMsg", "Enter username and secret.", true); return; }
+      byId("loginBtn").disabled = true;
+      setMsg("loginMsg", "Authenticating (SRP6a)...", false);
+      sec2Handshake(u, p).then(function () {
+        byId("loginPass").value = "";
+        setMsg("loginMsg", "", false);
+        byId("loginCard").classList.add("hidden");
+        byId("setupCard").classList.remove("hidden");
+        byId("setupTitle").textContent = "Configure Bridge (Encrypted)";
+        byId("identBtn").classList.remove("hidden");
+        byId("logoutBtn").classList.remove("hidden");
+        byId("saveBtn").disabled = false;
+        byId("wifiFields").classList.toggle("hidden", !hasWifi);
+        setMsg("statusMsg", "Signed in over Security 2.", false);
+      }).catch(function (err) {
+        var extra = (err && err.retryAfter) ? (" (retry in " + err.retryAfter + "s)") : "";
+        showLinkedSignedOut("Sign-in failed: " + (err && err.message ? err.message : "auth_failed") + extra);
       });
-    }
+    });
 
-    var form = byId("setupForm");
-    if (form) {
-      form.addEventListener("submit", function (ev) {
-        ev.preventDefault();
-        var urlVal = byId("serverUrl").value.trim();
-        if (urlVal && !SERVER_URL_RE.test(urlVal)) {
-          setStatus("Invalid serverUrl (must be wss://<host>/api/bridge/v1).", true);
-          return;
+    byId("logoutBtn").addEventListener("click", function () {
+      showLinkedSignedOut("");
+      setMsg("loginMsg", "Signed out.", false);
+    });
+
+    byId("identBtn").addEventListener("click", function () {
+      byId("identBtn").disabled = true;
+      sendSec2Cmd({ op: "identify", seconds: 10 }).then(function (data) {
+        if (data && data.ok) setMsg("statusMsg", "Identify LED triggered.", false);
+        else showLinkedSignedOut("Session error: " + ((data && data.error) || "failed"));
+      }).catch(function (err) {
+        showLinkedSignedOut("Session closed: " + (err && err.message ? err.message : "error"));
+      }).finally(function () { byId("identBtn").disabled = false; });
+    });
+
+    byId("setupForm").addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      var urlVal = byId("serverUrl").value.trim();
+      if (urlVal && !SERVER_URL_RE.test(urlVal)) {
+        setMsg("statusMsg", "Invalid serverUrl (must be wss://<host>/api/bridge/v1).", true);
+        return;
+      }
+      var payload = {
+        op: "configure",
+        hostname: byId("hostname").value.trim(),
+        ethUseStatic: Boolean(byId("ethUseStatic").checked)
+      };
+      if (urlVal && urlVal !== loadedServerUrl) payload.serverUrl = urlVal;
+      if (payload.ethUseStatic) {
+        payload.ethIp = byId("ethIp").value.trim();
+        payload.ethNetmask = byId("ethNetmask").value.trim();
+        payload.ethGateway = byId("ethGateway").value.trim();
+        payload.ethDns = byId("ethDns").value.trim();
+      }
+      if (isLinked && hasWifi) {
+        var ssid = byId("wifiSsid").value.trim(), wp = byId("wifiPass").value;
+        if (byId("wifiClear").checked) payload.wifiClear = true;
+        if (ssid) payload.wifiSsid = ssid;
+        if (wp) payload.wifiPass = wp;
+      }
+      var btn = byId("saveBtn");
+      btn.disabled = true;
+      setMsg("statusMsg", "Saving configuration...", false);
+      var req = isLinked
+        ? sendSec2Cmd(payload)
+        : fetch("/api/prov/cmd", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-DKS-Bridge": "1" },
+            body: JSON.stringify(payload)
+          }).then(function (r) { return r.json(); });
+      req.then(function (data) {
+        if (data && data.ok) {
+          setMsg("statusMsg", data.restart ? "Saved. Bridge is restarting..." : "Saved.", false);
+          if (!data.restart) btn.disabled = false;
+        } else {
+          var e = (data && data.error) ? String(data.error) : "save_failed";
+          if (isLinked) showLinkedSignedOut("Save rejected: " + e);
+          else { setMsg("statusMsg", "Error: " + e, true); btn.disabled = false; }
         }
-        var payload = {
-          op: "configure",
-          hostname: byId("hostname").value.trim(),
-          ethUseStatic: Boolean(byId("ethUseStatic").checked)
-        };
-        if (urlVal && urlVal !== loadedServerUrl) {
-          payload.serverUrl = urlVal;
-        }
-        if (payload.ethUseStatic) {
-          payload.ethIp = byId("ethIp").value.trim();
-          payload.ethNetmask = byId("ethNetmask").value.trim();
-          payload.ethGateway = byId("ethGateway").value.trim();
-          payload.ethDns = byId("ethDns").value.trim();
-        }
-        var btn = byId("saveBtn");
-        if (btn) { btn.disabled = true; }
-        setStatus("Saving configuration...", false);
-        fetch("/api/prov/cmd", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-DKS-Bridge": "1"
-          },
-          body: JSON.stringify(payload)
-        })
-          .then(function (res) { return res.json(); })
-          .then(function (data) {
-            if (data && data.ok) {
-              setStatus(data.restart ? "Saved. Bridge is restarting..." : "Saved.", false);
-            } else {
-              setStatus("Error: " + (data && data.error ? String(data.error) : "save_failed"), true);
-              if (btn) { btn.disabled = false; }
-            }
-          })
-          .catch(function () {
-            setStatus("Request failed.", true);
-            if (btn) { btn.disabled = false; }
-          });
+      }).catch(function (err) {
+        if (isLinked) showLinkedSignedOut("Session closed: " + (err && err.message ? err.message : "error"));
+        else { setMsg("statusMsg", "Request failed.", true); btn.disabled = false; }
       });
-    }
+    });
 
     fetch("/api/prov/info", { cache: "no-store" })
       .then(function (res) { return res.json(); })
       .then(function (info) {
-        if (!info || !info.ok) {
-          setStatus("Failed to load device info.", true);
-          return;
-        }
-        byId("deviceId").textContent = info.deviceId ? String(info.deviceId) : "-";
-        byId("boardVariant").textContent = info.boardVariant ? String(info.boardVariant) : "-";
-        byId("chipRev").textContent = info.chipRev ? String(info.chipRev) : "-";
-        byId("network").textContent = formatNetwork(info.network);
-        byId("server").textContent = formatServer(info.server);
-
-        if (info.linked === true) {
+        if (!info || !info.ok) { setMsg("statusMsg", "Failed to load device info.", true); return; }
+        isLinked = (info.linked === true);
+        populateFormFromInfo(info, isLinked ? "" : handedOffUrl);
+        if (isLinked) {
           byId("claimCode").textContent = "(linked)";
-          byId("setupCard").classList.add("hidden");
-          byId("linkedCard").classList.remove("hidden");
-          return;
-        }
-
-        byId("claimCode").textContent = info.claimCode ? String(info.claimCode) : "-";
-        byId("setupCard").classList.remove("hidden");
-        byId("linkedCard").classList.add("hidden");
-
-        if (info.network && typeof info.network === "object") {
-          if (info.network.hostname) {
-            byId("hostname").value = String(info.network.hostname);
+          showLinkedSignedOut("");
+        } else {
+          byId("claimCode").textContent = info.claimCode ? String(info.claimCode) : "-";
+          byId("loginCard").classList.add("hidden");
+          byId("setupCard").classList.remove("hidden");
+          if (rawServerUrl && !handedOffUrl) {
+            setMsg("statusMsg", "The link carried an invalid server address.", true);
           }
-          if (info.network.ipv4Mode === "static") {
-            byId("ethUseStatic").checked = true;
-            syncStaticVisibility();
-          }
-        }
-
-        if (info.server && info.server.url) {
-          loadedServerUrl = String(info.server.url);
-        }
-        if (handedOffUrl) {
-          byId("serverUrl").value = handedOffUrl;
-          updateTargetNotice(handedOffUrl);
-        } else if (loadedServerUrl) {
-          byId("serverUrl").value = loadedServerUrl;
-          updateTargetNotice(loadedServerUrl);
         }
       })
-      .catch(function () {
-        setStatus("Unable to reach /api/prov/info.", true);
-      });
+      .catch(function () { setMsg("statusMsg", "Unable to reach /api/prov/info.", true); });
   }
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", init);
-  } else {
-    init();
-  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+  else init();
 })();
 </script>
 </body>

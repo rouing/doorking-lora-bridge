@@ -798,13 +798,17 @@ static void handle_human_command(const dks_console_cmd_t *cmd)
     case DKS_CMD_SETUP_WIFI:
         cmd_setup_wifi();
         break;
-    case DKS_CMD_BLE_START:
-        if (prov_ble_start() == ESP_OK) {
-            write_str("BLE provisioning started.\r\n");
+    case DKS_CMD_BLE_START: {
+        dks_bt_manual_result_t r = prov_mgr_ble_manual_start();
+        if (r == DKS_BT_MANUAL_STARTED) {
+            write_str("BLE provisioning started (offline recovery).\r\n");
+        } else if (r == DKS_BT_MANUAL_IGNORED_UNLINKED) {
+            write_str("BLE provisioning is already active (unlinked).\r\n");
         } else {
-            write_str("BLE provisioning unavailable.\r\n");
+            write_str("BLE offline recovery ignored (bridge is connected to server).\r\n");
         }
         break;
+    }
 #endif
     case DKS_CMD_SERVER_SHOW: {
         bridge_config_t cfg;

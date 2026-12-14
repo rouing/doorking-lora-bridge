@@ -130,6 +130,9 @@ cJSON *dks_proto_build_hello(const dks_hello_params_t *p)
         cJSON_AddItemToArray(features, cJSON_CreateString("wifi"));
         cJSON_AddItemToArray(features, cJSON_CreateString("ble"));
     }
+    if (p->local_auth_enabled) {
+        cJSON_AddItemToArray(features, cJSON_CreateString("local_auth"));
+    }
     if (p->key_source && strcmp(p->key_source, "ecdsa_efuse") == 0) {
         cJSON_AddItemToArray(features, cJSON_CreateString("hw_ecdsa"));
     }

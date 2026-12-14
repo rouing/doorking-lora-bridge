@@ -1,6 +1,6 @@
 # DoorKing RS-232 USB Bridge Wire Protocol (`docs/PROTOCOL.md`)
 
-This document specifies the device-side WebSocket wire contract (**DC-1 through DC-21** and **DC-27**, with **DC-22** reserved) between the ESP32-P4 bridge firmware (`p4-eth` and `p4-wifi6`, `v1.7.0`) and the DoorKing server (`/api/bridge/v1`), the local **Provisioning Contract (PC-1 through PC-15 and PC-21)**, the **Serial Console Contract (CC-1 through CC-9, CC-13, and CC-14**, with **CC-10** reserved), **Radio Command Transactions (RCT) & `RC-9` AT Grammar**, and the **Remote Administration Contract (RC-1 through RC-14**, with **RC-15 through RC-21** reserved). See [`docs/BENCH.md`](BENCH.md) for the hardware verification checklist (`B-1` through `B-39`).
+This document specifies the device-side WebSocket wire contract (**DC-1 through DC-21**, **DC-23**, **DC-26**, and **DC-27**, with **DC-22** reserved) between the ESP32-P4 bridge firmware (`p4-eth` and `p4-wifi6`, `v1.8.0`) and the DoorKing server (`/api/bridge/v1`), the local **Provisioning Contract (PC-1 through PC-21)**, the **Serial Console Contract (CC-1 through CC-9, CC-13, and CC-14**, with **CC-10** reserved), **Radio Command Transactions (RCT) & `RC-9` AT Grammar**, and the **Remote Administration Contract (RC-1 through RC-14**, **RC-22**, and **RC-23**, with **RC-15 through RC-21** reserved). See [`docs/BENCH.md`](BENCH.md) for the hardware verification checklist (`B-1` through `B-39`).
 
 ---
 
@@ -87,7 +87,7 @@ Waits of 30 minutes or longer are saved in `RTC_NOINIT_ATTR` for the current `se
    {
      "type": "hello",
      "protocol": 1,
-     "firmware": "1.7.0",
+     "firmware": "1.8.0",
      "board": "waveshare-esp32-p4-poe-eth",
      "boardVariant": "p4-eth",
      "chipRev": "3.1",
@@ -98,14 +98,14 @@ Waits of 30 minutes or longer are saved in `RTC_NOINIT_ATTR` for the current `se
      "linked": false,
      "localUserGen": 0,
      "claimCodeHash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
-     "features": ["local_setup_page", "admin"]
+     "features": ["local_setup_page", "admin", "local_auth"]
    }
    ```
 
 | `hello` Field | Type / Values | Rule (`DC-6`, `DC-27`) |
 |---|---|---|
 | `protocol` | `1` | Wire protocol version |
-| `firmware` | `string` (`<= 64` printable ASCII) | Firmware version from `version.txt` (`1.7.0`) |
+| `firmware` | `string` (`<= 64` printable ASCII) | Firmware version from `version.txt` (`1.8.0`) |
 | `board` | `"waveshare-esp32-p4-poe-eth"` \| `"waveshare-esp32-p4-nano-wifi6-db"` | Hardware board identifier |
 | `boardVariant` | `"p4-eth"` \| `"p4-wifi6"` | Compiled target variant; checked before network OTA (`RC-26`) |
 | `chipRev` | `string` (e.g. `"3.0"`, `"3.1"`) | ESP32-P4 wafer revision `<major>.<minor>` from `esp_chip_info()` |
@@ -126,7 +126,8 @@ Waits of 30 minutes or longer are saved in `RTC_NOINIT_ATTR` for the current `se
 - `"identify_led"`: included only when `CONFIG_DKS_EXT_LED_GPIO >= 0`.
 - `"boot_button"`: included only when `CONFIG_DKS_EXT_BTN_GPIO >= 0`.
 - `"radio_at"`: included only when `CONFIG_DKS_RADIO_PROFILE_VERIFIED=y` (after bench check `B-2`).
-- Added in subsequent waves: `"local_auth"` (Wave F10), `"console_auth"` (Wave F11), `"ota"` (Wave F12), and `"stick_update"` (reserved for conditional Wave F9).
+- `"local_auth"`: included from Wave F10 (`v1.8.0`, Protocomm Security 2 local sign-in & break-glass local user, `DC-23`, `DC-26`, `RC-22`, `RC-23`).
+- Added in subsequent waves: `"console_auth"` (Wave F11), `"ota"` (Wave F12), and `"stick_update"` (reserved for conditional Wave F9).
 
 **OTA Variant Safety (`DC-27`, `RC-26`, Wave F12):** Release manifests and `ota_start` commands carry `"boardVariant": "p4-eth" | "p4-wifi6"`. A bridge rejects any mismatched variant with `ota_variant_mismatch` before starting an HTTPS download or erasing flash.
 
@@ -215,7 +216,7 @@ ESP-IDF v6.1.1's `transport_ws.c` (`:782-790`) delivers WebSocket payload bytes 
 
 ---
 
-## 4. Telemetry, Errors, Serial Rules, Clock, and Remote Admin (`DC-13`, `DC-14`, `DC-16` – `DC-19`, `DC-21`, and Reserved `DC-22`)
+## 4. Telemetry, Errors, Serial Rules, Clock, and Remote Admin (`DC-13`, `DC-14`, `DC-16` – `DC-19`, `DC-21`, `DC-23`, `DC-26`, and Reserved `DC-22`)
 
 ### `DC-13` — Status and `RTC_NOINIT_ATTR` Radio State (`UD-F4 = A`, `UD-F6 = B`)
 Sent every `60 s` and on state changes, throttled to at most once every `10 s` (except the immediate status after `usb_disconnected` in `DC-14`):
@@ -284,11 +285,22 @@ If `+++\r\n` is forwarded during a board session, the bridge reports `radio_comm
 - **Extensions (`RC-14`):** Extended in Wave F10 (`local_auth_grant`, `local_user_set`, `RC-22`, `RC-23`) and Wave F12 (`ota_start`, `ota_status`, `ota_abort`, `RC-24`–`RC-26`). Builds before those waves answer `unknown_op`.
 
 ### `DC-22` — Stick Firmware Update *(Reserved — Conditional Wave F9, Gated on `B-16`)*
-- **Status in `v1.7.0`:** **Reserved (not built in this release).** Updating the Waveshare USB-TO-LoRa stick through the bridge is conditional on listen-only bench check `B-16` ([`docs/BENCH.md`](BENCH.md)) proving that the stick emits the exact ready line `3F 3E 01 0A` (`?>\x01\n`) unprompted upon entering bootloader update mode with zero bytes written (`INV-20`, `UD-F3`). Until `B-16` passes and conditional Wave F9 is built, sticks must be updated on a computer away from the gate, `"stick_update"` is omitted from `hello.features`, and `DC-22` (the `admin` operations `stick_update_info`, `stick_update_begin`, `stick_update_data`, `stick_update_cancel` and the unsolicited device-to-server `{"type":"stick_update",...}` event specified in `RC-15`–`RC-21`) remains reserved.
+- **Status in `v1.8.0`:** **Reserved (not built in this release).** Updating the Waveshare USB-TO-LoRa stick through the bridge is conditional on listen-only bench check `B-16` ([`docs/BENCH.md`](BENCH.md)) proving that the stick emits the exact ready line `3F 3E 01 0A` (`?>\x01\n`) unprompted upon entering bootloader update mode with zero bytes written (`INV-20`, `UD-F3`). Until `B-16` passes and conditional Wave F9 is built, sticks must be updated on a computer away from the gate, `"stick_update"` is omitted from `hello.features`, and `DC-22` (the `admin` operations `stick_update_info`, `stick_update_begin`, `stick_update_data`, `stick_update_cancel` and the unsolicited device-to-server `{"type":"stick_update",...}` event specified in `RC-15`–`RC-21`) remains reserved.
+
+### `DC-23` — Local-Auth and Break-Glass Admin Messages (`AD-39`, `UD-F14`, `UD-F15`, Wave F10)
+- Carried inside the `admin` / `admin_result` envelope (`RC-1`, `RC-22`, `RC-23`) and paced through `text_pacer.c` (`DC-12`, priority tier 3).
+- **`local_auth_grant` (`RC-22`):** Server pushes a single-use, RAM-only SRP6a salt and 384-byte verifier with `grantId` and `ttlS` (`30..600` s, default `300` s). Cleared on first successful Security 2 handshake (`SETUP_OK`), TTL expiry, or WebSocket disconnect/reconnect.
+- **`local_user_set` (`RC-23`):** Server pushes `{username, saltB64, verifierB64, generation}` on first `welcome` (`unassigned` or `assigned`) and re-rolls it on reconnect after an offline event/reveal. Persisted atomically in NVS `bridge_cfg` alongside `linked = 1`, zeroizing the RAM/RTC Local Claim Code (`DC-15`).
+
+### `DC-26` — Link State and Break-Glass Generation in `hello` and `status` (`AD-39`, `UD-F14`, `UD-F15`, Wave F10)
+- Both `hello` (`DC-6`) and `status` (`DC-13`) carry `"linked": <bool>` (`bridge_cfg/linked == 1`) and `"localUserGen": <uint32>` (`0` when no break-glass credential has been persisted yet).
+- `hello.features` includes `"local_auth"` when Protocomm Security 2 and `RC-22`/`RC-23` are compiled in.
+- On every `welcome`, the server compares `hello.localUserGen` against its recorded generation and pushes `local_user_set` (`RC-23`) when they differ or when `localUserGen == 0`.
+- When `linked == true`, `claimCodeHash` is omitted from `hello` (`DC-15`, `DC-27`).
 
 ---
 
-## 5. Provisioning Contract (`PC-1` – `PC-15`, `PC-21`)
+## 5. Provisioning Contract (`PC-1` – `PC-21`)
 
 ### `PC-1` — Provisioning Carriers (`UD-F5`, `UD-F14` – `UD-F16`, `UD-F20` – `UD-F22`, `UD-F24`)
 All local provisioning carriers share one JSON operation contract (`info`, `identify`, `configure`):
@@ -517,7 +529,45 @@ All provisioning carriers return errors in the shape `{"ok":false,"error":"<code
 
 Legacy error codes `server_host_not_allowed`, `provisioning_window_closed`, `identify_unsupported`, `sec2_session_failed`, and `sec2_rate_limited` do not exist.
 
-*(Note: `PC-16` through `PC-20` specify post-link Protocomm Security 2 session management, BLE Security 2 framing, and `p4-wifi6` 10-minute offline Bluetooth recovery, which are implemented in Wave F10.)*
+### `PC-16` — `linked` State Transitions and `info` Fields (`AD-39`, `INV-30`, `UD-F14`, `UD-F22`, Wave F10)
+- NVS flag `bridge_cfg/linked` (`uint8_t`, default `0` = never linked / first-time setup; `1` = linked).
+- **Transition `0 -> 1`:** Occurs **only** when a `local_user_set` (`RC-23`) has been persisted successfully; in the same step the RAM/`RTC_NOINIT_ATTR` Local Claim Code (`DC-15`) is zeroized (`dks_claim_code_zeroize()`). A `welcome` alone never sets `linked`, so `linked == 1` always implies a stored break-glass verifier. If the connection drops between the first `welcome` and `local_user_set`, the bridge remains in first-time setup and the server sends `local_user_set` on the next `welcome` (`localUserGen == 0` in `hello`, `DC-26`).
+- **Transition `1 -> 0`:** Occurs only on console `reset-settings` / `factory-reset` (`CC-14`; or optional external button 5 s / 15 s holds when `CONFIG_DKS_EXT_BTN_GPIO >= 0`) or a full flash erase.
+- **`info` fields (`PC-5`):** Always includes `"linked": <bool>` and `"sec2Required": <bool>` (`sec2Required == linked` on LAN HTTP and BLE), and includes `"claimCode"` **only** when `linked == false` (never on BLE).
+
+### `PC-17` — LAN HTTP Protocomm Security 2 Endpoints (`AD-39`, `UD-F14`, `UD-F21`, `UD-F24`, Wave F10)
+- Built on ESP-IDF v6.1.1 `protocomm` (`CONFIG_ESP_PROTOCOMM_SUPPORT_SECURITY_VERSION_2=y`; v0/v1 disabled). `protocomm_httpd_start()` is **not** called; `main/prov_http.c` registers its own handlers and invokes `protocomm_open_session()`, `protocomm_req_handle()`, and `protocomm_close_session()` on a LAN `protocomm_t` with no transport started.
+- **Handler validation order:** `PC-14` (`Host`, absent-or-same-origin `Origin`, `X-DKS-Bridge: 1`, 4,096-byte body limit) -> lockout check (`auth_locked_out`, `PC-20`, before any SRP6a work) -> `Content-Type: application/octet-stream` check (else HTTP `415 unsupported_media_type`) -> `session=<u32>` cookie resolution -> `protocomm_req_handle()` -> reply with `Content-Type: application/octet-stream` and `Cache-Control: no-store`. Refusals return the JSON error body of `PC-15`.
+- **Endpoints:**
+  - `POST /api/prov/sec2/session`: SRP6a (`ESP_NG_3072` 3072-bit safe prime, SHA-512) 2-round handshake (`SessionData` / `Sec2Payload`: `S2SessionCmd0` -> `S2SessionResp0` -> `S2SessionCmd1` -> `S2SessionResp1`, patch version 1 with 8-byte random prefix + 32-bit incrementing GCM nonce counter).
+  - `POST /api/prov/sec2/cmd`: Raw AES-256-GCM ciphertext + 16-byte tag carrying the JSON op contract (`info`, `identify`, `configure`, including `wifiSsid`, `wifiPass`, `wifiClear` on `p4-wifi6` only) and returning the encrypted JSON reply.
+- **Post-link gating:** Once `linked == 1`, plain `POST /api/prov/cmd` returns HTTP `401` `{"ok":false,"error":"auth_required"}`. `GET /` and `GET /api/prov/info` remain readable without authentication (never exposing secrets or `claimCode`).
+- **HTTP session binding (`Set-Cookie: session=<id>; HttpOnly; SameSite=Strict; Path=/api/prov/sec2`):**
+  - **Fresh `Cmd0` rotation & busy guard:** A `Cmd0` starts a clean session with a new random ID and `Set-Cookie`. However, if an authenticated session is within its `300 s` idle timeout and the incoming `Cmd0` does not carry that session's cookie, the device answers HTTP `409` `busy` and leaves the active session untouched.
+  - **Failed `Cmd1`:** Calls `protocomm_close_session()`, counts a LAN transport failure (`PC-20`), and answers HTTP `401` `sec2_auth_failed` with `Set-Cookie: session=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/api/prov/sec2`.
+  - **Expiry:** A `/sec2/cmd` without the current cookie or past the `300 s` idle timeout closes the session and answers HTTP `401` `sec2_session_expired` with the clearing cookie.
+  - **Length guard (`> 16` bytes):** `/sec2/cmd` requires `inlen > 16` (at least 1 plaintext byte + 16-byte GCM tag) before `protocomm_req_handle()`, else HTTP `400` `sec2_invalid_payload`.
+  - **Single flight & discard-on-error:** Clients send one `/sec2/cmd` at a time, never retry a `/sec2/cmd`, and discard the session key on any error; the device serializes `/sec2/cmd` per instance and closes the session on any decrypt or handler error.
+
+### `PC-18` — BLE Protocomm Security 2 Framing (`p4-wifi6` / `CONFIG_DKS_ENABLE_WIRELESS=y` ONLY, Wave F10)
+- Compiled out completely on `p4-eth`.
+- On `p4-wifi6`, NimBLE GATT (`d9a40000-...`, `PC-2`) routes post-link Control writes into a dedicated BLE `protocomm_t` instance via `protocomm_open_session(pc_ble, conn_handle)` / `protocomm_req_handle()` / `protocomm_close_session()` (without calling `protocomm_ble_start()`).
+- Once `linked == 1`, plain JSON writes to Control (`d9a40002-...`) are rejected with `auth_required`. Control accepts framed binary messages `[1-byte channel: 0x01=sec2/session, 0x02=sec2/cmd][2-byte BE length][payload]`, reassembled up to `2,048` bytes (handling 384-byte `S2SessionCmd0` over MTU 517 or ATT prepared writes).
+- Channel `0x02` payloads `<= 16` bytes are refused with `sec2_invalid_payload` before `protocomm_req_handle()`. Single-flight and discard-on-error rules (`PC-17`) apply identically, and decrypted `0x02` payloads dispatch to `prov_mgr_handle_json(BLE_SEC2, ...)` (allowing `wifiSsid`, `wifiPass`, `wifiClear`).
+
+### `PC-19` — Bluetooth Availability Lifecycle (`p4-wifi6` ONLY, `UD-F16`, `UD-F26 = B`, Wave F10)
+- Compiled out completely on `p4-eth`.
+- **Unlinked (`linked == 0`):** NimBLE (host-only over Hosted VHCI to `ESP32-C5-MINI-1U`) is on from boot, advertising `DKS-Bridge-XXXX` for first-time setup (`bleReason: "unlinked"`).
+- **Linked (`linked == 1`):** Bluetooth is **off** while connected to the server (`welcome`).
+  - **10-minute offline auto-start:** After `600 s` continuously without an authenticated `welcome`, Bluetooth starts automatically (`bleReason: "offline"`, Security 2 required).
+  - **Manual offline start:** When offline, console `ble start` (`CC-13`; or optional external button short press when `CONFIG_DKS_EXT_BTN_GPIO >= 0`) starts Bluetooth immediately (`bleReason: "manual"`, Security 2 required).
+  - **Auto-stop on reconnect:** On `welcome`, Bluetooth stops once any active BLE Security 2 session closes or after a `30 s` grace window.
+- **Persistent host & advertising/connection gating (`UD-F26 = B`):** The Hosted BT controller and NimBLE host initialize once at boot and stay initialized; "off" calls `ble_gap_adv_stop()` and `ble_gap_terminate()` on any open connection, and "on" calls `ble_gap_adv_start()`.
+
+### `PC-20` — Security 2 Idle Timeout, Credential Precedence & Brute-Force Backoff (`AD-39`, `UD-F14`, `UD-F15`, Wave F10)
+- **300 s idle timeout:** Firmware tracks last activity per `protocomm_t` instance and calls `protocomm_close_session()` after `300 s` of inactivity (`sec2_session_expired`).
+- **Dual credentials:** When online with an active `local_auth_grant` (`RC-22`), Security 2 uses the RAM-only single-use grant (cleared on first `SETUP_OK`, TTL expiry, or WS disconnect/reconnect). Otherwise, when a break-glass user is stored (`RC-23`), Security 2 uses the persisted NVS verifier. Credential swaps use `protocomm_unset_security` + `protocomm_set_security` under one mutex with one pending slot per instance (applied immediately when idle, deferred until session close/timeout when busy).
+- **Per-transport failed-attempt backoff & lockout:** LAN HTTP and (`p4-wifi6`) BLE GATT count consecutive `Cmd1` failures independently (`PROTOCOMM_SECURITY_SESSION_EVENT` is not used). Exponential backoff (`1 s, 2 s, 4 s, 8 s, 16 s, 30 s`) and a `60 s` lockout (`auth_locked_out`) after `5` consecutive failures on that transport are checked before any request reaches `protocomm`; a successful handshake resets that transport's failure counter.
 
 ### `PC-21` — Minimal Embedded Local Setup Page (`GET /`, `UD-F24`, `AD-49`, `INV-36`, `SEC-18`, `SEC-19`)
 1. **Self-contained embedded asset:**
@@ -542,12 +592,9 @@ Legacy error codes `server_host_not_allowed`, `provisioning_window_closed`, `ide
      6. **Never auto-submits:** the operator must explicitly click the Save button to apply the configuration.
 4. **Untrusted string rendering safety:**
    - Because any host on the LAN can write `serverUrl` or `hostname` while the bridge is unlinked (`UD-F5`), the setup page treats every string returned by `/api/prov/info` (`deviceId`, `claimCode`, `boardVariant`, `chipRev`, `firmware`, `network.hostname`, `server.url`, `server.stage`, `server.state`) as untrusted input and writes them strictly via `.textContent` or input `.value`.
-5. **Unlinked mode (`linked == false`, Wave F3):**
-   - Fetches `GET /api/prov/info` on load.
-   - Displays `deviceId`, the unlinked `claimCode` (`XXXX-XXXX`, with copy buttons), `boardVariant`, `chipRev`, `firmware`, network status, and server connection stage.
-   - Submits `serverUrl`, `hostname`, and Ethernet IPv4 DHCP/static settings via same-origin `POST /api/prov/cmd` with `Content-Type: application/json` and `X-DKS-Bridge: 1`, and offers an Identify button (`{"op":"identify","seconds":5}`).
-   - **Never renders or submits Wi-Fi credentials over plain HTTP** (`PC-7`, `INV-14`).
-   - *(In Wave F10, when `info.linked === true`, the page renders a local Security 2 sign-in form and runs pure-JS SHA-512 + AES-256-GCM + 3072-bit `BigInt` SRP6a over `POST /api/prov/sec2/session` and `POST /api/prov/sec2/cmd` without relying on `window.crypto.subtle`.)*
+5. **Unlinked and linked modes (`linked == false` vs `linked == true`):**
+   - **Unlinked (`linked == false`):** Fetches `GET /api/prov/info` on load, displays `deviceId`, the unlinked `claimCode` (`XXXX-XXXX`, with copy buttons), `boardVariant`, `chipRev`, `firmware`, network status, and server connection stage, and submits `serverUrl`, `hostname`, and Ethernet IPv4 DHCP/static settings via same-origin `POST /api/prov/cmd` (`X-DKS-Bridge: 1`) plus Identify (`{"op":"identify","seconds":5}`). **Never renders or submits Wi-Fi credentials over plain HTTP** (`PC-7`, `INV-14`).
+   - **Linked (`linked == true`, Wave F10):** Renders a local Security 2 sign-in form (username + server-issued one-time grant or offline break-glass secret) and runs the full 2-round Protocomm Security 2 handshake (`POST /api/prov/sec2/session`) and encrypted ops (`POST /api/prov/sec2/cmd`) using **pure-JS SHA-512 + AES-256-GCM (`patch_ver = 1` nonce counter) + native `BigInt` 3072-bit SRP6a (`ESP_NG_3072`) + `crypto.getRandomValues()`** without relying on `window.crypto.subtle` (unavailable on plain `http://` LAN IPs and `.local` hosts). Enforces single-flight `/sec2/cmd` requests and discard-on-error (`PC-17`). Once signed in, supports `info`, `identify`, and `configure` (including Wi-Fi fields when `features` includes `"wifi"`, hidden on `p4-eth`).
 6. **Strict scope ceiling (`FW-1`, `LS-1`, `INV-36`):**
    - The local HTTP server exposes **only** provisioning. There is **no** local firmware/OTA upload, **no** AT-command HTTP endpoint, **no** local log viewer, **no** `/api/reboot` or `/api/factory-reset` HTTP endpoint, and **no** Wi-Fi SoftAP fallback.
 
@@ -824,7 +871,7 @@ Shared by UART0 console `radio at` (`CC-8`) and server `radio_at` (`RC-5`):
 
 ---
 
-## 8. Remote Administration Contract (`RC-1` – `RC-14`)
+## 8. Remote Administration Contract (`RC-1` – `RC-14`, `RC-22` – `RC-23`)
 
 ### `RC-1` — Envelope (`AD-19`)
 - **Server request:** `{"type":"admin","id":<int 1..2147483647>,"op":"<op>", ...fields}`.
@@ -909,4 +956,14 @@ Local-auth and break-glass ops (`local_auth_grant`, `local_user_set`) are added 
 - **`RC-19` (Reserved):** Stick update result and error codes (`stick_update_disabled`, `stick_update_active`, `stick_replug_needed`, `stick_update_writing`, `no_ready_line`, `write_timeout`, `bad_ack`, `usb_disconnected`, `cancelled`).
 - **`RC-20` (Reserved):** Compiled-in allow-list table of official Waveshare `.ws` stick firmware images (`USB-TO-LoRa-HF-B-V12`, `USB-TO-LoRa-HF-V12`, `USB-TO-LoRa-LF-B-V12`, `USB-TO-LoRa-LF-V12`) with exact byte sizes and SHA-256 digests.
 - **`RC-21` (Reserved):** Post-update `release_check` replug verification and restoration of the fixed `19200 8N1` stream interface.
+
+### `RC-22` — `local_auth_grant` (`AD-39`, `UD-F14`, Wave F10)
+- **Request:** `{"grantId":"<1..64 printable ASCII>","saltB64":"<base64 of 16..32 bytes>","verifierB64":"<base64 of 384-byte SRP6a verifier>","ttlS":30..600}` (`ttlS` optional, default `300`).
+- **Reply:** `{"ok":true,"grantId":"<grantId>","expiresInS":<ttlS>}` (or `{"ok":false,"error":"invalid_sec2_params"}` on invalid base64, decoded lengths, `grantId`, or `ttlS`).
+- **Behavior:** Stored in **RAM only** (never written to NVS). At most one active online grant at a time; a new grant replaces any previous unused grant. Single-use: invalidated immediately when one Security 2 session completes `SETUP_OK`, when `ttlS` expires, or on WebSocket disconnect/reconnect.
+
+### `RC-23` — `local_user_set` (`AD-39`, `INV-31`, `UD-F15`, `UD-F22`, Wave F10)
+- **Request:** `{"username":"<1..32 printable ASCII>","saltB64":"<base64 of 16..32 bytes>","verifierB64":"<base64 of 384-byte SRP6a verifier>","generation":<uint32 >= 1>}`.
+- **Reply:** `{"ok":true,"generation":<uint32>,"linked":true}` (or `{"ok":false,"error":"invalid_sec2_params"}` on invalid base64, decoded lengths, `username`, or `generation == 0`).
+- **Behavior:** Persisted atomically in NVS namespace `bridge_cfg` (`lu_user`, `lu_salt`, `lu_ver`, `lu_gen`, encrypted via `nvs_keys` on locked production units) and, in the same NVS commit, sets `bridge_cfg/linked = 1` and zeroizes the RAM/`RTC_NOINIT_ATTR` Local Claim Code (`DC-15`). This is the only place `linked` becomes `1` (`PC-16`). If a break-glass Security 2 session is active when `local_user_set` arrives after reconnect, the new verifier is queued and installed once the session closes or times out (`PC-20`).
 

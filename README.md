@@ -1,10 +1,10 @@
 # DoorKing RS-232 USB Bridge (`DKS-RS232-USB-BRIDGE`)
 
-ESP-IDF v6.1.1 firmware (`v1.7.0`) for Waveshare ESP32-P4 Rev 3.x (`ESP32-P4NRW32X`) network bridges. The bridge hosts a Waveshare USB-TO-LoRa stick (`1A86:55D3`) on its USB 2.0 High-Speed OTG port at a fixed **19200 8N1** serial rate, dials out to the DoorKing server over an authenticated `wss://` WebSocket on port 443, and forwards Series 30 RS-232 bytes between the server and the gate radio link without requiring site VPNs or inbound port forwarding.
+ESP-IDF v6.1.1 firmware (`v1.8.0`) for Waveshare ESP32-P4 Rev 3.x (`ESP32-P4NRW32X`) network bridges. The bridge hosts a Waveshare USB-TO-LoRa stick (`1A86:55D3`) on its USB 2.0 High-Speed OTG port at a fixed **19200 8N1** serial rate, dials out to the DoorKing server over an authenticated `wss://` WebSocket on port 443, and forwards Series 30 RS-232 bytes between the server and the gate radio link without requiring site VPNs or inbound port forwarding.
 
 ## Documentation & Quickstart
 
-- **Wire & Provisioning Protocol Specification:** [`docs/PROTOCOL.md`](docs/PROTOCOL.md) (`DC-1`–`DC-21`, `DC-27`, `PC-1`–`PC-15`, `PC-21`, `CC-1`–`CC-9`, `CC-13`, `CC-14`, `RC-1`–`RC-14`; `DC-22` and `RC-15`–`RC-21` reserved)
+- **Wire & Provisioning Protocol Specification:** [`docs/PROTOCOL.md`](docs/PROTOCOL.md) (`DC-1`–`DC-21`, `DC-23`, `DC-26`, `DC-27`, `PC-1`–`PC-21`, `CC-1`–`CC-9`, `CC-13`, `CC-14`, `RC-1`–`RC-14`, `RC-22`–`RC-23`; `DC-22` and `RC-15`–`RC-21` reserved)
 - **Hardware Bench Verification Checklist:** [`docs/BENCH.md`](docs/BENCH.md) (`B-1`–`B-39`, with `B-16` gating conditional Wave F9)
 
 ```bash
@@ -14,7 +14,7 @@ ESP-IDF v6.1.1 firmware (`v1.7.0`) for Waveshare ESP32-P4 Rev 3.x (`ESP32-P4NRW3
 # Run the pure-C host unit test suite (Unity + cJSON + ASan + UBSan)
 ./tools/test-host.sh
 
-# Build release artifacts + manifests in dist/1.7.0/
+# Build release artifacts + manifests in dist/1.8.0/
 ./tools/release.sh
 ```
 
@@ -109,7 +109,7 @@ Because `GPIO35` (`BOOT`) is shared with Ethernet RMII `TXD1` on both ESP32-P4 b
   - A **short tap** after boot cycles the DTU's physical serial interface through `RS485 -> RS232 -> RS422`, moving it off `RS-232`.
   - A **long hold** (> 3 s after boot) factory-resets the DTU to `RS485 9600 8N1`.
   - Either action immediately cuts RS-232 communication with the DoorKing gate board until reconfigured on site.
-- **Stick firmware updates (not supported through the bridge in this release):** **This release (`1.7.0`) cannot update the USB LoRa stick firmware.** Bridge-hosted stick updates (Wave F9) are conditional on listen-only bench check `B-16` in [`docs/BENCH.md`](docs/BENCH.md) proving that the stick emits `3F 3E 01 0A` unprompted without writing a probe byte (`INV-20`). Update the stick (and DTU) on a computer away from the gate before installation. In [`docs/PROTOCOL.md`](docs/PROTOCOL.md), `DC-22` and `RC-15` through `RC-21` (and `CC-10`) are listed as reserved.
+- **Stick firmware updates (not supported through the bridge in this release):** **This release (`1.8.0`) cannot update the USB LoRa stick firmware.** Bridge-hosted stick updates (Wave F9) are conditional on listen-only bench check `B-16` in [`docs/BENCH.md`](docs/BENCH.md) proving that the stick emits `3F 3E 01 0A` unprompted without writing a probe byte (`INV-20`). Update the stick (and DTU) on a computer away from the gate before installation. In [`docs/PROTOCOL.md`](docs/PROTOCOL.md), `DC-22` and `RC-15` through `RC-21` (and `CC-10`) are listed as reserved.
 
 ## Setting it up
 
@@ -122,6 +122,7 @@ Both `p4-eth` and `p4-wifi6` serve a self-contained setup page on LAN HTTP port 
 - **`?serverUrl=` handoff from the DoorKing web app:** Navigating to `http://192.0.2.10/?serverUrl=wss%3A%2F%2Fbridge.example.test%2Fapi%2Fbridge%2Fv1` validates the URL against `DC-1`, pre-fills the server address input without auto-submitting, and strips the query string from the address bar via `history.replaceState`. Clicking **Save** sends a same-origin `POST /api/prov/cmd` (`X-DKS-Bridge: 1`), after which the bridge restarts in `1.2 s` (`PC-7`).
 - **Hardened HTTP & CSP (`PC-14`, `PC-21`):** Requests must carry a `Host` header matching the bridge's IPv4 literal or `<hostname>.local`, an `Origin` header that is either absent or exact same-origin `http://<Host>`, and `X-DKS-Bridge: 1` on `POST`. The page is served with `Cache-Control: no-store`, zero CORS headers, and a strict Content-Security-Policy (`default-src 'none'; script-src 'sha256-...'; style-src 'sha256-...'; connect-src 'self'; ...`) whose SHA-256 script and style hashes are generated and linted at build time by `tools/gen_setup_csp.py`.
 - **No Wi-Fi over plain HTTP (`PC-7`):** Plain LAN HTTP configures `serverUrl`, `hostname`, and Ethernet DHCP/static IPv4 settings. Wi-Fi credentials are never accepted over unencrypted HTTP (`field_not_allowed`).
+- **Linked `GET /` pure-JS Security 2 local sign-in (`PC-17`, `PC-21`):** Once `linked == 1`, plain `POST /api/prov/cmd` returns HTTP `401 auth_required`. Because browsers disable `window.crypto.subtle` on plain `http://` LAN IPs and `.local` hosts, `GET /` implements Protocomm Security 2 (`ESP_NG_3072` SRP6a + AES-256-GCM with `patch_ver = 1` nonce counter) in pure JS using `BigInt` and `crypto.getRandomValues()` over `POST /api/prov/sec2/session` and `POST /api/prov/sec2/cmd` (sending one `/sec2/cmd` at a time and discarding the session key on any error). On `p4-wifi6`, Wi-Fi credentials may be updated inside this encrypted Security 2 session; on `p4-eth`, Wi-Fi controls remain hidden.
 
 ### 2. Dedicated USB-C CH343P UART0 & Web Serial (`PC-3`)
 Connect the board's **USB-C UART0** port (`GPIO37/38`, `115200 8N1`) to a computer for direct serial provisioning (used by both the human console and Chromium **Web Serial** in `web-ui/`):
@@ -134,20 +135,23 @@ Connect the board's **USB-C UART0** port (`GPIO37/38`, `115200 8N1`) to a comput
   ```
 - On `p4-wifi6`, UART0 also accepts `wifiSsid`, `wifiPass`, and `wifiClear: true`. On `p4-eth`, any Wi-Fi field returns `field_not_allowed`.
 
-### 3. Bluetooth Low Energy First-Time Setup (`p4-wifi6` only, `PC-2`)
-On `p4-wifi6` (`ESP32-P4-NANO-WIFI6-DB`, `CONFIG_DKS_ENABLE_WIRELESS=y`), NimBLE runs host-only over `esp_hosted` SDIO VHCI to the onboard `ESP32-C5-MINI-1U` (compiled out completely on `p4-eth`):
+### 3. Bluetooth Availability Rules (`p4-wifi6` only, `PC-2`, `PC-18`, `PC-19`, `UD-F26 = B`)
+On `p4-wifi6` (`ESP32-P4-NANO-WIFI6-DB`, `CONFIG_DKS_ENABLE_WIRELESS=y`), NimBLE runs host-only over `esp_hosted` SDIO VHCI to the onboard `ESP32-C5-MINI-1U` (compiled out completely on `p4-eth`). Per `UD-F26 = B`, the Hosted controller and NimBLE host initialize once at boot and are gated by advertising and connection control (`ble_gap_adv_start()` / `ble_gap_adv_stop()` / `ble_gap_terminate()`):
 
-- **Always on while unlinked (`linked == 0`):** Advertises as `DKS-Bridge-XXXX` with GATT service `d9a40000-7b3c-4f2e-9a1d-6c8e5f102b00`.
+- **Always on while unlinked (`linked == 0`):** Advertises as `DKS-Bridge-XXXX` with GATT service `d9a40000-7b3c-4f2e-9a1d-6c8e5f102b00` (`bleReason: "unlinked"`).
+- **Off while linked and connected (`linked == 1`):** Advertising stops and open BLE connections terminate once `welcome` is received (after any active Security 2 session closes or a `30 s` grace window).
+- **10-minute offline auto-start & manual `ble start`:** If `linked == 1` and `600 s` elapse without `welcome`, BLE advertising starts automatically (`bleReason: "offline"`); an on-site operator can also run `ble start` on USB-C UART0 (`CC-13`, `bleReason: "manual"`). Post-link BLE writes require framed Protocomm Security 2 (`0x01`/`0x02` binary channels, `PC-18`) authenticated with the break-glass local user.
 - **Characteristics:**
   - **Info (`d9a40001-7b3c-4f2e-9a1d-6c8e5f102b00`, Read):** Returns the cached per-connection `info` JSON (`PC-5`), with `claimCode` omitted so an unauthenticated bystander in radio range cannot read the claim code over the air (`UD-F27 = B`).
-  - **Control (`d9a40002-7b3c-4f2e-9a1d-6c8e5f102b00`, Write + Notify):** Requires BLE link encryption (`BLE_GATT_CHR_F_WRITE_ENC`, LE Secure Connections Just Works, no bonding) so `wifiPass` and `serverUrl` are encrypted over the air during first-time setup. Uses `\n`-delimited JSON frames (`MTU 517`, up to `2,048`-byte reassembly) and disconnects immediately if a notification fails.
+  - **Control (`d9a40002-7b3c-4f2e-9a1d-6c8e5f102b00`, Write + Notify):** Requires BLE link encryption (`BLE_GATT_CHR_F_WRITE_ENC`, LE Secure Connections Just Works, no bonding). Uses `\n`-delimited JSON while unlinked, or `[0x01|0x02][2-byte BE length][payload]` Security 2 frames (`MTU 517`, up to `2,048`-byte reassembly) when `linked == 1`, disconnecting immediately if a notification fails.
 
-### 4. Unlinked Local Claim Code (`XXXX-XXXX`, `DC-15`, `PC-5`)
+### 4. Unlinked Local Claim Code & Break-Glass Offline Recovery (`DC-15`, `RC-22`, `RC-23`)
 Because `GPIO35` (`BOOT`) is shared with Ethernet RMII `TXD1`, local possession proof for claiming an unlinked bridge (`linked == 0`) uses an 8-character Crockford Base32 **Local Claim Code** (`XXXX-XXXX`, 40-bit entropy):
 
 - **Where to read it:** Displayed on the embedded `GET /` setup page, returned in `claimCode` by LAN HTTP `GET /api/prov/info` and USB-C UART0 `{"op":"info"}`, and printed on the USB-C UART0 console at boot (`Claim Code: XXXX-XXXX`). Never included in BLE `info` replies.
 - **Survives software restarts (`UD-F27 = B`):** Held in `RTC_NOINIT_ATTR` memory with a CRC-32 so the code stays valid across the `1.2 s` restart triggered by `configure`. Regenerated on power-on reset, `reset-settings`, `factory-reset`, or when the server closes a pending connection with WebSocket code `4004` after 5 failed claim attempts.
-- **Wire hash & zeroization on link:** Only `claimCodeHash = sha256("dks-claim-v1\n" + deviceId + "\n" + claimCode)` is sent in `hello` (`DC-6`). Once the bridge is linked (`linked == 1`, Wave F10), the claim code is zeroized in RAM and omitted from `info`, `GET /`, and `hello`.
+- **Wire hash & zeroization on link:** Only `claimCodeHash = sha256("dks-claim-v1\n" + deviceId + "\n" + claimCode)` is sent in `hello` (`DC-6`). Once `local_user_set` (`RC-23`) is persisted (`linked == 1`), the claim code is zeroized in RAM and omitted from `info`, `GET /`, and `hello`.
+- **Online grants & break-glass offline recovery (`PC-20`, `RC-22`, `RC-23`):** While online, the server can issue a single-use RAM-only `local_auth_grant` (TTL `30..600 s`, cleared on use or WS disconnect). For offline recovery, the server pushes a break-glass verifier (`local_user_set`, persisted in NVS `bridge_cfg` and reported as `localUserGen` in `hello`/`status`), which the server reveals and audit-logs only when the bridge is offline and re-rolls on reconnect. Five consecutive failed Security 2 `Cmd1` attempts on a transport trigger a `60 s` lockout (`auth_locked_out`) on that transport.
 
 ### 5. What Is Never Local (`FW-1` – `FW-3`, `LS-1`, `PC-21`)
 The local surface is strictly for provisioning:

@@ -33,6 +33,10 @@
 #include "prov_http.h"
 #include "prov_mgr.h"
 #include "radio_txn.h"
+#include "sec2_mgr.h"
+#ifdef CONFIG_DKS_ENABLE_WIRELESS
+#include "prov_ble.h"
+#endif
 #include "restart_gate.h"
 #include "usb_serial_host.h"
 #include "wifi_mgr.h"
@@ -311,6 +315,7 @@ static void supervisor_task(void *arg)
             } else if (btn_hold_ticks >= PROV_SHORT_MIN_TICKS && btn_hold_ticks <= PROV_SHORT_MAX_TICKS) {
                 ESP_LOGI(TAG, "External button short press detected; kicking reconnect");
                 ws_bridge_note_button_press();
+                (void)prov_mgr_ble_manual_start();
             }
             btn_hold_ticks = 0;
         }
@@ -319,6 +324,10 @@ static void supervisor_task(void *arg)
         /* Auto-recovery check once per second (never armed during a mandated wait) */
         if (++recovery_check_ticks >= 10) {
             recovery_check_ticks = 0;
+
+            uint64_t up_s = (uint64_t)(esp_timer_get_time() / 1000000LL);
+            sec2_mgr_tick(up_s);
+            prov_mgr_bt_tick(up_s);
 
             if (!ws_bridge_is_session_active()) {
                 diag_poll_pending_erase();
@@ -433,6 +442,11 @@ void app_main(void)
         esp_err_t bt_err = esp_hosted_bt_host_stack_setup(&bt);
         if (bt_err != ESP_OK) {
             ESP_LOGE(TAG, "Hosted BT host stack setup failed (%s)", esp_err_to_name(bt_err));
+        } else {
+            esp_err_t pble_err = prov_ble_init();
+            if (pble_err != ESP_OK) {
+                ESP_LOGE(TAG, "prov_ble_init failed (%s)", esp_err_to_name(pble_err));
+            }
         }
     }
 #endif
@@ -442,6 +456,7 @@ void app_main(void)
     ESP_ERROR_CHECK(usb_serial_host_init(&cfg));
     clock_trust_boot();
     ESP_ERROR_CHECK(admin_init());
+    ESP_ERROR_CHECK(sec2_mgr_init());
     ESP_ERROR_CHECK(ws_bridge_init(&cfg));
     ESP_ERROR_CHECK(prov_mgr_init());
     ESP_ERROR_CHECK(console_init());

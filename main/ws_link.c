@@ -25,8 +25,10 @@
 #include "esp_timer.h"
 #include "eth_mgr.h"
 #include "freertos/task.h"
+#include "prov_mgr.h"
 #include "radio_txn.h"
 #include "restart_gate.h"
+#include "sec2_mgr.h"
 #include "usb_serial_host.h"
 #include "wifi_mgr.h"
 
@@ -329,6 +331,8 @@ static void ws_event_handler(void *handler_args, esp_event_base_t base, int32_t 
             usb_serial_host_release(tok);
         }
         clock_trust_on_disconnect();
+        sec2_mgr_on_ws_disconnect();
+        prov_mgr_on_ws_disconnect();
         if (s_conn_done_sem) {
             xSemaphoreGive(s_conn_done_sem);
         }

@@ -11,6 +11,7 @@ set(MAIN_SRCS
     "ws_session.c"
     "ws_msg.c"
     "prov_mgr.c"
+    "sec2_mgr.c"
     "console.c"
     "prov_http.c"
     "restart_gate.c"

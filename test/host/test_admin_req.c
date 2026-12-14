@@ -273,6 +273,81 @@ static void test_admin_build_error_and_trimming(void)
     cJSON_Delete(radio_res);
 }
 
+static void test_admin_local_auth_grant_and_user_set(void)
+{
+    dks_admin_req_t req;
+    dks_admin_parse_err_t err;
+
+    const char *salt_b64 = "AAECAwQFBgcICQoLDA0ODw==";
+    char ver_b64[513];
+    for (size_t i = 0U; i < 128U; i++) {
+        memcpy(ver_b64 + i * 4U, "QUFB", 4U);
+    }
+    ver_b64[512] = '\0';
+
+    char json[1024];
+
+    /* Valid local_auth_grant with default ttlS = 300 */
+    snprintf(json, sizeof(json),
+             "{\"type\":\"admin\",\"id\":40,\"op\":\"local_auth_grant\","
+             "\"grantId\":\"gr-123\",\"saltB64\":\"%s\",\"verifierB64\":\"%s\"}",
+             salt_b64, ver_b64);
+    TEST_ASSERT_TRUE(dks_admin_parse_request(json, strlen(json), &req, &err));
+    TEST_ASSERT_EQUAL_INT(DKS_ADMIN_OP_LOCAL_AUTH_GRANT, req.op);
+    TEST_ASSERT_FALSE(dks_admin_op_requires_no_session(req.op));
+    TEST_ASSERT_EQUAL_STRING("gr-123", req.grant_id);
+    TEST_ASSERT_EQUAL_UINT32(300U, req.ttl_s);
+    TEST_ASSERT_EQUAL_UINT8(0x0FU, req.sec2_salt[15]);
+    TEST_ASSERT_EQUAL_UINT8(0x41U, req.sec2_verifier[383]);
+
+    /* Explicit ttlS bounds (30..600) */
+    snprintf(json, sizeof(json),
+             "{\"type\":\"admin\",\"id\":41,\"op\":\"local_auth_grant\","
+             "\"grantId\":\"gr-124\",\"saltB64\":\"%s\",\"verifierB64\":\"%s\",\"ttlS\":29}",
+             salt_b64, ver_b64);
+    TEST_ASSERT_FALSE(dks_admin_parse_request(json, strlen(json), &req, &err));
+    TEST_ASSERT_EQUAL_STRING("invalid_field", err.code);
+    TEST_ASSERT_EQUAL_STRING("ttlS", err.field);
+
+    /* Bad saltB64 -> invalid_sec2_params */
+    snprintf(json, sizeof(json),
+             "{\"type\":\"admin\",\"id\":42,\"op\":\"local_auth_grant\","
+             "\"grantId\":\"gr-125\",\"saltB64\":\"short\",\"verifierB64\":\"%s\"}",
+             ver_b64);
+    TEST_ASSERT_FALSE(dks_admin_parse_request(json, strlen(json), &req, &err));
+    TEST_ASSERT_EQUAL_STRING("invalid_sec2_params", err.code);
+    TEST_ASSERT_EQUAL_STRING("saltB64", err.field);
+
+    /* Valid local_user_set */
+    snprintf(json, sizeof(json),
+             "{\"type\":\"admin\",\"id\":43,\"op\":\"local_user_set\","
+             "\"username\":\"dks-local\",\"saltB64\":\"%s\",\"verifierB64\":\"%s\",\"generation\":2}",
+             salt_b64, ver_b64);
+    TEST_ASSERT_TRUE(dks_admin_parse_request(json, strlen(json), &req, &err));
+    TEST_ASSERT_EQUAL_INT(DKS_ADMIN_OP_LOCAL_USER_SET, req.op);
+    TEST_ASSERT_FALSE(dks_admin_op_requires_no_session(req.op));
+    TEST_ASSERT_EQUAL_STRING("dks-local", req.username);
+    TEST_ASSERT_EQUAL_UINT32(2U, req.generation);
+
+    /* generation == 0 -> invalid_sec2_params */
+    snprintf(json, sizeof(json),
+             "{\"type\":\"admin\",\"id\":44,\"op\":\"local_user_set\","
+             "\"username\":\"dks-local\",\"saltB64\":\"%s\",\"verifierB64\":\"%s\",\"generation\":0}",
+             salt_b64, ver_b64);
+    TEST_ASSERT_FALSE(dks_admin_parse_request(json, strlen(json), &req, &err));
+    TEST_ASSERT_EQUAL_STRING("invalid_sec2_params", err.code);
+    TEST_ASSERT_EQUAL_STRING("generation", err.field);
+
+    /* Bad verifierB64 -> invalid_sec2_params */
+    snprintf(json, sizeof(json),
+             "{\"type\":\"admin\",\"id\":45,\"op\":\"local_user_set\","
+             "\"username\":\"dks-local\",\"saltB64\":\"%s\",\"verifierB64\":\"bad!\",\"generation\":1}",
+             salt_b64);
+    TEST_ASSERT_FALSE(dks_admin_parse_request(json, strlen(json), &req, &err));
+    TEST_ASSERT_EQUAL_STRING("invalid_sec2_params", err.code);
+    TEST_ASSERT_EQUAL_STRING("verifierB64", err.field);
+}
+
 void register_admin_req_tests(void)
 {
     RUN_TEST(test_admin_envelope_and_unknown_op);
@@ -281,4 +356,5 @@ void register_admin_req_tests(void)
     RUN_TEST(test_admin_radio_at_validation_and_budget);
     RUN_TEST(test_admin_logs_get_bounds);
     RUN_TEST(test_admin_build_error_and_trimming);
+    RUN_TEST(test_admin_local_auth_grant_and_user_set);
 }

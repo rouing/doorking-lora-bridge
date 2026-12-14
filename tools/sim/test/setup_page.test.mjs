@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
@@ -24,12 +25,22 @@ function createStubDom(search, infoPayload, postResponse = { ok: true, restart: 
     "chipRev",
     "network",
     "server",
-    "linkedCard",
+    "loginCard",
+    "loginForm",
+    "loginUser",
+    "loginPass",
+    "loginBtn",
+    "loginMsg",
     "setupCard",
+    "setupTitle",
     "setupForm",
     "serverUrl",
     "targetHost",
     "hostname",
+    "wifiFields",
+    "wifiSsid",
+    "wifiPass",
+    "wifiClear",
     "ethUseStatic",
     "staticFields",
     "ethIp",
@@ -37,6 +48,8 @@ function createStubDom(search, infoPayload, postResponse = { ok: true, restart: 
     "ethGateway",
     "ethDns",
     "saveBtn",
+    "identBtn",
+    "logoutBtn",
     "statusMsg",
   ];
 
@@ -45,7 +58,7 @@ function createStubDom(search, infoPayload, postResponse = { ok: true, restart: 
   for (const id of ids) {
     const listeners = {};
     const classes = new Set();
-    if (id === "linkedCard" || id === "staticFields") {
+    if (id === "loginCard" || id === "staticFields" || id === "wifiFields" || id === "identBtn" || id === "logoutBtn") {
       classes.add("hidden");
     }
     const el = {
@@ -68,6 +81,16 @@ function createStubDom(search, infoPayload, postResponse = { ok: true, restart: 
         add(c) { classes.add(c); },
         remove(c) { classes.delete(c); },
         contains(c) { return classes.has(c); },
+        toggle(c, force) {
+          if (force === undefined) {
+            if (classes.has(c)) classes.delete(c);
+            else classes.add(c);
+          } else if (force) {
+            classes.add(c);
+          } else {
+            classes.delete(c);
+          }
+        },
       },
       addEventListener(evt, fn) {
         listeners[evt] = listeners[evt] || [];
@@ -91,6 +114,16 @@ function createStubDom(search, infoPayload, postResponse = { ok: true, restart: 
 
   const sandbox = {
     URLSearchParams,
+    TextEncoder,
+    TextDecoder,
+    Uint8Array,
+    Uint32Array,
+    BigInt,
+    crypto: {
+      getRandomValues(arr) {
+        return crypto.webcrypto.getRandomValues(arr);
+      },
+    },
     document: {
       readyState: "complete",
       getElementById(id) {
@@ -113,10 +146,12 @@ function createStubDom(search, infoPayload, postResponse = { ok: true, restart: 
       fetchCalls.push({ url, opts });
       if (url === "/api/prov/info") {
         return Promise.resolve({
+          ok: true,
           json: () => Promise.resolve(infoPayload),
         });
       }
       return Promise.resolve({
+        ok: true,
         json: () => Promise.resolve(postResponse),
       });
     },
@@ -184,6 +219,7 @@ test("setup_page ignores invalid ?serverUrl= values (wrong port, @, query, path)
 
     assert.equal(env.elements.get("serverUrl").value, "", `should ignore ${bad}`);
     assert.equal(env.elements.get("targetHost").textContent, "");
+    assert.equal(env.elements.get("statusMsg").textContent, "The link carried an invalid server address.");
     assert.deepEqual(env.replaceStateCalls, ["/"]);
     assert.equal(env.fetchCalls.length, 1);
   }
@@ -221,9 +257,10 @@ test("setup_page ignores ?serverUrl= when info.linked === true", async () => {
     server: { url: "wss://prod.example.com/api/bridge/v1", stage: "connected", state: "assigned" },
   });
 
-  assert.equal(env.elements.get("serverUrl").value, "");
+  assert.equal(env.elements.get("serverUrl").value, "wss://prod.example.com/api/bridge/v1");
+  assert.notEqual(env.elements.get("serverUrl").value, validUrl);
   assert.equal(env.elements.get("setupCard").classList.contains("hidden"), true);
-  assert.equal(env.elements.get("linkedCard").classList.contains("hidden"), false);
+  assert.equal(env.elements.get("loginCard").classList.contains("hidden"), false);
   assert.deepEqual(env.replaceStateCalls, ["/"]);
   assert.equal(env.fetchCalls.length, 1);
 });

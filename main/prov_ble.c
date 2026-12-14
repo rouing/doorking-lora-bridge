@@ -3,9 +3,12 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "bridge_proto.h"
+#include "config_store.h"
 #include "device_identity.h"
+#include "dks_sec2_session.h"
 #include "esp_log.h"
 #include "host/ble_att.h"
 #include "host/ble_hs.h"
@@ -14,6 +17,7 @@
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
 #include "prov_mgr.h"
+#include "sec2_mgr.h"
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
 
@@ -37,6 +41,8 @@ static const ble_uuid128_t k_chr_ctrl_uuid = BLE_UUID128_INIT(
     0x00, 0x2b, 0x10, 0x5f, 0x8e, 0x6c, 0x1d, 0x9a,
     0x2e, 0x4f, 0x3c, 0x7b, 0x02, 0x00, 0xa4, 0xd9);
 
+static bool s_ble_inited = false;
+static bool s_ble_synced = false;
 static bool s_ble_running = false;
 static uint8_t s_own_addr_type = 0;
 static uint16_t s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
@@ -48,11 +54,26 @@ static char s_ble_name[24];
 static char s_rx_buf[BLE_RX_BUF_SIZE];
 static size_t s_rx_len = 0;
 
+static uint8_t s_ble_sec2_rx_buf[BLE_RX_BUF_SIZE];
+static uint8_t s_ble_sec2_hdr[3];
+static size_t s_ble_sec2_hdr_have = 0;
+static uint8_t s_ble_sec2_rx_ch = 0;
+static uint16_t s_ble_sec2_expected = 0;
+static size_t s_ble_sec2_have = 0;
+
 static char s_cached_info[BLE_RESP_BUF_SIZE];
 static size_t s_cached_info_len = 0;
 static bool s_cached_info_valid = false;
 
 static void start_advertising(void);
+
+static void reset_sec2_rx(void)
+{
+    s_ble_sec2_hdr_have = 0;
+    s_ble_sec2_rx_ch = 0;
+    s_ble_sec2_expected = 0;
+    s_ble_sec2_have = 0;
+}
 
 static void clear_cached_info(void)
 {
@@ -129,6 +150,131 @@ static void send_notify_chunked(const char *data, size_t len)
     }
 }
 
+static void send_sec2_channel_reply(uint8_t ch, const sec2_mgr_reply_t *rep)
+{
+    if (rep->http_status == 200 && rep->outbuf && rep->outlen > 0U) {
+        uint8_t *pkt = (uint8_t *)malloc(rep->outlen + 3U);
+        if (!pkt) {
+            return;
+        }
+        pkt[0] = ch;
+        pkt[1] = (uint8_t)((rep->outlen >> 8) & 0xFFU);
+        pkt[2] = (uint8_t)(rep->outlen & 0xFFU);
+        memcpy(pkt + 3, rep->outbuf, rep->outlen);
+        send_notify_chunked((const char *)pkt, rep->outlen + 3U);
+        free(pkt);
+        return;
+    }
+
+    char err_buf[164];
+    int n = snprintf(err_buf + 3, sizeof(err_buf) - 3,
+                     "{\"ok\":false,\"error\":\"%s\"}",
+                     rep->error_code ? rep->error_code : "internal_error");
+    if (n > 0 && (size_t)n < sizeof(err_buf) - 3) {
+        size_t json_len = (size_t)n;
+        err_buf[0] = (char)ch;
+        err_buf[1] = (char)((json_len >> 8) & 0xFFU);
+        err_buf[2] = (char)(json_len & 0xFFU);
+        send_notify_chunked(err_buf, json_len + 3U);
+    }
+}
+
+static bool ble_pb_read_varint(const uint8_t *buf, size_t len, size_t *pos, uint64_t *out)
+{
+    uint64_t v = 0;
+    unsigned shift = 0;
+    while (*pos < len && shift < 64U) {
+        uint8_t b = buf[(*pos)++];
+        v |= (uint64_t)(b & 0x7FU) << shift;
+        if ((b & 0x80U) == 0U) {
+            *out = v;
+            return true;
+        }
+        shift += 7U;
+    }
+    return false;
+}
+
+static bool ble_pb_skip(const uint8_t *buf, size_t len, size_t *pos, uint32_t wt)
+{
+    uint64_t v = 0;
+    if (wt == 0U) {
+        return ble_pb_read_varint(buf, len, pos, &v);
+    }
+    if (wt == 2U) {
+        if (!ble_pb_read_varint(buf, len, pos, &v) || v > (uint64_t)(len - *pos)) {
+            return false;
+        }
+        *pos += (size_t)v;
+        return true;
+    }
+    return false;
+}
+
+static bool ble_classify_sec2_session(const uint8_t *buf, size_t len, dks_sec2_msg_type_t *out_type)
+{
+    size_t pos = 0;
+    const uint8_t *s2 = NULL;
+    size_t s2_len = 0;
+    while (pos < len) {
+        uint64_t tag = 0;
+        if (!ble_pb_read_varint(buf, len, &pos, &tag)) {
+            return false;
+        }
+        uint32_t fn = (uint32_t)(tag >> 3);
+        uint32_t wt = (uint32_t)(tag & 0x07U);
+        if (fn == 12U && wt == 2U) {
+            uint64_t fl = 0;
+            if (!ble_pb_read_varint(buf, len, &pos, &fl) || fl > (uint64_t)(len - pos)) {
+                return false;
+            }
+            s2 = buf + pos;
+            s2_len = (size_t)fl;
+            pos += s2_len;
+        } else if (!ble_pb_skip(buf, len, &pos, wt)) {
+            return false;
+        }
+    }
+    if (!s2) {
+        return false;
+    }
+    size_t sp = 0;
+    uint64_t msg_val = 0;
+    bool has_sc0 = false;
+    bool has_sc1 = false;
+    while (sp < s2_len) {
+        uint64_t tag = 0;
+        if (!ble_pb_read_varint(s2, s2_len, &sp, &tag)) {
+            return false;
+        }
+        uint32_t fn = (uint32_t)(tag >> 3);
+        uint32_t wt = (uint32_t)(tag & 0x07U);
+        if (fn == 1U && wt == 0U) {
+            if (!ble_pb_read_varint(s2, s2_len, &sp, &msg_val)) {
+                return false;
+            }
+        } else {
+            if (fn == 20U && wt == 2U) {
+                has_sc0 = true;
+            } else if (fn == 22U && wt == 2U) {
+                has_sc1 = true;
+            }
+            if (!ble_pb_skip(s2, s2_len, &sp, wt)) {
+                return false;
+            }
+        }
+    }
+    if (msg_val == 0ULL && has_sc0) {
+        *out_type = DKS_SEC2_MSG_CMD0;
+        return true;
+    }
+    if (msg_val == 2ULL && has_sc1) {
+        *out_type = DKS_SEC2_MSG_CMD1;
+        return true;
+    }
+    return false;
+}
+
 static void process_rx_command(const char *cmd_str)
 {
     char resp[BLE_RESP_BUF_SIZE];
@@ -179,6 +325,102 @@ static int gatt_ctrl_access_cb(uint16_t conn_handle, uint16_t attr_handle,
 
     uint16_t om_len = OS_MBUF_PKTLEN(ctxt->om);
     if (om_len == 0) {
+        return 0;
+    }
+
+    if (config_store_is_linked()) {
+        size_t off = 0U;
+        if (s_ble_sec2_hdr_have < 3U) {
+            size_t need = 3U - s_ble_sec2_hdr_have;
+            size_t take = (om_len < need) ? (size_t)om_len : need;
+            if (os_mbuf_copydata(ctxt->om, 0, (int)take, s_ble_sec2_hdr + s_ble_sec2_hdr_have) != 0) {
+                reset_sec2_rx();
+                return BLE_ATT_ERR_UNLIKELY;
+            }
+            s_ble_sec2_hdr_have += take;
+            off += take;
+
+            if (s_ble_sec2_hdr_have == 3U) {
+                s_ble_sec2_rx_ch = s_ble_sec2_hdr[0];
+                s_ble_sec2_expected = (uint16_t)(((uint16_t)s_ble_sec2_hdr[1] << 8) |
+                                                 (uint16_t)s_ble_sec2_hdr[2]);
+                if (s_ble_sec2_rx_ch != 0x01U && s_ble_sec2_rx_ch != 0x02U) {
+                    reset_sec2_rx();
+                    const char *auth_err = "{\"ok\":false,\"error\":\"auth_required\"}\n";
+                    send_notify_chunked(auth_err, strlen(auth_err));
+                    return 0;
+                }
+                if (s_ble_sec2_expected == 0U || s_ble_sec2_expected > BLE_RX_BUF_SIZE) {
+                    uint8_t bad_ch = s_ble_sec2_rx_ch;
+                    const char *err_code = (s_ble_sec2_expected > BLE_RX_BUF_SIZE)
+                                               ? "request_too_large"
+                                               : "sec2_invalid_payload";
+                    reset_sec2_rx();
+                    sec2_mgr_reply_t err_rep = { .http_status = 400, .error_code = err_code };
+                    send_sec2_channel_reply(bad_ch, &err_rep);
+                    return 0;
+                }
+            }
+        }
+
+        if (off < (size_t)om_len) {
+            size_t avail = (size_t)om_len - off;
+            size_t rem = (size_t)s_ble_sec2_expected - s_ble_sec2_have;
+            if (avail > rem) {
+                uint8_t bad_ch = s_ble_sec2_rx_ch;
+                reset_sec2_rx();
+                sec2_mgr_reply_t err_rep = { .http_status = 400, .error_code = "sec2_invalid_payload" };
+                send_sec2_channel_reply(bad_ch, &err_rep);
+                return 0;
+            }
+            if (os_mbuf_copydata(ctxt->om, (int)off, (int)avail,
+                                 s_ble_sec2_rx_buf + s_ble_sec2_have) != 0) {
+                reset_sec2_rx();
+                return BLE_ATT_ERR_UNLIKELY;
+            }
+            s_ble_sec2_have += avail;
+        }
+
+        if (s_ble_sec2_hdr_have < 3U || s_ble_sec2_have < (size_t)s_ble_sec2_expected) {
+            return 0;
+        }
+
+        uint8_t ch = s_ble_sec2_rx_ch;
+        size_t payload_len = (size_t)s_ble_sec2_expected;
+        reset_sec2_rx();
+
+        if (ch == 0x01U) {
+            dks_sec2_msg_type_t mtype = DKS_SEC2_MSG_CMD0;
+            if (!ble_classify_sec2_session(s_ble_sec2_rx_buf, payload_len, &mtype)) {
+                sec2_mgr_reply_t err_rep = { .http_status = 400, .error_code = "sec2_invalid_payload" };
+                send_sec2_channel_reply(0x01U, &err_rep);
+                return 0;
+            }
+            uint32_t cur_cookie = sec2_mgr_get_session_cookie(DKS_SEC2_TRANSPORT_BLE);
+            sec2_mgr_reply_t rep;
+            sec2_mgr_handle_request(DKS_SEC2_TRANSPORT_BLE,
+                                    (mtype != DKS_SEC2_MSG_CMD0) && (cur_cookie != 0U),
+                                    cur_cookie,
+                                    mtype,
+                                    s_ble_sec2_rx_buf,
+                                    payload_len,
+                                    &rep);
+            send_sec2_channel_reply(0x01U, &rep);
+            free(rep.outbuf);
+            return 0;
+        }
+        /* ch == 0x02U */
+        uint32_t cur_cookie = sec2_mgr_get_session_cookie(DKS_SEC2_TRANSPORT_BLE);
+        sec2_mgr_reply_t rep;
+        sec2_mgr_handle_request(DKS_SEC2_TRANSPORT_BLE,
+                                cur_cookie != 0U,
+                                cur_cookie,
+                                DKS_SEC2_MSG_APP_CMD,
+                                s_ble_sec2_rx_buf,
+                                payload_len,
+                                &rep);
+        send_sec2_channel_reply(0x02U, &rep);
+        free(rep.outbuf);
         return 0;
     }
 
@@ -262,6 +504,7 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
             s_conn_mtu = ble_att_mtu(s_conn_handle);
             s_notify_enabled = false;
             s_rx_len = 0;
+            reset_sec2_rx();
             clear_cached_info();
             ESP_LOGI(TAG, "BLE client connected (handle=%u, mtu=%u)", s_conn_handle, s_conn_mtu);
         } else {
@@ -278,7 +521,9 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
         s_conn_mtu = 23;
         s_notify_enabled = false;
         s_rx_len = 0;
+        reset_sec2_rx();
         clear_cached_info();
+        sec2_mgr_close_transport_session(DKS_SEC2_TRANSPORT_BLE);
         if (s_ble_running) {
             start_advertising();
         }
@@ -353,6 +598,13 @@ static void start_advertising(void)
 static void ble_on_reset(int reason)
 {
     ESP_LOGW(TAG, "NimBLE host reset (reason=%d)", reason);
+    s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    s_conn_mtu = 23;
+    s_notify_enabled = false;
+    s_rx_len = 0;
+    reset_sec2_rx();
+    clear_cached_info();
+    sec2_mgr_close_transport_session(DKS_SEC2_TRANSPORT_BLE);
 }
 
 static void ble_on_sync(void)
@@ -369,6 +621,7 @@ static void ble_on_sync(void)
         return;
     }
 
+    s_ble_synced = true;
     if (s_ble_running) {
         start_advertising();
     }
@@ -381,21 +634,15 @@ static void ble_host_task(void *param)
     nimble_port_freertos_deinit();
 }
 
-esp_err_t prov_ble_start(void)
+esp_err_t prov_ble_init(void)
 {
-    if (s_ble_running) {
+    if (s_ble_inited) {
         return ESP_OK;
     }
 
     char suffix[5];
     device_identity_get_short_suffix(suffix);
     snprintf(s_ble_name, sizeof(s_ble_name), "DKS-Bridge-%s", suffix);
-
-    s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
-    s_conn_mtu = 23;
-    s_notify_enabled = false;
-    s_rx_len = 0;
-    clear_cached_info();
 
     /* Hosted VHCI stack is initialized by esp_hosted_bt_host_stack_setup() in app_main() */
     esp_err_t err = nimble_port_init();
@@ -431,9 +678,36 @@ esp_err_t prov_ble_start(void)
 
     (void)ble_svc_gap_device_name_set(s_ble_name);
 
-    s_ble_running = true;
+    s_ble_inited = true;
     nimble_port_freertos_init(ble_host_task);
-    ESP_LOGI(TAG, "NimBLE GATT provisioning started (%s)", s_ble_name);
+    ESP_LOGI(TAG, "NimBLE persistent host initialized (%s)", s_ble_name);
+    return ESP_OK;
+}
+
+esp_err_t prov_ble_start(void)
+{
+    if (!s_ble_inited) {
+        esp_err_t err = prov_ble_init();
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+    if (s_ble_running) {
+        return ESP_OK;
+    }
+
+    s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    s_conn_mtu = 23;
+    s_notify_enabled = false;
+    s_rx_len = 0;
+    reset_sec2_rx();
+    clear_cached_info();
+
+    s_ble_running = true;
+    if (s_ble_synced) {
+        start_advertising();
+    }
+    ESP_LOGI(TAG, "BLE advertising enabled (%s)", s_ble_name);
     return ESP_OK;
 }
 
@@ -448,17 +722,12 @@ void prov_ble_stop(void)
     if (s_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
         (void)ble_gap_terminate(s_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
     }
-
-    int rc = nimble_port_stop();
-    if (rc == 0) {
-        (void)nimble_port_deinit();
-    } else {
-        ESP_LOGW(TAG, "nimble_port_stop returned %d", rc);
-    }
+    sec2_mgr_close_transport_session(DKS_SEC2_TRANSPORT_BLE);
 
     s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
     s_notify_enabled = false;
     s_rx_len = 0;
+    reset_sec2_rx();
     clear_cached_info();
-    ESP_LOGI(TAG, "NimBLE GATT provisioning stopped and freed");
+    ESP_LOGI(TAG, "BLE advertising stopped (persistent NimBLE host retained)");
 }

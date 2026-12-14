@@ -24,6 +24,7 @@ typedef struct {
     uint32_t local_user_gen;
     const char *claim_code_hash; /* Emitted only when !linked and non-empty */
     bool wireless_enabled;
+    bool local_auth_enabled;
     int ext_led_gpio;
     int ext_btn_gpio;
 } dks_hello_params_t;

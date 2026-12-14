@@ -43,6 +43,17 @@ esp_err_t config_store_load(void);
 esp_err_t config_store_save(const bridge_config_t *cfg);
 esp_err_t config_store_update(config_store_mutator_t fn, void *ctx);
 esp_err_t config_store_set_linked(bool linked);
+esp_err_t config_store_set_local_user(const char *username,
+                                      const uint8_t salt[16],
+                                      const uint8_t verifier[384],
+                                      uint32_t generation);
+bool config_store_is_linked(void);
+bool config_store_get_local_user(char *out_username,
+                                 size_t user_cap,
+                                 uint8_t out_salt[16],
+                                 uint8_t out_verifier[384],
+                                 uint32_t *out_generation);
+uint32_t config_store_get_local_user_gen(void);
 esp_err_t config_store_reset(void);
 void config_store_get(bridge_config_t *out);
 int64_t config_store_get_clk_floor(void);

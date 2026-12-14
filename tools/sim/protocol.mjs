@@ -218,7 +218,7 @@ export function isValidUint32(n) {
 }
 
 export function buildHello({
-  firmware = '0.1.0-sim',
+  firmware = '1.8.0-sim',
   boardVariant = 'p4-eth',
   chipRev = '3.0',
   keySource = 'nvs_sw',
@@ -227,7 +227,7 @@ export function buildHello({
   linked = false,
   localUserGen = 0,
   claimCodeHash,
-  features = ['local_setup_page', 'admin'],
+  features = ['local_setup_page', 'admin', 'local_auth'],
 }) {
   const board = BOARD_FOR_VARIANT[boardVariant];
   if (!board) {
@@ -433,7 +433,248 @@ export const ADMIN_ERROR_CODES = Object.freeze([
   'usb_disconnected',
   'save_failed',
   'internal_error',
+  'invalid_sec2_params',
 ]);
+
+export const SEC2_MIN_CMD_CIPHERTEXT_BYTES = 17;
+export const SEC2_IDLE_TIMEOUT_S = 300;
+export const SEC2_MAX_FAILURES = 5;
+export const SEC2_LOCKOUT_S = 60;
+export const BLE_CHAN_SEC2_SESSION = 0x01;
+export const BLE_CHAN_SEC2_CMD = 0x02;
+export const BLE_MAX_FRAME_BYTES = 2048;
+
+export function isValidPrintableAscii(str, minLen, maxLen) {
+  return (
+    typeof str === 'string' &&
+    str.length >= minLen &&
+    str.length <= maxLen &&
+    /^[\x20-\x7e]+$/.test(str)
+  );
+}
+
+export function decodeStrictBase64(str) {
+  if (typeof str !== 'string' || str.length === 0 || str.length % 4 !== 0) {
+    return null;
+  }
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(str)) {
+    return null;
+  }
+  const buf = Buffer.from(str, 'base64');
+  if (buf.toString('base64') !== str) {
+    return null;
+  }
+  return buf;
+}
+
+export function sec2BackoffSeconds(failures) {
+  if (!Number.isInteger(failures) || failures <= 0) return 0;
+  if (failures >= SEC2_MAX_FAILURES) return SEC2_LOCKOUT_S;
+  return Math.min(30, 1 << (failures - 1));
+}
+
+export function encodeBleSec2Frame(channel, payload) {
+  const buf = Buffer.isBuffer(payload) ? payload : Buffer.from(payload);
+  if (channel !== BLE_CHAN_SEC2_SESSION && channel !== BLE_CHAN_SEC2_CMD) {
+    throw new Error(`Invalid BLE Sec2 channel: ${channel}`);
+  }
+  if (3 + buf.length > BLE_MAX_FRAME_BYTES) {
+    throw new Error('BLE Sec2 frame exceeds BLE_MAX_FRAME_BYTES');
+  }
+  const out = Buffer.allocUnsafe(3 + buf.length);
+  out[0] = channel;
+  out.writeUInt16BE(buf.length, 1);
+  buf.copy(out, 3);
+  return out;
+}
+
+export function decodeBleSec2Frame(frame) {
+  const buf = Buffer.isBuffer(frame) ? frame : Buffer.from(frame);
+  if (buf.length < 3 || buf.length > BLE_MAX_FRAME_BYTES) return null;
+  const channel = buf[0];
+  if (channel !== BLE_CHAN_SEC2_SESSION && channel !== BLE_CHAN_SEC2_CMD) return null;
+  const len = buf.readUInt16BE(1);
+  if (buf.length !== 3 + len) return null;
+  return { channel, payload: buf.subarray(3) };
+}
+
+// RFC 5054 / ESP-IDF ESP_NG_3072 safe prime (384 bytes) and generator (g = 5)
+export const SRP_N_3072_HEX =
+  'FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74' +
+  '020BBEA63B139B22514A08798E3404DDEF9519B3CD3A431B302B0A6DF25F1437' +
+  '4FE1356D6D51C245E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7ED' +
+  'EE386BFB5A899FA5AE9F24117C4B1FE649286651ECE45B3DC2007CB8A163BF05' +
+  '98DA48361C55D39A69163FA8FD24CF5F83655D23DCA3AD961C62F356208552BB' +
+  '9ED529077096966D670C354E4ABC9804F1746C08CA18217C32905E462E36CE3B' +
+  'E39E772C180E86039B2783A2EC07A28FB5C55DF06F4C52C9DE2BCBF695581718' +
+  '3995497CEA956AE515D2261898FA051015728E5A8AAAC42DAD33170D04507A33' +
+  'A85521ABDF1CBA64ECFB850458DBEF0A8AEA71575D060C7DB3970F85A6E1E4C7' +
+  'ABF5AE8CDB0933D71E8C94E04A25619DCEE3D2261AD2EE6BF12FFA06D98A0864' +
+  'D87602733EC86A64521F2B18177B200CBBE117577A615D6C770988C0BAD946E2' +
+  '08E24FA074E5AB3143DB5BFCE0FD108E4B82D120A93AD2CAFFFFFFFFFFFFFFFF';
+
+export const SRP_N_3072 = BigInt(`0x${SRP_N_3072_HEX}`);
+export const SRP_G_3072 = 5n;
+const SRP_LEN = 384;
+
+function bigIntToFixedBuf(n, len = SRP_LEN) {
+  let hex = n.toString(16);
+  if (hex.length % 2 !== 0) hex = `0${hex}`;
+  const raw = Buffer.from(hex, 'hex');
+  if (raw.length > len) {
+    return raw.subarray(raw.length - len);
+  }
+  if (raw.length === len) return raw;
+  const out = Buffer.alloc(len);
+  raw.copy(out, len - raw.length);
+  return out;
+}
+
+function bufToBigInt(buf) {
+  if (buf.length === 0) return 0n;
+  return BigInt(`0x${buf.toString('hex')}`);
+}
+
+function modPow(base, exp, mod) {
+  let res = 1n;
+  let b = ((base % mod) + mod) % mod;
+  let e = exp;
+  while (e > 0n) {
+    if (e & 1n) res = (res * b) % mod;
+    e >>= 1n;
+    b = (b * b) % mod;
+  }
+  return res;
+}
+
+function sha512(...parts) {
+  const h = crypto.createHash('sha512');
+  for (const p of parts) {
+    h.update(typeof p === 'string' ? Buffer.from(p, 'utf8') : p);
+  }
+  return h.digest();
+}
+
+function srpComputeK() {
+  return bufToBigInt(sha512(bigIntToFixedBuf(SRP_N_3072), bigIntToFixedBuf(SRP_G_3072)));
+}
+
+function srpComputeX(salt, username, password) {
+  const inner = sha512(`${username}:${password}`);
+  return bufToBigInt(sha512(salt, inner));
+}
+
+export function srpComputeVerifier(username, password, salt) {
+  const x = srpComputeX(salt, username, password);
+  const v = modPow(SRP_G_3072, x, SRP_N_3072);
+  return bigIntToFixedBuf(v, SRP_LEN);
+}
+
+export function srpServerStart({ username, salt, verifier }) {
+  const v = bufToBigInt(verifier);
+  const b = bufToBigInt(crypto.randomBytes(32)) % SRP_N_3072;
+  const k = srpComputeK();
+  const B = (k * v + modPow(SRP_G_3072, b, SRP_N_3072)) % SRP_N_3072;
+  return {
+    username,
+    salt,
+    v,
+    b,
+    B,
+    BBuf: bigIntToFixedBuf(B, SRP_LEN),
+  };
+}
+
+export function srpClientStep1({ username, password, salt, ABuf, BBuf, a }) {
+  const A = bufToBigInt(ABuf);
+  const B = bufToBigInt(BBuf);
+  if (B % SRP_N_3072 === 0n) {
+    throw new Error('Invalid SRP6a server public key B');
+  }
+  const u = bufToBigInt(sha512(bigIntToFixedBuf(A), bigIntToFixedBuf(B)));
+  if (u === 0n) throw new Error('Invalid SRP6a u');
+  const k = srpComputeK();
+  const x = srpComputeX(salt, username, password);
+  const base = (((B - ((k * modPow(SRP_G_3072, x, SRP_N_3072)) % SRP_N_3072)) % SRP_N_3072) + SRP_N_3072) % SRP_N_3072;
+  const S = modPow(base, a + u * x, SRP_N_3072);
+  const K = sha512(bigIntToFixedBuf(S));
+  const M1 = sha512(
+    Buffer.from(
+      sha512(bigIntToFixedBuf(SRP_N_3072)).map((byte, i) => byte ^ sha512(bigIntToFixedBuf(SRP_G_3072))[i]),
+    ),
+    sha512(username),
+    salt,
+    bigIntToFixedBuf(A),
+    bigIntToFixedBuf(B),
+    K,
+  );
+  const M2 = sha512(bigIntToFixedBuf(A), M1, K);
+  return { K, M1, M2 };
+}
+
+export function srpClientCreateA() {
+  const a = bufToBigInt(crypto.randomBytes(32)) % SRP_N_3072;
+  const A = modPow(SRP_G_3072, a, SRP_N_3072);
+  return { a, ABuf: bigIntToFixedBuf(A, SRP_LEN) };
+}
+
+export function srpServerStep2(srvState, { ABuf, M1 }) {
+  const A = bufToBigInt(ABuf);
+  if (A % SRP_N_3072 === 0n) return null;
+  const u = bufToBigInt(sha512(bigIntToFixedBuf(A), srvState.BBuf));
+  if (u === 0n) return null;
+  const S = modPow((A * modPow(srvState.v, u, SRP_N_3072)) % SRP_N_3072, srvState.b, SRP_N_3072);
+  const K = sha512(bigIntToFixedBuf(S));
+  const expectedM1 = sha512(
+    Buffer.from(
+      sha512(bigIntToFixedBuf(SRP_N_3072)).map((byte, i) => byte ^ sha512(bigIntToFixedBuf(SRP_G_3072))[i]),
+    ),
+    sha512(srvState.username),
+    srvState.salt,
+    bigIntToFixedBuf(A),
+    srvState.BBuf,
+    K,
+  );
+  if (!crypto.timingSafeEqual(expectedM1, M1)) {
+    return null;
+  }
+  const M2 = sha512(bigIntToFixedBuf(A), M1, K);
+  return {
+    sessionKey: K.subarray(0, 32),
+    M2,
+  };
+}
+
+export function makeSec2Iv(noncePrefix, counter) {
+  const iv = Buffer.allocUnsafe(12);
+  noncePrefix.copy(iv, 0, 0, 8);
+  iv.writeUInt32BE(counter, 8);
+  return iv;
+}
+
+export function sec2Encrypt(sessionKey, noncePrefix, counter, plaintext) {
+  const iv = makeSec2Iv(noncePrefix, counter);
+  const cipher = crypto.createCipheriv('aes-256-gcm', sessionKey, iv);
+  const enc = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return Buffer.concat([enc, tag]);
+}
+
+export function sec2Decrypt(sessionKey, noncePrefix, counter, ciphertextWithTag) {
+  if (ciphertextWithTag.length < SEC2_MIN_CMD_CIPHERTEXT_BYTES) {
+    return null;
+  }
+  const iv = makeSec2Iv(noncePrefix, counter);
+  const enc = ciphertextWithTag.subarray(0, ciphertextWithTag.length - 16);
+  const tag = ciphertextWithTag.subarray(ciphertextWithTag.length - 16);
+  try {
+    const decipher = crypto.createDecipheriv('aes-256-gcm', sessionKey, iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(enc), decipher.final()]);
+  } catch {
+    return null;
+  }
+}
 
 export function isValidAdminId(id) {
   return Number.isInteger(id) && id >= 1 && id <= MAX_ADMIN_ID;

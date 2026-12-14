@@ -90,6 +90,10 @@ static void generate_new_claim_code(void)
 
 void ws_msg_claim_init(void)
 {
+    if (config_store_is_linked()) {
+        ws_bridge_zeroize_claim_code();
+        return;
+    }
     if (esp_reset_reason() != ESP_RST_POWERON &&
         dks_claim_rtc_decode(&s_claim_rtc, s_claim_code)) {
         if (!dks_claim_code_hash(device_identity_get_id(),
@@ -133,6 +137,10 @@ void ws_bridge_zeroize_claim_code(void)
 
 void ws_bridge_regenerate_claim_code(void)
 {
+    if (config_store_is_linked()) {
+        ws_bridge_zeroize_claim_code();
+        return;
+    }
     generate_new_claim_code();
 }
 
@@ -280,6 +288,7 @@ void ws_bridge_populate_features(cJSON *features)
     cJSON_AddItemToArray(features, cJSON_CreateString("wifi"));
     cJSON_AddItemToArray(features, cJSON_CreateString("ble"));
 #endif
+    cJSON_AddItemToArray(features, cJSON_CreateString("local_auth"));
     if (strcmp(device_identity_get_key_source(), "ecdsa_efuse") == 0) {
         cJSON_AddItemToArray(features, cJSON_CreateString("hw_ecdsa"));
     }
@@ -324,6 +333,9 @@ void send_hello_msg(void)
     const bool wireless_enabled = false;
 #endif
 
+    bool linked = config_store_is_linked();
+    uint32_t local_user_gen = config_store_get_local_user_gen();
+
     const dks_hello_params_t params = {
         .firmware = esp_app_get_description()->version,
         .board = BRIDGE_BOARD_NAME,
@@ -332,10 +344,11 @@ void send_hello_msg(void)
         .key_source = device_identity_get_key_source(),
         .link = is_wifi ? "wifi" : "ethernet",
         .serial_ready = usb.connected,
-        .linked = false,
-        .local_user_gen = 0,
-        .claim_code_hash = s_claim_ready ? s_claim_hash : NULL,
+        .linked = linked,
+        .local_user_gen = local_user_gen,
+        .claim_code_hash = (!linked && s_claim_ready) ? s_claim_hash : NULL,
         .wireless_enabled = wireless_enabled,
+        .local_auth_enabled = true,
         .ext_led_gpio = CONFIG_DKS_EXT_LED_GPIO,
         .ext_btn_gpio = CONFIG_DKS_EXT_BTN_GPIO,
     };
@@ -373,8 +386,8 @@ void send_status_msg(bool serial_ready)
         .tx_bytes = tx_bytes,
         .dropped = dropped,
         .radio = radio_txn_get_state_str(),
-        .linked = false,
-        .local_user_gen = 0,
+        .linked = config_store_is_linked(),
+        .local_user_gen = config_store_get_local_user_gen(),
     };
 
     cJSON *root = dks_proto_build_status(&params);
@@ -808,6 +821,7 @@ void handle_control_json(const char *json_str)
         }
 
         (void)config_store_commit_trial();
+        prov_mgr_on_ws_welcome();
 
         if (has_ping_sec) {
             ESP_LOGI(TAG, "Received welcome; bridge authenticated (state=%s, pingSec=%" PRIu32 ")",

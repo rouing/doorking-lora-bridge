@@ -232,6 +232,97 @@ static bool parse_logs_get(const cJSON *root, dks_admin_req_t *out, dks_admin_pa
     return true;
 }
 
+static bool is_printable_ascii_str(const char *s, size_t min_len, size_t max_len)
+{
+    if (!s) {
+        return false;
+    }
+    size_t len = strlen(s);
+    if (len < min_len || len > max_len) {
+        return false;
+    }
+    for (size_t i = 0U; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c < 0x20U || c > 0x7EU) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool parse_sec2_crypto_fields(const cJSON *root, dks_admin_req_t *out, dks_admin_parse_err_t *err)
+{
+    const cJSON *salt_item = cJSON_GetObjectItemCaseSensitive(root, "saltB64");
+    if (!salt_item || !cJSON_IsString(salt_item) || !salt_item->valuestring ||
+        !dks_sec2_decode_salt_b64(salt_item->valuestring, out->sec2_salt)) {
+        set_err(err, "invalid_sec2_params", "saltB64", -1);
+        return false;
+    }
+
+    const cJSON *ver_item = cJSON_GetObjectItemCaseSensitive(root, "verifierB64");
+    if (!ver_item || !cJSON_IsString(ver_item) || !ver_item->valuestring ||
+        !dks_sec2_decode_verifier_b64(ver_item->valuestring, out->sec2_verifier)) {
+        set_err(err, "invalid_sec2_params", "verifierB64", -1);
+        return false;
+    }
+
+    return true;
+}
+
+static bool parse_local_auth_grant(const cJSON *root, dks_admin_req_t *out, dks_admin_parse_err_t *err)
+{
+    const cJSON *gid = cJSON_GetObjectItemCaseSensitive(root, "grantId");
+    if (!gid || !cJSON_IsString(gid) || !gid->valuestring ||
+        !is_printable_ascii_str(gid->valuestring, 1U, DKS_SEC2_GRANT_ID_MAX - 1U)) {
+        set_err(err, "invalid_field", "grantId", -1);
+        return false;
+    }
+    snprintf(out->grant_id, sizeof(out->grant_id), "%s", gid->valuestring);
+
+    if (!parse_sec2_crypto_fields(root, out, err)) {
+        return false;
+    }
+
+    out->ttl_s = DKS_ADMIN_SEC2_TTL_DEFAULT;
+    const cJSON *ttl = cJSON_GetObjectItemCaseSensitive(root, "ttlS");
+    if (ttl) {
+        uint32_t v = 0U;
+        if (!dks_proto_parse_u32(ttl, &v) ||
+            v < DKS_ADMIN_SEC2_TTL_MIN || v > DKS_ADMIN_SEC2_TTL_MAX) {
+            set_err(err, "invalid_field", "ttlS", -1);
+            return false;
+        }
+        out->ttl_s = v;
+    }
+
+    return true;
+}
+
+static bool parse_local_user_set(const cJSON *root, dks_admin_req_t *out, dks_admin_parse_err_t *err)
+{
+    const cJSON *uname = cJSON_GetObjectItemCaseSensitive(root, "username");
+    if (!uname || !cJSON_IsString(uname) || !uname->valuestring ||
+        !is_printable_ascii_str(uname->valuestring, 1U, DKS_SEC2_USERNAME_MAX - 1U)) {
+        set_err(err, "invalid_field", "username", -1);
+        return false;
+    }
+    snprintf(out->username, sizeof(out->username), "%s", uname->valuestring);
+
+    if (!parse_sec2_crypto_fields(root, out, err)) {
+        return false;
+    }
+
+    const cJSON *gen = cJSON_GetObjectItemCaseSensitive(root, "generation");
+    uint32_t v = 0U;
+    if (!gen || !dks_proto_parse_u32(gen, &v) || v == 0U) {
+        set_err(err, "invalid_sec2_params", "generation", -1);
+        return false;
+    }
+    out->generation = v;
+
+    return true;
+}
+
 bool dks_admin_parse_request(
     const char *json,
     size_t len,
@@ -309,6 +400,10 @@ bool dks_admin_parse_request_with_profile(
         out->op = DKS_ADMIN_OP_RESTART;
     } else if (strcmp(op_str, "logs_get") == 0) {
         out->op = DKS_ADMIN_OP_LOGS_GET;
+    } else if (strcmp(op_str, "local_auth_grant") == 0) {
+        out->op = DKS_ADMIN_OP_LOCAL_AUTH_GRANT;
+    } else if (strcmp(op_str, "local_user_set") == 0) {
+        out->op = DKS_ADMIN_OP_LOCAL_USER_SET;
     } else {
         cJSON_Delete(root);
         set_err(err, "unknown_op", "", -1);
@@ -325,6 +420,12 @@ bool dks_admin_parse_request_with_profile(
         break;
     case DKS_ADMIN_OP_LOGS_GET:
         ok = parse_logs_get(root, out, err);
+        break;
+    case DKS_ADMIN_OP_LOCAL_AUTH_GRANT:
+        ok = parse_local_auth_grant(root, out, err);
+        break;
+    case DKS_ADMIN_OP_LOCAL_USER_SET:
+        ok = parse_local_user_set(root, out, err);
         break;
     case DKS_ADMIN_OP_STATUS_GET:
     case DKS_ADMIN_OP_CONFIG_GET:

@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include "cJSON.h"
 #include "dks_at_profile.h"
+#include "dks_sec2_session.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -15,6 +16,9 @@ extern "C" {
 #define DKS_ADMIN_MAX_RADIO_CMD_LEN 48U
 #define DKS_ADMIN_MAX_LOGS_LEN      2048U
 #define DKS_ADMIN_SERVER_URL_MAX    192U
+#define DKS_ADMIN_SEC2_TTL_DEFAULT  300U
+#define DKS_ADMIN_SEC2_TTL_MIN      30U
+#define DKS_ADMIN_SEC2_TTL_MAX      600U
 
 typedef enum {
     DKS_ADMIN_OP_NONE = 0,
@@ -25,6 +29,8 @@ typedef enum {
     DKS_ADMIN_OP_RADIO_RECOVER,
     DKS_ADMIN_OP_RESTART,
     DKS_ADMIN_OP_LOGS_GET,
+    DKS_ADMIN_OP_LOCAL_AUTH_GRANT,
+    DKS_ADMIN_OP_LOCAL_USER_SET,
 } dks_admin_op_t;
 
 typedef struct {
@@ -54,6 +60,14 @@ typedef struct {
     /* logs_get fields */
     uint32_t since;
     uint16_t max;
+
+    /* local_auth_grant / local_user_set fields */
+    char grant_id[DKS_SEC2_GRANT_ID_MAX];
+    char username[DKS_SEC2_USERNAME_MAX];
+    uint8_t sec2_salt[DKS_SEC2_SALT_LEN];
+    uint8_t sec2_verifier[DKS_SEC2_VERIFIER_LEN];
+    uint32_t ttl_s;
+    uint32_t generation;
 } dks_admin_req_t;
 
 typedef struct {
