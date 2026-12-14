@@ -12,8 +12,23 @@ extern "C" {
 #define DEVICE_ID_HEX_LEN         16
 #define DEVICE_PUBKEY_SPKI_B64_MAX 132
 
+typedef enum {
+    DEVICE_ID_REASON_LOADED = 0,
+    DEVICE_ID_REASON_GENERATED_FIRST_BOOT,
+    DEVICE_ID_REASON_REGENERATED_CORRUPT,
+    DEVICE_ID_REASON_GENERATED_NVS_ERASED,
+    DEVICE_ID_REASON_EFUSE_HARDWARE,
+} device_identity_init_reason_t;
+
 /* Initialize (or generate on first boot) the persistent ECDSA P-256 device identity. */
 esp_err_t device_identity_init(void);
+
+/* Note that NVS was erased earlier during this boot (called by dks_nvs_init()). */
+void device_identity_note_nvs_erased(void);
+
+/* Reason recorded by device_identity_init(). */
+device_identity_init_reason_t device_identity_get_init_reason(void);
+const char *device_identity_get_init_reason_str(void);
 
 /* 16-char lowercase hex device ID: first 8 bytes of SHA-256(SPKI DER). */
 const char *device_identity_get_id(void);

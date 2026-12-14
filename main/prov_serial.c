@@ -6,6 +6,7 @@
 #include <string.h>
 #include "driver/uart.h"
 #include "esp_log.h"
+#include "esp_task_wdt.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "prov_mgr.h"
@@ -20,12 +21,17 @@ static void prov_serial_task(void *arg)
 {
     (void)arg;
 
-    char line[PROV_SERIAL_LINE_MAX];
-    char resp[PROV_SERIAL_RESP_MAX];
+    static char line[PROV_SERIAL_LINE_MAX];
+    static char resp[PROV_SERIAL_RESP_MAX];
     size_t line_len = 0;
     bool overflow = false;
 
+    bool wdt_subscribed = (esp_task_wdt_add(NULL) == ESP_OK);
+
     while (true) {
+        if (wdt_subscribed) {
+            (void)esp_task_wdt_reset();
+        }
         uint8_t chunk[64];
         int n = uart_read_bytes(PROV_SERIAL_UART, chunk, sizeof(chunk), pdMS_TO_TICKS(100));
         if (n <= 0) {
@@ -79,7 +85,7 @@ esp_err_t prov_serial_init(void)
         }
     }
 
-    if (xTaskCreate(prov_serial_task, "prov_serial", 4096, NULL, 4, NULL) != pdPASS) {
+    if (xTaskCreate(prov_serial_task, "prov_serial", 8192, NULL, 4, NULL) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
 

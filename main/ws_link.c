@@ -342,15 +342,15 @@ static void watchdog_safe_destroy_client(esp_websocket_client_handle_t client, b
     }
     SemaphoreHandle_t done = xSemaphoreCreateBinary();
     if (!done) {
-        (void)esp_websocket_client_stop(client);
-        (void)esp_websocket_client_destroy(client);
+        ESP_LOGE(TAG, "Failed allocating teardown semaphore; restarting");
+        (void)dks_restart(DKS_RESTART_REASON_AUTO_RECOVERY, DKS_RESTART_TIMER);
         return;
     }
     ws_destroy_arg_t *arg = (ws_destroy_arg_t *)malloc(sizeof(ws_destroy_arg_t));
     if (!arg) {
         vSemaphoreDelete(done);
-        (void)esp_websocket_client_stop(client);
-        (void)esp_websocket_client_destroy(client);
+        ESP_LOGE(TAG, "Failed allocating teardown context; restarting");
+        (void)dks_restart(DKS_RESTART_REASON_AUTO_RECOVERY, DKS_RESTART_TIMER);
         return;
     }
     arg->client = client;
@@ -359,8 +359,8 @@ static void watchdog_safe_destroy_client(esp_websocket_client_handle_t client, b
     if (xTaskCreate(ws_destroy_helper_task, "ws_destroy", 4096, arg, 5, NULL) != pdPASS) {
         free(arg);
         vSemaphoreDelete(done);
-        (void)esp_websocket_client_stop(client);
-        (void)esp_websocket_client_destroy(client);
+        ESP_LOGE(TAG, "Failed spawning teardown helper task; restarting");
+        (void)dks_restart(DKS_RESTART_REASON_AUTO_RECOVERY, DKS_RESTART_TIMER);
         return;
     }
 

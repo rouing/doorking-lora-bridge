@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include "esp_log.h"
 #include "esp_system.h"
+#include "esp_task_wdt.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "usb_serial_host.h"
@@ -74,6 +75,7 @@ esp_err_t dks_restart_with_hook(dks_restart_reason_t reason,
     while (act == DKS_RESTART_WAIT_RCT) {
         ESP_LOGI(TAG, "Restart waiting for active serial port transaction/session (reason=%d)",
                  (int)reason);
+        (void)esp_task_wdt_reset();
         vTaskDelay(pdMS_TO_TICKS(1000));
         act = dks_restart_gate_check(kind);
     }

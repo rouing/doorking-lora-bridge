@@ -6,6 +6,7 @@
 #include "bridge_proto.h"
 #include "config_store.h"
 #include "device_identity.h"
+#include "diag.h"
 #include "dks_nvs_policy.h"
 #include "driver/gpio.h"
 #include "esp_app_desc.h"
@@ -14,7 +15,6 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
-#include "esp_ota_ops.h"
 #include "esp_partition.h"
 #include "esp_system.h"
 #include "esp_task_wdt.h"
@@ -147,6 +147,7 @@ static void dks_nvs_init(void)
              * nvs_flash_generate_keys() erases keys_part internally before writing. */
             key_res = nvs_flash_erase_partition(NVS_DEFAULT_PART_NAME);
             if (key_res == ESP_OK) {
+                device_identity_note_nvs_erased();
                 key_res = nvs_flash_generate_keys(keys_part, &sec_cfg);
             }
         } else if (kact == DKS_NVS_KEY_ACT_RESTART) {
@@ -180,6 +181,7 @@ static void dks_nvs_init(void)
                 mbedtls_platform_zeroize(&sec_cfg, sizeof(sec_cfg));
                 (void)dks_restart(DKS_RESTART_REASON_RESET_SETTINGS, DKS_RESTART_LOCAL_RESET);
             }
+            device_identity_note_nvs_erased();
             continue;
         }
         ESP_LOGE(TAG, "NVS mount failed (%s, attempt=%u); restarting",
@@ -358,6 +360,10 @@ static void supervisor_task(void *arg)
         if (++recovery_check_ticks >= 10) {
             recovery_check_ticks = 0;
 
+            if (!ws_bridge_is_session_active()) {
+                diag_poll_pending_erase();
+            }
+
             bridge_config_t cfg;
             eth_status_t eth;
             ws_bridge_status_t ws;
@@ -397,9 +403,7 @@ void app_main(void)
     (void)log_ring_init();
 
     dks_nvs_init();
-
-    /* Confirm running OTA image so bootloader does not roll back */
-    (void)esp_ota_mark_app_valid_cancel_rollback();
+    diag_init();
 
     ESP_ERROR_CHECK(device_identity_init());
 
@@ -409,19 +413,45 @@ void app_main(void)
     unsigned chip_minor = (unsigned)(chip_info.revision % 100U);
     const char *fw_ver = esp_app_get_description()->version;
     const char *key_src = device_identity_get_key_source();
+    const char *id_reason_str = device_identity_get_init_reason_str();
+    device_identity_init_reason_t id_reason = device_identity_get_init_reason();
     const char *id = device_identity_get_id();
 
-    printf("\nDKS RS-232 USB Bridge v%s (boardVariant=%s, chipRev=%u.%u, keySource=%s)\n",
-           fw_ver, CONFIG_DKS_BOARD_VARIANT, chip_major, chip_minor, key_src);
+    printf("\nDKS RS-232 USB Bridge v%s (boardVariant=%s, chipRev=%u.%u, keySource=%s, idReason=%s)\n",
+           fw_ver, CONFIG_DKS_BOARD_VARIANT, chip_major, chip_minor, key_src, id_reason_str);
     if (strlen(id) == DEVICE_ID_HEX_LEN) {
         printf("Bridge ID: %.4s-%.4s-%.4s-%.4s\n", id, id + 4, id + 8, id + 12);
-        ESP_LOGI(TAG, "Bridge ID: %.4s-%.4s-%.4s-%.4s (variant=%s rev=%u.%u key=%s)",
+        ESP_LOGI(TAG, "Bridge ID: %.4s-%.4s-%.4s-%.4s (variant=%s rev=%u.%u key=%s reason=%s)",
                  id, id + 4, id + 8, id + 12,
-                 CONFIG_DKS_BOARD_VARIANT, chip_major, chip_minor, key_src);
+                 CONFIG_DKS_BOARD_VARIANT, chip_major, chip_minor, key_src, id_reason_str);
     } else {
         printf("Bridge ID: %s\n", id);
     }
     fflush(stdout);
+
+#if CONFIG_DKS_EXT_LED_GPIO >= 0
+    if (id_reason == DEVICE_ID_REASON_GENERATED_FIRST_BOOT ||
+        id_reason == DEVICE_ID_REASON_REGENERATED_CORRUPT ||
+        id_reason == DEVICE_ID_REASON_GENERATED_NVS_ERASED) {
+        const gpio_config_t id_led_cfg = {
+            .pin_bit_mask = (1ULL << CONFIG_DKS_EXT_LED_GPIO),
+            .mode = GPIO_MODE_OUTPUT,
+            .pull_up_en = GPIO_PULLUP_DISABLE,
+            .pull_down_en = GPIO_PULLDOWN_DISABLE,
+            .intr_type = GPIO_INTR_DISABLE,
+        };
+        if (gpio_config(&id_led_cfg) == ESP_OK) {
+            for (int i = 0; i < 3; i++) {
+                gpio_set_level(CONFIG_DKS_EXT_LED_GPIO, 1);
+                vTaskDelay(pdMS_TO_TICKS(100));
+                gpio_set_level(CONFIG_DKS_EXT_LED_GPIO, 0);
+                vTaskDelay(pdMS_TO_TICKS(100));
+            }
+        }
+    }
+#else
+    (void)id_reason;
+#endif
 
     ESP_ERROR_CHECK(config_store_load());
 
@@ -466,7 +496,7 @@ void app_main(void)
 #if CONFIG_DKS_EXT_LED_GPIO >= 0
     xTaskCreate(ext_led_status_task, "ext_led", 2048, NULL, 3, &s_led_task);
 #endif
-    xTaskCreate(supervisor_task, "supervisor", 3072, NULL, 4, NULL);
+    xTaskCreate(supervisor_task, "supervisor", 4096, NULL, 4, NULL);
 
     ESP_LOGI(TAG, "DKS RS-232 USB-to-WSS Bridge initialized (%s / %s)",
              BRIDGE_BOARD_NAME, CONFIG_DKS_BOARD_VARIANT);

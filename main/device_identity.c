@@ -37,6 +37,8 @@ static const uint8_t k_p256_spki_prefix[26] = {
 static SemaphoreHandle_t s_id_mutex = NULL;
 static bool s_initialized = false;
 static bool s_hw_ecdsa = false;
+static bool s_nvs_erased_this_boot = false;
+static device_identity_init_reason_t s_init_reason = DEVICE_ID_REASON_LOADED;
 static psa_key_id_t s_key_id = 0;
 static uint8_t s_pub_sec1[P256_SEC1_LEN];
 static uint8_t s_pub_spki_der[P256_SPKI_LEN];
@@ -117,6 +119,7 @@ static esp_err_t init_hw_ecdsa_key(esp_efuse_block_t efuse_blk)
     }
 
     s_hw_ecdsa = true;
+    s_init_reason = DEVICE_ID_REASON_EFUSE_HARDWARE;
     return ESP_OK;
 }
 
@@ -131,6 +134,7 @@ static esp_err_t init_sw_nvs_key(void)
     uint8_t priv_d[P256_SCALAR_LEN];
     memset(priv_d, 0, sizeof(priv_d));
     bool loaded = false;
+    device_identity_init_reason_t reason = DEVICE_ID_REASON_GENERATED_FIRST_BOOT;
 
     nvs_handle_t h;
     esp_err_t err = nvs_open(DEVICE_ID_NVS_NAMESPACE, NVS_READONLY, &h);
@@ -142,14 +146,38 @@ static esp_err_t init_sw_nvs_key(void)
             psa_status_t st = psa_import_key(&attr, priv_d, sizeof(priv_d), &s_key_id);
             if (st == PSA_SUCCESS && derive_public_artifacts_from_key(s_key_id) == ESP_OK) {
                 loaded = true;
+                reason = DEVICE_ID_REASON_LOADED;
             } else {
                 if (s_key_id != 0) {
                     (void)psa_destroy_key(s_key_id);
                     s_key_id = 0;
                 }
+                reason = DEVICE_ID_REASON_REGENERATED_CORRUPT;
                 ESP_LOGW(TAG, "Stored key invalid; regenerating P-256 identity");
             }
+        } else if (err == ESP_OK || err == ESP_ERR_NVS_INVALID_LENGTH) {
+            reason = DEVICE_ID_REASON_REGENERATED_CORRUPT;
+            ESP_LOGW(TAG, "Stored key malformed in NVS (err=%s, len=%u); regenerating P-256 identity",
+                     esp_err_to_name(err), (unsigned)len);
+        } else if (err == ESP_ERR_NVS_NOT_FOUND) {
+            reason = DEVICE_ID_REASON_GENERATED_NVS_ERASED;
+            ESP_LOGI(TAG, "Stored key absent in NVS namespace '%s'; generating P-256 identity",
+                     DEVICE_ID_NVS_NAMESPACE);
+        } else {
+            ESP_LOGE(TAG, "nvs_get_blob(%s/%s) failed: %s",
+                     DEVICE_ID_NVS_NAMESPACE, NVS_KEY_PRIV_D, esp_err_to_name(err));
+            mbedtls_platform_zeroize(priv_d, sizeof(priv_d));
+            return err;
         }
+    } else if (err == ESP_ERR_NVS_NOT_FOUND) {
+        reason = s_nvs_erased_this_boot
+            ? DEVICE_ID_REASON_GENERATED_NVS_ERASED
+            : DEVICE_ID_REASON_GENERATED_FIRST_BOOT;
+    } else {
+        ESP_LOGE(TAG, "nvs_open(%s, READONLY) failed: %s",
+                 DEVICE_ID_NVS_NAMESPACE, esp_err_to_name(err));
+        mbedtls_platform_zeroize(priv_d, sizeof(priv_d));
+        return err;
     }
 
     if (!loaded) {
@@ -205,7 +233,13 @@ static esp_err_t init_sw_nvs_key(void)
 
     mbedtls_platform_zeroize(priv_d, sizeof(priv_d));
     s_hw_ecdsa = false;
+    s_init_reason = reason;
     return ESP_OK;
+}
+
+void device_identity_note_nvs_erased(void)
+{
+    s_nvs_erased_this_boot = true;
 }
 
 esp_err_t device_identity_init(void)
@@ -242,9 +276,32 @@ esp_err_t device_identity_init(void)
     s_initialized = true;
     xSemaphoreGive(s_id_mutex);
 
-    ESP_LOGI(TAG, "Device identity ready: deviceId=%s keySource=%s",
-             s_device_id, device_identity_get_key_source());
+    ESP_LOGI(TAG, "Device identity ready: deviceId=%s keySource=%s reason=%s",
+             s_device_id, device_identity_get_key_source(), device_identity_get_init_reason_str());
     return ESP_OK;
+}
+
+device_identity_init_reason_t device_identity_get_init_reason(void)
+{
+    return s_init_reason;
+}
+
+const char *device_identity_get_init_reason_str(void)
+{
+    switch (s_init_reason) {
+    case DEVICE_ID_REASON_LOADED:
+        return "loaded";
+    case DEVICE_ID_REASON_GENERATED_FIRST_BOOT:
+        return "generated_first_boot";
+    case DEVICE_ID_REASON_REGENERATED_CORRUPT:
+        return "regenerated_corrupt";
+    case DEVICE_ID_REASON_GENERATED_NVS_ERASED:
+        return "generated_nvs_erased";
+    case DEVICE_ID_REASON_EFUSE_HARDWARE:
+        return "efuse_hardware";
+    default:
+        return "unknown";
+    }
 }
 
 const char *device_identity_get_id(void)

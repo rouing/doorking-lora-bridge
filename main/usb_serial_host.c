@@ -148,6 +148,9 @@ static void usb_device_task(void *arg)
     };
 
     while (true) {
+        /* Clear any stale disconnect signal BEFORE open so a disconnect during/right after open is never lost */
+        (void)xSemaphoreTake(s_disconn_sem, 0);
+
         cdc_acm_dev_hdl_t dev = NULL;
         esp_err_t err = cdc_acm_host_open(CONFIG_DKS_USB_VID, CONFIG_DKS_USB_PID, 0, &dev_cfg, &dev);
         if (err != ESP_OK) {
@@ -155,14 +158,13 @@ static void usb_device_task(void *arg)
             continue;
         }
 
-        /* Clear any stale disconnect signal before exposing handle */
-        (void)xSemaphoreTake(s_disconn_sem, 0);
-
         xSemaphoreTake(s_dev_mutex, portMAX_DELAY);
         s_cdc_dev = dev;
+        portENTER_CRITICAL(&s_stats_lock);
         s_connected = true;
         s_active_vid = CONFIG_DKS_USB_VID;
         s_active_pid = CONFIG_DKS_USB_PID;
+        portEXIT_CRITICAL(&s_stats_lock);
 
         cdc_acm_line_coding_t lc = {
             .dwDTERate = s_baud_rate,
@@ -197,9 +199,11 @@ static void usb_device_task(void *arg)
             (void)cdc_acm_host_close(s_cdc_dev);
             s_cdc_dev = NULL;
         }
+        portENTER_CRITICAL(&s_stats_lock);
         s_connected = false;
         s_active_vid = 0;
         s_active_pid = 0;
+        portEXIT_CRITICAL(&s_stats_lock);
         xSemaphoreGive(s_dev_mutex);
 
         ESP_LOGI(TAG, "CDC-ACM closed; waiting for replug...");
@@ -446,11 +450,8 @@ void usb_serial_host_get_status(usb_host_status_t *out)
         return;
     }
     memset(out, 0, sizeof(*out));
-    if (!s_dev_mutex) {
-        return;
-    }
 
-    xSemaphoreTake(s_dev_mutex, portMAX_DELAY);
+    portENTER_CRITICAL(&s_stats_lock);
     out->connected = s_connected;
     out->vid = s_active_vid;
     out->pid = s_active_pid;
@@ -458,9 +459,6 @@ void usb_serial_host_get_status(usb_host_status_t *out)
     out->data_bits = s_data_bits;
     out->parity = s_parity;
     out->stop_bits = s_stop_bits;
-    xSemaphoreGive(s_dev_mutex);
-
-    portENTER_CRITICAL(&s_stats_lock);
     out->rx_bytes = s_rx_bytes;
     out->tx_bytes = s_tx_bytes;
     portEXIT_CRITICAL(&s_stats_lock);

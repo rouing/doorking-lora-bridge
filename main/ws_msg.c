@@ -13,8 +13,10 @@
 #include "esp_attr.h"
 #include "esp_chip_info.h"
 #include "esp_log.h"
+#include "esp_ota_ops.h"
 #include "esp_random.h"
 #include "esp_system.h"
+#include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "device_identity.h"
 #include "mbedtls/base64.h"
@@ -39,6 +41,8 @@ static RTC_NOINIT_ATTR dks_claim_rtc_record_t s_claim_rtc;
 static char s_claim_code[DKS_CLAIM_CODE_BUF_SIZE];
 static char s_claim_hash[DKS_CLAIM_HASH_BUF_SIZE];
 static bool s_claim_ready = false;
+
+static bool s_ota_marked_valid = false;
 
 /* Pending serverTime from challenge, applied only after welcome (F2.3 / DC-5) */
 static bool s_has_pending_server_time = false;
@@ -194,8 +198,12 @@ void ws_text_tx_task(void *arg)
 {
     (void)arg;
     static char tx_buf[DKS_TEXT_PACER_MAX_MSG + 1U];
+    bool wdt_subscribed = (esp_task_wdt_add(NULL) == ESP_OK);
 
     while (true) {
+        if (wdt_subscribed) {
+            (void)esp_task_wdt_reset();
+        }
         size_t len = 0;
         int64_t next_token_us = INT64_MAX;
         int64_t now_us = esp_timer_get_time();
@@ -223,6 +231,8 @@ void ws_text_tx_task(void *arg)
             uint32_t wait_ms = (uint32_t)((rem_us + 999LL) / 1000LL);
             if (wait_ms < 1U) {
                 wait_ms = 1U;
+            } else if (wait_ms > 5000U) {
+                wait_ms = 5000U;
             }
             wait_ticks = pdMS_TO_TICKS(wait_ms);
             if (wait_ticks == 0) {
@@ -644,6 +654,25 @@ void handle_control_json(const char *json_str)
             ESP_LOGW(TAG, "Ignoring welcome before auth was sent");
             cJSON_Delete(root);
             return;
+        }
+
+        if (!s_ota_marked_valid) {
+            const esp_partition_t *running = esp_ota_get_running_partition();
+            esp_ota_img_states_t ota_state = ESP_OTA_IMG_UNDEFINED;
+            if (running != NULL &&
+                esp_ota_get_state_partition(running, &ota_state) == ESP_OK &&
+                ota_state == ESP_OTA_IMG_PENDING_VERIFY) {
+                esp_err_t ota_err = esp_ota_mark_app_valid_cancel_rollback();
+                if (ota_err == ESP_OK) {
+                    ESP_LOGI(TAG, "Marked OTA app valid after first authenticated welcome");
+                    s_ota_marked_valid = true;
+                } else {
+                    ESP_LOGW(TAG, "esp_ota_mark_app_valid_cancel_rollback failed: %s",
+                             esp_err_to_name(ota_err));
+                }
+            } else {
+                s_ota_marked_valid = true;
+            }
         }
 
         if (s_has_pending_server_time) {

@@ -18,7 +18,6 @@
 extern "C" {
 #endif
 
-#define WS_FALLBACK_RINGBUF_BYTES  (32 * 1024)
 #define WS_SERIAL_WRITE_CHUNK      512
 #define WS_SERIAL_WRITE_TIMEOUT_MS 2000
 #define WS_SEND_TIMEOUT_MS         2000

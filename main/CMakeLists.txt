@@ -12,6 +12,7 @@ set(MAIN_SRCS
     "prov_serial.c"
     "prov_http.c"
     "restart_gate.c"
+    "diag.c"
 )
 
 if(CONFIG_DKS_ENABLE_WIRELESS)

@@ -16,6 +16,8 @@ static size_t s_head = 0;
 static size_t s_count = 0;
 static SemaphoreHandle_t s_mutex = NULL;
 static vprintf_like_t s_orig_vprintf = NULL;
+static portMUX_TYPE s_drop_lock = portMUX_INITIALIZER_UNLOCKED;
+static uint32_t s_dropped_lines = 0;
 
 static void ring_append_locked(const char *data, size_t len)
 {
@@ -63,6 +65,10 @@ static int log_ring_vprintf(const char *fmt, va_list args)
             if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(5)) == pdTRUE) {
                 ring_append_locked(line, len);
                 xSemaphoreGive(s_mutex);
+            } else {
+                portENTER_CRITICAL(&s_drop_lock);
+                s_dropped_lines++;
+                portEXIT_CRITICAL(&s_drop_lock);
             }
         }
     }
@@ -147,4 +153,12 @@ void log_ring_clear(void)
         s_count = 0;
         xSemaphoreGive(s_mutex);
     }
+}
+
+uint32_t log_ring_get_dropped_count(void)
+{
+    portENTER_CRITICAL(&s_drop_lock);
+    uint32_t dropped = s_dropped_lines;
+    portEXIT_CRITICAL(&s_drop_lock);
+    return dropped;
 }

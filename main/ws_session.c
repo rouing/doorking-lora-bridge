@@ -6,6 +6,7 @@
 #include "dks_trigger_scan.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "freertos/stream_buffer.h"
 #include "usb_serial_host.h"
@@ -22,20 +23,14 @@ static size_t s_tx_rb_count = 0;
 esp_err_t ws_session_init_ringbuf(void)
 {
     s_tx_rb = (uint8_t *)heap_caps_malloc(BRIDGE_TX_RINGBUF_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (s_tx_rb != NULL) {
-        s_tx_rb_cap = BRIDGE_TX_RINGBUF_BYTES;
-        ESP_LOGI(TAG, "Allocated %u KB Server->Serial ring buffer in PSRAM",
-                 (unsigned)(s_tx_rb_cap / 1024));
-    } else {
-        s_tx_rb = (uint8_t *)heap_caps_malloc(WS_FALLBACK_RINGBUF_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-        if (!s_tx_rb) {
-            ESP_LOGE(TAG, "Failed to allocate Server->Serial ring buffer");
-            return ESP_ERR_NO_MEM;
-        }
-        s_tx_rb_cap = WS_FALLBACK_RINGBUF_BYTES;
-        ESP_LOGW(TAG, "PSRAM unavailable; allocated %u KB Server->Serial ring buffer in internal RAM",
-                 (unsigned)(s_tx_rb_cap / 1024));
+    if (!s_tx_rb) {
+        ESP_LOGE(TAG, "PSRAM unavailable; failed to allocate %u KB Server->Serial ring buffer",
+                 (unsigned)(BRIDGE_TX_RINGBUF_BYTES / 1024));
+        return ESP_ERR_NO_MEM;
     }
+    s_tx_rb_cap = BRIDGE_TX_RINGBUF_BYTES;
+    ESP_LOGI(TAG, "Allocated %u KB Server->Serial ring buffer in PSRAM",
+             (unsigned)(s_tx_rb_cap / 1024));
     return ESP_OK;
 }
 
@@ -163,8 +158,12 @@ void ws_serial_writer_task(void *arg)
     uint8_t chunk[WS_SERIAL_WRITE_CHUNK];
     dks_trigger_scan_t at_scan;
     dks_trigger_reset(&at_scan);
+    bool wdt_subscribed = (esp_task_wdt_add(NULL) == ESP_OK);
 
     while (true) {
+        if (wdt_subscribed) {
+            (void)esp_task_wdt_reset();
+        }
         size_t n = tx_rb_pop(chunk, sizeof(chunk));
 
         usb_host_status_t usb_st;
@@ -343,8 +342,12 @@ void ws_serial_reader_task(void *arg)
 {
     (void)arg;
     uint8_t buf[BRIDGE_MAX_TX_FRAME_BYTES];
+    bool wdt_subscribed = (esp_task_wdt_add(NULL) == ESP_OK);
 
     while (true) {
+        if (wdt_subscribed) {
+            (void)esp_task_wdt_reset();
+        }
         StreamBufferHandle_t stream = usb_serial_host_get_rx_stream();
         if (!stream) {
             vTaskDelay(pdMS_TO_TICKS(50));
