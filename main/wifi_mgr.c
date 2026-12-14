@@ -7,6 +7,7 @@
 #include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
+#include "mbedtls/platform_util.h"
 #include "eth_mgr.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
@@ -170,7 +171,9 @@ esp_err_t wifi_mgr_init(const bridge_config_t *cfg)
         s_initial_phase = true;
         s_status.mode = WIFI_MGR_MODE_STA;
         ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
-        ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &sta_cfg));
+        esp_err_t cfg_err = esp_wifi_set_config(WIFI_IF_STA, &sta_cfg);
+        mbedtls_platform_zeroize(&sta_cfg, sizeof(sta_cfg));
+        ESP_ERROR_CHECK(cfg_err);
         ESP_ERROR_CHECK(esp_wifi_start());
         s_wifi_started = true;
 
@@ -366,6 +369,7 @@ void wifi_mgr_restore_from_config(const bridge_config_t *cfg)
             (cfg->wifi_pass[0] != '\0') ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
     }
     (void)esp_wifi_set_config(WIFI_IF_STA, &sta_cfg);
+    mbedtls_platform_zeroize(&sta_cfg, sizeof(sta_cfg));
 
     xSemaphoreTake(s_status_mutex, portMAX_DELAY);
     s_has_sta_creds = has_creds;
@@ -386,7 +390,8 @@ void wifi_mgr_restore_from_config(const bridge_config_t *cfg)
     }
 }
 
-esp_err_t wifi_mgr_try_join(const char *ssid, const char *pass, uint32_t timeout_ms, const char **reason_out)
+static esp_err_t try_join_impl(const char *ssid, const char *pass, uint32_t timeout_ms,
+                               const char **reason_out, wifi_config_t *prev_cfg)
 {
     if (reason_out) {
         *reason_out = "invalid_arg";
@@ -419,8 +424,7 @@ esp_err_t wifi_mgr_try_join(const char *ssid, const char *pass, uint32_t timeout
         s_wifi_started = true;
     }
 
-    wifi_config_t prev_cfg = {0};
-    bool have_prev_cfg = (esp_wifi_get_config(WIFI_IF_STA, &prev_cfg) == ESP_OK);
+    bool have_prev_cfg = (esp_wifi_get_config(WIFI_IF_STA, prev_cfg) == ESP_OK);
     xSemaphoreTake(s_status_mutex, portMAX_DELAY);
     bool prev_has_creds = s_has_sta_creds;
     wifi_mgr_mode_t prev_mode = s_status.mode;
@@ -444,15 +448,16 @@ esp_err_t wifi_mgr_try_join(const char *ssid, const char *pass, uint32_t timeout
         if (reason_out) {
             *reason_out = "storage_failed";
         }
-        restore_prev_sta(&prev_cfg, have_prev_cfg, prev_has_creds, prev_mode, prev_ssid);
+        restore_prev_sta(prev_cfg, have_prev_cfg, prev_has_creds, prev_mode, prev_ssid);
         return err;
     }
     err = esp_wifi_set_config(WIFI_IF_STA, &sta_cfg);
+    mbedtls_platform_zeroize(&sta_cfg, sizeof(sta_cfg));
     if (err != ESP_OK) {
         if (reason_out) {
             *reason_out = "config_failed";
         }
-        restore_prev_sta(&prev_cfg, have_prev_cfg, prev_has_creds, prev_mode, prev_ssid);
+        restore_prev_sta(prev_cfg, have_prev_cfg, prev_has_creds, prev_mode, prev_ssid);
         return err;
     }
 
@@ -472,7 +477,7 @@ esp_err_t wifi_mgr_try_join(const char *ssid, const char *pass, uint32_t timeout
         if (reason_out) {
             *reason_out = "connect_failed";
         }
-        restore_prev_sta(&prev_cfg, have_prev_cfg, prev_has_creds, prev_mode, prev_ssid);
+        restore_prev_sta(prev_cfg, have_prev_cfg, prev_has_creds, prev_mode, prev_ssid);
         return err;
     }
 
@@ -524,6 +529,14 @@ esp_err_t wifi_mgr_try_join(const char *ssid, const char *pass, uint32_t timeout
             *reason_out = "timeout";
         }
     }
-    restore_prev_sta(&prev_cfg, have_prev_cfg, prev_has_creds, prev_mode, prev_ssid);
+    restore_prev_sta(prev_cfg, have_prev_cfg, prev_has_creds, prev_mode, prev_ssid);
     return ESP_FAIL;
+}
+
+esp_err_t wifi_mgr_try_join(const char *ssid, const char *pass, uint32_t timeout_ms, const char **reason_out)
+{
+    wifi_config_t prev_cfg = {0};
+    esp_err_t err = try_join_impl(ssid, pass, timeout_ms, reason_out, &prev_cfg);
+    mbedtls_platform_zeroize(&prev_cfg, sizeof(prev_cfg));
+    return err;
 }

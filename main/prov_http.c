@@ -27,10 +27,18 @@ extern const uint8_t _binary_setup_page_html_end[];
 
 static httpd_handle_t s_server = NULL;
 
-static esp_err_t send_json_error(httpd_req_t *req, const char *status, const char *err_code)
+/* retry_after_s > 0 adds "retryAfter":N to the body (429/401 lockout/backoff replies). */
+static esp_err_t send_json_error_retry(httpd_req_t *req, const char *status, const char *err_code,
+                                       uint32_t retry_after_s)
 {
-    char buf[128];
-    int n = snprintf(buf, sizeof(buf), "{\"ok\":false,\"error\":\"%s\"}", err_code);
+    char buf[160];
+    int n;
+    if (retry_after_s > 0U) {
+        n = snprintf(buf, sizeof(buf), "{\"ok\":false,\"error\":\"%s\",\"retryAfter\":%u}",
+                     err_code, (unsigned)retry_after_s);
+    } else {
+        n = snprintf(buf, sizeof(buf), "{\"ok\":false,\"error\":\"%s\"}", err_code);
+    }
     if (n <= 0 || (size_t)n >= sizeof(buf)) {
         return ESP_FAIL;
     }
@@ -38,6 +46,51 @@ static esp_err_t send_json_error(httpd_req_t *req, const char *status, const cha
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     return httpd_resp_send(req, buf, n);
+}
+
+static esp_err_t send_json_error(httpd_req_t *req, const char *status, const char *err_code)
+{
+    return send_json_error_retry(req, status, err_code, 0U);
+}
+
+/* Validate X-DKS-Bridge header; sends 403 and returns false on failure. */
+static bool check_bridge_header_or_reply(httpd_req_t *req)
+{
+    char bridge_hdr[16] = {0};
+    size_t bridge_len = httpd_req_get_hdr_value_len(req, "X-DKS-Bridge");
+    if (bridge_len == 0 || bridge_len >= sizeof(bridge_hdr) ||
+        httpd_req_get_hdr_value_str(req, "X-DKS-Bridge", bridge_hdr, sizeof(bridge_hdr)) != ESP_OK ||
+        !dks_http_check_bridge_header(bridge_hdr)) {
+        (void)send_json_error(req, "403 Forbidden", "missing_header");
+        return false;
+    }
+    return true;
+}
+
+/* Read req->content_len bytes into buf (caller already checked <= cap). Sends 408/400 on failure. */
+static esp_err_t recv_request_body(httpd_req_t *req, uint8_t *buf, size_t *out_len)
+{
+    size_t total_read = 0;
+    uint8_t timeout_retries = 0;
+    while (total_read < (size_t)req->content_len) {
+        int r = httpd_req_recv(req, (char *)(buf + total_read), (size_t)req->content_len - total_read);
+        if (r <= 0) {
+            if (r == HTTPD_SOCK_ERR_TIMEOUT) {
+                timeout_retries++;
+                if (timeout_retries > 3U) {
+                    (void)send_json_error(req, "408 Request Timeout", "request_timeout");
+                    return ESP_ERR_INVALID_STATE;
+                }
+                continue;
+            }
+            (void)send_json_error(req, "400 Bad Request", "bad_request");
+            return ESP_ERR_INVALID_STATE;
+        }
+        timeout_retries = 0;
+        total_read += (size_t)r;
+    }
+    *out_len = total_read;
+    return ESP_OK;
 }
 
 static bool validate_host_and_origin(httpd_req_t *req)
@@ -138,12 +191,8 @@ static esp_err_t handle_post_cmd(httpd_req_t *req)
         return ESP_OK;
     }
 
-    char bridge_hdr[16] = {0};
-    size_t bridge_len = httpd_req_get_hdr_value_len(req, "X-DKS-Bridge");
-    if (bridge_len == 0 || bridge_len >= sizeof(bridge_hdr) ||
-        httpd_req_get_hdr_value_str(req, "X-DKS-Bridge", bridge_hdr, sizeof(bridge_hdr)) != ESP_OK ||
-        !dks_http_check_bridge_header(bridge_hdr)) {
-        return send_json_error(req, "403 Forbidden", "missing_header");
+    if (!check_bridge_header_or_reply(req)) {
+        return ESP_OK;
     }
 
     char ct_hdr[96] = {0};
@@ -163,21 +212,8 @@ static esp_err_t handle_post_cmd(httpd_req_t *req)
 
     char body[PROV_HTTP_MAX_BODY_LEN + 1U];
     size_t total_read = 0;
-    uint8_t timeout_retries = 0;
-    while (total_read < (size_t)req->content_len) {
-        int r = httpd_req_recv(req, body + total_read, (size_t)req->content_len - total_read);
-        if (r <= 0) {
-            if (r == HTTPD_SOCK_ERR_TIMEOUT) {
-                timeout_retries++;
-                if (timeout_retries > 3U) {
-                    return send_json_error(req, "408 Request Timeout", "request_timeout");
-                }
-                continue;
-            }
-            return send_json_error(req, "400 Bad Request", "bad_request");
-        }
-        timeout_retries = 0;
-        total_read += (size_t)r;
+    if (recv_request_body(req, (uint8_t *)body, &total_read) != ESP_OK) {
+        return ESP_OK;
     }
     body[total_read] = '\0';
 
@@ -297,140 +333,13 @@ static void parse_session_cookie(httpd_req_t *req, bool *out_present, uint32_t *
     }
 }
 
-static bool pb_read_varint(const uint8_t *buf, size_t len, size_t *pos, uint64_t *out)
-{
-    uint64_t v = 0;
-    unsigned shift = 0;
-    while (*pos < len && shift < 64U) {
-        uint8_t b = buf[(*pos)++];
-        v |= (uint64_t)(b & 0x7FU) << shift;
-        if ((b & 0x80U) == 0U) {
-            *out = v;
-            return true;
-        }
-        shift += 7U;
-    }
-    return false;
-}
-
-static bool pb_skip_field(const uint8_t *buf, size_t len, size_t *pos, uint32_t wire_type)
-{
-    uint64_t v = 0;
-    switch (wire_type) {
-    case 0:
-        return pb_read_varint(buf, len, pos, &v);
-    case 1:
-        if (len - *pos < 8U) {
-            return false;
-        }
-        *pos += 8U;
-        return true;
-    case 2:
-        if (!pb_read_varint(buf, len, pos, &v) || v > (uint64_t)(len - *pos)) {
-            return false;
-        }
-        *pos += (size_t)v;
-        return true;
-    case 5:
-        if (len - *pos < 4U) {
-            return false;
-        }
-        *pos += 4U;
-        return true;
-    default:
-        return false;
-    }
-}
-
-static bool classify_sec2_session_msg(const uint8_t *buf, size_t len, dks_sec2_msg_type_t *out_type)
-{
-    size_t pos = 0;
-    bool has_sec2 = false;
-    const uint8_t *sec2_buf = NULL;
-    size_t sec2_len = 0;
-
-    while (pos < len) {
-        uint64_t tag = 0;
-        if (!pb_read_varint(buf, len, &pos, &tag)) {
-            return false;
-        }
-        uint32_t field = (uint32_t)(tag >> 3);
-        uint32_t wt = (uint32_t)(tag & 0x07U);
-        if (field == 12U && wt == 2U) {
-            uint64_t flen = 0;
-            if (!pb_read_varint(buf, len, &pos, &flen) || flen > (uint64_t)(len - pos)) {
-                return false;
-            }
-            sec2_buf = buf + pos;
-            sec2_len = (size_t)flen;
-            has_sec2 = true;
-            pos += sec2_len;
-        } else {
-            if (!pb_skip_field(buf, len, &pos, wt)) {
-                return false;
-            }
-        }
-    }
-
-    if (!has_sec2) {
-        return false;
-    }
-
-    size_t spos = 0;
-    uint64_t msg_val = 0;
-    bool has_sc0 = false;
-    bool has_sc1 = false;
-    while (spos < sec2_len) {
-        uint64_t tag = 0;
-        if (!pb_read_varint(sec2_buf, sec2_len, &spos, &tag)) {
-            return false;
-        }
-        uint32_t field = (uint32_t)(tag >> 3);
-        uint32_t wt = (uint32_t)(tag & 0x07U);
-        if (field == 1U && wt == 0U) {
-            if (!pb_read_varint(sec2_buf, sec2_len, &spos, &msg_val)) {
-                return false;
-            }
-        } else if (field == 20U && wt == 2U) {
-            has_sc0 = true;
-            if (!pb_skip_field(sec2_buf, sec2_len, &spos, wt)) {
-                return false;
-            }
-        } else if (field == 22U && wt == 2U) {
-            has_sc1 = true;
-            if (!pb_skip_field(sec2_buf, sec2_len, &spos, wt)) {
-                return false;
-            }
-        } else {
-            if (!pb_skip_field(sec2_buf, sec2_len, &spos, wt)) {
-                return false;
-            }
-        }
-    }
-
-    if (msg_val == 0ULL && has_sc0) {
-        *out_type = DKS_SEC2_MSG_CMD0;
-        return true;
-    }
-    if (msg_val == 2ULL && has_sc1) {
-        *out_type = DKS_SEC2_MSG_CMD1;
-        return true;
-    }
-    return false;
-}
-
 static esp_err_t read_sec2_body(httpd_req_t *req, uint8_t *buf, size_t cap, size_t *out_len)
 {
     if (!validate_host_and_origin(req)) {
         return ESP_ERR_INVALID_STATE;
     }
 
-    char bridge_hdr[16] = {0};
-    size_t bridge_len = httpd_req_get_hdr_value_len(req, "X-DKS-Bridge");
-    if (bridge_len == 0 || bridge_len >= sizeof(bridge_hdr) ||
-        httpd_req_get_hdr_value_str(req, "X-DKS-Bridge", bridge_hdr, sizeof(bridge_hdr)) != ESP_OK ||
-        !dks_http_check_bridge_header(bridge_hdr)) {
-        (void)send_json_error(req, "403 Forbidden", "missing_header");
+    if (!check_bridge_header_or_reply(req)) {
         return ESP_ERR_INVALID_STATE;
     }
 
@@ -452,28 +361,7 @@ static esp_err_t read_sec2_body(httpd_req_t *req, uint8_t *buf, size_t cap, size
         return ESP_ERR_INVALID_STATE;
     }
 
-    size_t total_read = 0;
-    uint8_t timeout_retries = 0;
-    while (total_read < (size_t)req->content_len) {
-        int r = httpd_req_recv(req, (char *)(buf + total_read), (size_t)req->content_len - total_read);
-        if (r <= 0) {
-            if (r == HTTPD_SOCK_ERR_TIMEOUT) {
-                timeout_retries++;
-                if (timeout_retries > 3U) {
-                    (void)send_json_error(req, "408 Request Timeout", "request_timeout");
-                    return ESP_ERR_INVALID_STATE;
-                }
-                continue;
-            }
-            (void)send_json_error(req, "400 Bad Request", "bad_request");
-            return ESP_ERR_INVALID_STATE;
-        }
-        timeout_retries = 0;
-        total_read += (size_t)r;
-    }
-
-    *out_len = total_read;
-    return ESP_OK;
+    return recv_request_body(req, buf, out_len);
 }
 
 static esp_err_t send_sec2_reply(httpd_req_t *req, const sec2_mgr_reply_t *rep)
@@ -490,7 +378,7 @@ static esp_err_t send_sec2_reply(httpd_req_t *req, const sec2_mgr_reply_t *rep)
     }
 
     char retry_hdr[16];
-    if (rep->http_status == 429 && rep->retry_after_s > 0U) {
+    if ((rep->http_status == 429 || rep->http_status == 401) && rep->retry_after_s > 0U) {
         snprintf(retry_hdr, sizeof(retry_hdr), "%u", (unsigned)rep->retry_after_s);
         httpd_resp_set_hdr(req, "Retry-After", retry_hdr);
     }
@@ -503,7 +391,8 @@ static esp_err_t send_sec2_reply(httpd_req_t *req, const sec2_mgr_reply_t *rep)
     }
 
     const char *err_code = rep->error_code ? rep->error_code : "internal_error";
-    return send_json_error(req, http_status_line(rep->http_status), err_code);
+    const uint32_t retry_s = (rep->http_status == 429 || rep->http_status == 401) ? rep->retry_after_s : 0U;
+    return send_json_error_retry(req, http_status_line(rep->http_status), err_code, retry_s);
 }
 
 static esp_err_t handle_post_sec2_session(httpd_req_t *req)
@@ -519,18 +408,8 @@ static esp_err_t handle_post_sec2_session(httpd_req_t *req)
         return ESP_OK;
     }
 
-    if (sec2_mgr_is_locked_out(DKS_SEC2_TRANSPORT_LAN)) {
-        free(body);
-        sec2_mgr_reply_t lock_rep = {
-            .http_status = 429,
-            .error_code = "auth_locked_out",
-            .retry_after_s = sec2_mgr_lockout_remaining_s(DKS_SEC2_TRANSPORT_LAN),
-        };
-        return send_sec2_reply(req, &lock_rep);
-    }
-
     dks_sec2_msg_type_t msg_type = DKS_SEC2_MSG_CMD0;
-    if (!classify_sec2_session_msg(body, body_len, &msg_type)) {
+    if (!dks_sec2_classify_session_msg(body, body_len, &msg_type)) {
         free(body);
         return send_json_error(req, "400 Bad Request", "sec2_invalid_payload");
     }

@@ -350,7 +350,7 @@ static bool handle_config_set(int32_t id, bool *commit_restart_out)
         changed = true;
     }
     if (s_req.has_server_url && strcmp(merged.server_url, s_req.server_url) != 0) {
-        memcpy(merged.server_url, s_req.server_url, sizeof(merged.server_url));
+        snprintf(merged.server_url, sizeof(merged.server_url), "%s", s_req.server_url);
         changed = true;
     }
 

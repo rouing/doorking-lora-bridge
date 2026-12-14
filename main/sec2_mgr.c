@@ -26,6 +26,10 @@ static dks_sec2_mgr_t s_mgr;
 static protocomm_t *s_pc[DKS_SEC2_TRANSPORT_COUNT] = { NULL, NULL };
 static bool s_has_open_sid[DKS_SEC2_TRANSPORT_COUNT] = { false, false };
 static uint32_t s_open_sid[DKS_SEC2_TRANSPORT_COUNT] = { 0, 0 };
+/* A protocomm request is in flight with s_mutex released (3072-bit SRP math is slow). */
+static bool s_req_busy[DKS_SEC2_TRANSPORT_COUNT] = { false, false };
+static bool s_close_deferred[DKS_SEC2_TRANSPORT_COUNT] = { false, false };
+static bool s_logout_req[DKS_SEC2_TRANSPORT_COUNT] = { false, false };
 
 static uint8_t s_param_salt[DKS_SEC2_TRANSPORT_COUNT][DKS_SEC2_SALT_LEN];
 static uint8_t s_param_verifier[DKS_SEC2_TRANSPORT_COUNT][DKS_SEC2_VERIFIER_LEN];
@@ -51,6 +55,11 @@ static bool transport_enabled(dks_sec2_transport_t t)
 
 static void close_protocomm_locked(dks_sec2_transport_t t)
 {
+    if (s_req_busy[t]) {
+        /* Never free a session while protocomm_req_handle() is using it. */
+        s_close_deferred[t] = true;
+        return;
+    }
     if (s_pc[t] && s_has_open_sid[t]) {
         (void)protocomm_close_session(s_pc[t], s_open_sid[t]);
         s_has_open_sid[t] = false;
@@ -64,18 +73,14 @@ static void sync_params_locked(dks_sec2_transport_t t)
     if (cred && cred->source != DKS_SEC2_CRED_NONE) {
         memcpy(s_param_salt[t], cred->salt, DKS_SEC2_SALT_LEN);
         memcpy(s_param_verifier[t], cred->verifier, DKS_SEC2_VERIFIER_LEN);
-        s_sec2_params[t].salt = (const char *)s_param_salt[t];
-        s_sec2_params[t].salt_len = DKS_SEC2_SALT_LEN;
-        s_sec2_params[t].verifier = (const char *)s_param_verifier[t];
-        s_sec2_params[t].verifier_len = DKS_SEC2_VERIFIER_LEN;
     } else {
         memset(s_param_salt[t], 0, DKS_SEC2_SALT_LEN);
         memset(s_param_verifier[t], 0, DKS_SEC2_VERIFIER_LEN);
-        s_sec2_params[t].salt = (const char *)s_param_salt[t];
-        s_sec2_params[t].salt_len = DKS_SEC2_SALT_LEN;
-        s_sec2_params[t].verifier = (const char *)s_param_verifier[t];
-        s_sec2_params[t].verifier_len = DKS_SEC2_VERIFIER_LEN;
     }
+    s_sec2_params[t].salt = (const char *)s_param_salt[t];
+    s_sec2_params[t].salt_len = DKS_SEC2_SALT_LEN;
+    s_sec2_params[t].verifier = (const char *)s_param_verifier[t];
+    s_sec2_params[t].verifier_len = DKS_SEC2_VERIFIER_LEN;
 }
 
 static esp_err_t dks_prov_ep_handler(
@@ -252,30 +257,6 @@ bool sec2_mgr_is_session_active(dks_sec2_transport_t transport)
     return (st == DKS_SEC2_STATE_HANDSHAKING || st == DKS_SEC2_STATE_AUTHENTICATED);
 }
 
-bool sec2_mgr_is_locked_out(dks_sec2_transport_t transport)
-{
-    if (!s_mutex || (unsigned)transport >= DKS_SEC2_TRANSPORT_COUNT) {
-        return false;
-    }
-    uint64_t now_s = get_uptime_s();
-    xSemaphoreTake(s_mutex, portMAX_DELAY);
-    bool locked = (now_s < s_mgr.instances[transport].blocked_until_s);
-    xSemaphoreGive(s_mutex);
-    return locked;
-}
-
-uint32_t sec2_mgr_lockout_remaining_s(dks_sec2_transport_t transport)
-{
-    if (!s_mutex || (unsigned)transport >= DKS_SEC2_TRANSPORT_COUNT) {
-        return 0U;
-    }
-    uint64_t now_s = get_uptime_s();
-    xSemaphoreTake(s_mutex, portMAX_DELAY);
-    uint64_t until = s_mgr.instances[transport].blocked_until_s;
-    xSemaphoreGive(s_mutex);
-    return (now_s < until) ? (uint32_t)(until - now_s) : 0U;
-}
-
 uint32_t sec2_mgr_get_session_cookie(dks_sec2_transport_t transport)
 {
     if (!s_mutex || (unsigned)transport >= DKS_SEC2_TRANSPORT_COUNT) {
@@ -295,6 +276,16 @@ void sec2_mgr_close_transport_session(dks_sec2_transport_t transport)
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     close_protocomm_locked(transport);
     dks_sec2_close_session(&s_mgr, transport);
+    xSemaphoreGive(s_mutex);
+}
+
+void sec2_mgr_request_logout(dks_sec2_transport_t transport)
+{
+    if (!s_mutex || (unsigned)transport >= DKS_SEC2_TRANSPORT_COUNT) {
+        return;
+    }
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    s_logout_req[transport] = true;
     xSemaphoreGive(s_mutex);
 }
 
@@ -325,6 +316,13 @@ void sec2_mgr_handle_request(
     }
 
     xSemaphoreTake(s_mutex, portMAX_DELAY);
+
+    if (s_req_busy[transport]) {
+        out_reply->http_status = 409;
+        out_reply->error_code = "busy";
+        xSemaphoreGive(s_mutex);
+        return;
+    }
 
     uint32_t expired_mask = dks_sec2_tick(&s_mgr, now_s);
     for (int i = 0; i < DKS_SEC2_TRANSPORT_COUNT; i++) {
@@ -389,14 +387,36 @@ void sec2_mgr_handle_request(
                               : SEC2_SESSION_EP_NAME;
     uint8_t *resp_buf = NULL;
     ssize_t resp_len = 0;
+    protocomm_t *pc = s_pc[transport];
+    const uint32_t sid = s_open_sid[transport];
+    s_req_busy[transport] = true;
+    s_logout_req[transport] = false;
+    xSemaphoreGive(s_mutex);
+
     esp_err_t req_err = protocomm_req_handle(
-        s_pc[transport],
+        pc,
         ep_name,
-        s_open_sid[transport],
+        sid,
         inbuf,
         (ssize_t)inlen,
         &resp_buf,
         &resp_len);
+
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    s_req_busy[transport] = false;
+    if (s_close_deferred[transport]) {
+        /* Session was closed/expired while the request ran: discard the reply. */
+        s_close_deferred[transport] = false;
+        s_logout_req[transport] = false;
+        close_protocomm_locked(transport);
+        dks_sec2_close_session(&s_mgr, transport);
+        free(resp_buf);
+        out_reply->http_status = 401;
+        out_reply->error_code = "sec2_session_expired";
+        out_reply->cookie_op = DKS_SEC2_COOKIE_CLEAR;
+        xSemaphoreGive(s_mutex);
+        return;
+    }
 
     if (msg_type == DKS_SEC2_MSG_CMD0) {
         if (req_err != ESP_OK || !resp_buf || resp_len <= 0) {
@@ -442,6 +462,13 @@ void sec2_mgr_handle_request(
             out_reply->http_status = 200;
             out_reply->outbuf = resp_buf;
             out_reply->outlen = (size_t)resp_len;
+            if (s_logout_req[transport]) {
+                /* {"op":"logout"}: deliver this reply, then end the session and clear the cookie. */
+                s_logout_req[transport] = false;
+                close_protocomm_locked(transport);
+                dks_sec2_close_session(&s_mgr, transport);
+                out_reply->cookie_op = DKS_SEC2_COOKIE_CLEAR;
+            }
         }
     }
 

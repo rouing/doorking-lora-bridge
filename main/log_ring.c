@@ -120,47 +120,6 @@ esp_err_t log_ring_init(void)
     return ESP_OK;
 }
 
-size_t log_ring_read(char *out, size_t max_len)
-{
-    if (!out || max_len == 0) {
-        return 0;
-    }
-    if (!s_buf || !s_mutex) {
-        out[0] = '\0';
-        return 0;
-    }
-
-    size_t copied = 0;
-    if (xSemaphoreTake(s_mutex, portMAX_DELAY) == pdTRUE) {
-        if (s_ring.len > 0 && max_len > 1) {
-            size_t max_bytes = max_len - 1;
-            size_t oldest = (s_ring.head >= s_ring.len)
-                                ? (s_ring.head - s_ring.len)
-                                : (s_ring.cap - (s_ring.len - s_ring.head));
-            size_t skip = (s_ring.len > max_bytes) ? (s_ring.len - max_bytes) : 0;
-            size_t to_copy = s_ring.len - skip;
-            size_t start = (oldest + skip) % s_ring.cap;
-
-            size_t first = s_ring.cap - start;
-            if (first > to_copy) {
-                first = to_copy;
-            }
-            memcpy(out, s_ring.buf + start, first);
-
-            size_t second = to_copy - first;
-            if (second > 0) {
-                memcpy(out + first, s_ring.buf, second);
-            }
-            copied = to_copy;
-        }
-        out[copied] = '\0';
-        xSemaphoreGive(s_mutex);
-    } else {
-        out[0] = '\0';
-    }
-    return copied;
-}
-
 size_t log_ring_read_since(uint32_t since, char *out, size_t max_bytes, uint32_t *out_next, bool *out_lost)
 {
     if (!out) {
@@ -199,17 +158,6 @@ size_t log_ring_read_since(uint32_t since, char *out, size_t max_bytes, uint32_t
     return copied;
 }
 
-void log_ring_clear(void)
-{
-    if (!s_buf || !s_mutex) {
-        return;
-    }
-    if (xSemaphoreTake(s_mutex, portMAX_DELAY) == pdTRUE) {
-        dks_log_ring_init(&s_ring, s_buf, LOG_RING_SIZE);
-        xSemaphoreGive(s_mutex);
-    }
-}
-
 uint32_t log_ring_get_dropped_count(void)
 {
     portENTER_CRITICAL(&s_drop_lock);
@@ -223,14 +171,6 @@ void log_ring_set_uart_enabled(bool enabled)
     portENTER_CRITICAL(&s_drop_lock);
     s_uart_enabled = enabled;
     portEXIT_CRITICAL(&s_drop_lock);
-}
-
-bool log_ring_get_uart_enabled(void)
-{
-    portENTER_CRITICAL(&s_drop_lock);
-    bool enabled = s_uart_enabled;
-    portEXIT_CRITICAL(&s_drop_lock);
-    return enabled;
 }
 
 uint32_t log_ring_set_dialog_active(bool active)

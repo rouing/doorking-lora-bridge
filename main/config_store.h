@@ -40,9 +40,7 @@ void config_store_defaults(bridge_config_t *cfg);
 bool config_store_is_host_allowed(const char *server_url);
 bool config_store_validate(const bridge_config_t *cfg);
 esp_err_t config_store_load(void);
-esp_err_t config_store_save(const bridge_config_t *cfg);
 esp_err_t config_store_update(config_store_mutator_t fn, void *ctx);
-esp_err_t config_store_set_linked(bool linked);
 esp_err_t config_store_set_local_user(const char *username,
                                       const uint8_t salt[16],
                                       const uint8_t verifier[384],
@@ -61,11 +59,8 @@ esp_err_t config_store_set_clk_floor(int64_t epoch_s);
 
 /* 300 s auto-revert trial for remote config_set (RC-7, UD-F5) */
 esp_err_t config_store_begin_trial(const bridge_config_t *new_cfg);
-bool config_store_is_trial_active(void);
-bool config_store_should_revert_trial(void);
 esp_err_t config_store_commit_trial(void);
 void config_store_poll_commit_retry(void);
-esp_err_t config_store_revert_trial(void);
 esp_err_t config_store_revert_trial_if_due(int64_t uptime_s, bool *out_reverted);
 const char *config_store_get_last_change_str(void);
 

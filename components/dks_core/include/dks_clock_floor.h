@@ -24,6 +24,7 @@ typedef struct {
     int64_t new_clock_s;
     bool write_floor;
     int64_t new_floor_s;
+    bool at_limit;
 } dks_clock_action_t;
 
 int64_t dks_clock_at_boot(int64_t build_epoch, int64_t saved_floor);

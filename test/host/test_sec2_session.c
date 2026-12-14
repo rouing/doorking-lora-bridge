@@ -347,21 +347,6 @@ static void test_sec2_backoff_and_lockout_per_transport(void)
     TEST_ASSERT_EQUAL_UINT32(0U, mgr.instances[DKS_SEC2_TRANSPORT_LAN].fail_count);
 }
 
-static void test_sec2_linked_transition_and_claim_zeroize(void)
-{
-    bool linked = false;
-    dks_sec2_link_transition_t t1 = dks_sec2_on_local_user_persisted(&linked);
-    TEST_ASSERT_TRUE(linked);
-    TEST_ASSERT_TRUE(t1.transitioned_to_linked);
-    TEST_ASSERT_TRUE(t1.should_zeroize_claim_code);
-
-    /* Subsequent local_user_set when already linked */
-    dks_sec2_link_transition_t t2 = dks_sec2_on_local_user_persisted(&linked);
-    TEST_ASSERT_TRUE(linked);
-    TEST_ASSERT_FALSE(t2.transitioned_to_linked);
-    TEST_ASSERT_FALSE(t2.should_zeroize_claim_code);
-}
-
 static void test_sec2_grant_revocation_and_cross_transport_single_use(void)
 {
     dks_sec2_mgr_t mgr;
@@ -413,6 +398,61 @@ static void test_sec2_grant_revocation_and_cross_transport_single_use(void)
     TEST_ASSERT_EQUAL_INT(DKS_SEC2_STATE_NONE, mgr.instances[DKS_SEC2_TRANSPORT_BLE].state);
 }
 
+static void test_sec2_verifier_rejects_ge_n(void)
+{
+    uint8_t ver[DKS_SEC2_VERIFIER_LEN];
+    /* RFC 5054 3072-bit N itself, N+1.. (all 0xFF) rejected; N-1 accepted. */
+    TEST_ASSERT_FALSE(dks_sec2_decode_verifier_b64(
+        "///////////JD9qiIWjCNMTGYouA3BzRKQJOCIpnzHQCC76mOxObIlFKCHmONATd75UZs806QxswKwpt8l8UN0/hNW1tUcJF5IW1dmJefsb0TELppjftawv/XLb0Brft7jhr+1qJn6WunyQRfEsf5kkoZlHs5Fs9wgB8uKFjvwWY2kg2HFXTmmkWP6j9JM9fg2VdI9yjrZYcYvNWIIVSu57VKQdwlpZtZww1Tkq8mATxdGwIyhghfDKQXkYuNs474553LBgOhgObJ4Oi7Aeij7XFXfBvTFLJ3ivL9pVYFxg5lUl86pVq5RXSJhiY+gUQFXKOWoqqxC2tMxcNBFB6M6hVIavfHLpk7PuFBFjb7wqK6nFXXQYMfbOXD4Wm4eTHq/WujNsJM9cejJTgSiVhnc7j0iYa0u5r8S/6BtmKCGTYdgJzPshqZFIfKxgXeyAMu+EXV3phXWx3CYjAutlG4gjiT6B05asxQ9tb/OD9EI5LgtEgqTrSyv//////////", ver));
+    TEST_ASSERT_FALSE(dks_sec2_decode_verifier_b64(
+        "////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////", ver));
+    TEST_ASSERT_TRUE(dks_sec2_decode_verifier_b64(
+        "///////////JD9qiIWjCNMTGYouA3BzRKQJOCIpnzHQCC76mOxObIlFKCHmONATd75UZs806QxswKwpt8l8UN0/hNW1tUcJF5IW1dmJefsb0TELppjftawv/XLb0Brft7jhr+1qJn6WunyQRfEsf5kkoZlHs5Fs9wgB8uKFjvwWY2kg2HFXTmmkWP6j9JM9fg2VdI9yjrZYcYvNWIIVSu57VKQdwlpZtZww1Tkq8mATxdGwIyhghfDKQXkYuNs474553LBgOhgObJ4Oi7Aeij7XFXfBvTFLJ3ivL9pVYFxg5lUl86pVq5RXSJhiY+gUQFXKOWoqqxC2tMxcNBFB6M6hVIavfHLpk7PuFBFjb7wqK6nFXXQYMfbOXD4Wm4eTHq/WujNsJM9cejJTgSiVhnc7j0iYa0u5r8S/6BtmKCGTYdgJzPshqZFIfKxgXeyAMu+EXV3phXWx3CYjAutlG4gjiT6B05asxQ9tb/OD9EI5LgtEgqTrSyv/////////+", ver));
+}
+
+static void test_sec2_classify_session_msg(void)
+{
+    dks_sec2_msg_type_t t = DKS_SEC2_MSG_APP_CMD;
+
+    /* SessionData{ sec_ver(2)=2 varint; sec2(12)= Sec2Payload{ msg(1)=0, sc0(20)={} } } */
+    const uint8_t cmd0[] = {0x10, 0x02, 0x62, 0x05, 0x08, 0x00, 0xA2, 0x01, 0x00};
+    /* msg(1)=2, sc1(22)={} */
+    const uint8_t cmd1[] = {0x62, 0x05, 0x08, 0x02, 0xB2, 0x01, 0x00};
+    TEST_ASSERT_TRUE(dks_sec2_classify_session_msg(cmd0, sizeof(cmd0), &t));
+    TEST_ASSERT_EQUAL_INT(DKS_SEC2_MSG_CMD0, t);
+    TEST_ASSERT_TRUE(dks_sec2_classify_session_msg(cmd1, sizeof(cmd1), &t));
+    TEST_ASSERT_EQUAL_INT(DKS_SEC2_MSG_CMD1, t);
+
+    /* Unknown fields of wire types 1 (fixed64) and 5 (fixed32) are skipped, before and inside sec2. */
+    const uint8_t skip[] = {
+        0x09, 1, 2, 3, 4, 5, 6, 7, 8,       /* field 1, wt 1 */
+        0x15, 1, 2, 3, 4,                   /* field 2, wt 5 */
+        0x62, 0x0E,                         /* sec2, 14 bytes */
+        0x11, 1, 2, 3, 4, 5, 6, 7, 8,       /* field 2, wt 1 */
+        0x08, 0x00,                         /* msg = 0 */
+        0xA2, 0x01, 0x00                    /* sc0 */
+    };
+    t = DKS_SEC2_MSG_APP_CMD;
+    TEST_ASSERT_TRUE(dks_sec2_classify_session_msg(skip, sizeof(skip), &t));
+    TEST_ASSERT_EQUAL_INT(DKS_SEC2_MSG_CMD0, t);
+
+    /* Mismatched msg/payload, missing sec2, groups (wt 3), truncated fixed fields, truncated length. */
+    const uint8_t mismatch[] = {0x62, 0x05, 0x08, 0x02, 0xA2, 0x01, 0x00};
+    const uint8_t no_sec2[] = {0x10, 0x02};
+    const uint8_t group[] = {0x0B};
+    const uint8_t trunc64[] = {0x09, 1, 2, 3};
+    const uint8_t trunc32[] = {0x15, 1, 2};
+    const uint8_t trunc_len[] = {0x62, 0x05, 0x08, 0x00};
+    TEST_ASSERT_FALSE(dks_sec2_classify_session_msg(mismatch, sizeof(mismatch), &t));
+    TEST_ASSERT_FALSE(dks_sec2_classify_session_msg(no_sec2, sizeof(no_sec2), &t));
+    TEST_ASSERT_FALSE(dks_sec2_classify_session_msg(group, sizeof(group), &t));
+    TEST_ASSERT_FALSE(dks_sec2_classify_session_msg(trunc64, sizeof(trunc64), &t));
+    TEST_ASSERT_FALSE(dks_sec2_classify_session_msg(trunc32, sizeof(trunc32), &t));
+    TEST_ASSERT_FALSE(dks_sec2_classify_session_msg(trunc_len, sizeof(trunc_len), &t));
+    TEST_ASSERT_FALSE(dks_sec2_classify_session_msg(NULL, 0U, &t));
+    TEST_ASSERT_FALSE(dks_sec2_classify_session_msg(cmd0, 0U, &t));
+}
+
 void register_sec2_session_tests(void)
 {
     RUN_TEST(test_sec2_base64_validation);
@@ -420,6 +460,7 @@ void register_sec2_session_tests(void)
     RUN_TEST(test_sec2_pc17_state_table_all_cells);
     RUN_TEST(test_sec2_idle_timeout_300s_and_pending_cred);
     RUN_TEST(test_sec2_backoff_and_lockout_per_transport);
-    RUN_TEST(test_sec2_linked_transition_and_claim_zeroize);
+    RUN_TEST(test_sec2_verifier_rejects_ge_n);
+    RUN_TEST(test_sec2_classify_session_msg);
     RUN_TEST(test_sec2_grant_revocation_and_cross_transport_single_use);
 }

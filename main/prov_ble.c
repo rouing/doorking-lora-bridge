@@ -179,102 +179,6 @@ static void send_sec2_channel_reply(uint8_t ch, const sec2_mgr_reply_t *rep)
     }
 }
 
-static bool ble_pb_read_varint(const uint8_t *buf, size_t len, size_t *pos, uint64_t *out)
-{
-    uint64_t v = 0;
-    unsigned shift = 0;
-    while (*pos < len && shift < 64U) {
-        uint8_t b = buf[(*pos)++];
-        v |= (uint64_t)(b & 0x7FU) << shift;
-        if ((b & 0x80U) == 0U) {
-            *out = v;
-            return true;
-        }
-        shift += 7U;
-    }
-    return false;
-}
-
-static bool ble_pb_skip(const uint8_t *buf, size_t len, size_t *pos, uint32_t wt)
-{
-    uint64_t v = 0;
-    if (wt == 0U) {
-        return ble_pb_read_varint(buf, len, pos, &v);
-    }
-    if (wt == 2U) {
-        if (!ble_pb_read_varint(buf, len, pos, &v) || v > (uint64_t)(len - *pos)) {
-            return false;
-        }
-        *pos += (size_t)v;
-        return true;
-    }
-    return false;
-}
-
-static bool ble_classify_sec2_session(const uint8_t *buf, size_t len, dks_sec2_msg_type_t *out_type)
-{
-    size_t pos = 0;
-    const uint8_t *s2 = NULL;
-    size_t s2_len = 0;
-    while (pos < len) {
-        uint64_t tag = 0;
-        if (!ble_pb_read_varint(buf, len, &pos, &tag)) {
-            return false;
-        }
-        uint32_t fn = (uint32_t)(tag >> 3);
-        uint32_t wt = (uint32_t)(tag & 0x07U);
-        if (fn == 12U && wt == 2U) {
-            uint64_t fl = 0;
-            if (!ble_pb_read_varint(buf, len, &pos, &fl) || fl > (uint64_t)(len - pos)) {
-                return false;
-            }
-            s2 = buf + pos;
-            s2_len = (size_t)fl;
-            pos += s2_len;
-        } else if (!ble_pb_skip(buf, len, &pos, wt)) {
-            return false;
-        }
-    }
-    if (!s2) {
-        return false;
-    }
-    size_t sp = 0;
-    uint64_t msg_val = 0;
-    bool has_sc0 = false;
-    bool has_sc1 = false;
-    while (sp < s2_len) {
-        uint64_t tag = 0;
-        if (!ble_pb_read_varint(s2, s2_len, &sp, &tag)) {
-            return false;
-        }
-        uint32_t fn = (uint32_t)(tag >> 3);
-        uint32_t wt = (uint32_t)(tag & 0x07U);
-        if (fn == 1U && wt == 0U) {
-            if (!ble_pb_read_varint(s2, s2_len, &sp, &msg_val)) {
-                return false;
-            }
-        } else {
-            if (fn == 20U && wt == 2U) {
-                has_sc0 = true;
-            } else if (fn == 22U && wt == 2U) {
-                has_sc1 = true;
-            }
-            if (!ble_pb_skip(s2, s2_len, &sp, wt)) {
-                return false;
-            }
-        }
-    }
-    if (msg_val == 0ULL && has_sc0) {
-        *out_type = DKS_SEC2_MSG_CMD0;
-        return true;
-    }
-    if (msg_val == 2ULL && has_sc1) {
-        *out_type = DKS_SEC2_MSG_CMD1;
-        return true;
-    }
-    return false;
-}
-
 static void process_rx_command(const char *cmd_str)
 {
     char resp[BLE_RESP_BUF_SIZE];
@@ -391,7 +295,7 @@ static int gatt_ctrl_access_cb(uint16_t conn_handle, uint16_t attr_handle,
 
         if (ch == 0x01U) {
             dks_sec2_msg_type_t mtype = DKS_SEC2_MSG_CMD0;
-            if (!ble_classify_sec2_session(s_ble_sec2_rx_buf, payload_len, &mtype)) {
+            if (!dks_sec2_classify_session_msg(s_ble_sec2_rx_buf, payload_len, &mtype)) {
                 sec2_mgr_reply_t err_rep = { .http_status = 400, .error_code = "sec2_invalid_payload" };
                 send_sec2_channel_reply(0x01U, &err_rep);
                 return 0;

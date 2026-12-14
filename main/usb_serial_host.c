@@ -447,25 +447,6 @@ StreamBufferHandle_t usb_serial_host_get_rx_stream(void)
     return s_rx_stream;
 }
 
-size_t usb_serial_host_read(uint8_t *buf, size_t max_len, uint32_t timeout_ms)
-{
-    if (!buf || max_len == 0 || !s_rx_stream) {
-        return 0;
-    }
-    return xStreamBufferReceive(s_rx_stream, buf, max_len, pdMS_TO_TICKS(timeout_ms));
-}
-
-void usb_serial_host_flush_rx(void)
-{
-    if (!s_rx_stream) {
-        return;
-    }
-    uint8_t drain[128];
-    while (xStreamBufferReceive(s_rx_stream, drain, sizeof(drain), 0) > 0) {
-        /* discard */
-    }
-}
-
 size_t usb_serial_host_rct_read(uint32_t token, uint8_t *out, size_t max_len, uint32_t timeout_ms)
 {
     if (!out || max_len == 0 || !s_rct_stream || token == 0) {

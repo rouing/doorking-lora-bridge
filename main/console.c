@@ -83,9 +83,6 @@ static login_evt_t s_login_event = LOGIN_EVT_NONE;
 static dks_console_auth_challenge_t s_ws_rx_challenge;
 static dks_console_auth_result_t s_ws_rx_result;
 static dks_console_gate_assign_result_t s_ws_rx_assign_result;
-static dks_console_auth_challenge_t s_rx_challenge;
-static dks_console_auth_result_t s_rx_result;
-static dks_console_gate_assign_result_t s_rx_assign_result;
 static dks_console_auth_challenge_t s_console_challenge;
 static dks_console_auth_result_t s_console_result;
 static dks_console_gate_assign_result_t s_console_assign_result;
@@ -455,6 +452,8 @@ static void print_restart_refusal(dks_restart_action_t act)
 {
     if (act == DKS_RESTART_REFUSE_SESSION_OPEN) {
         write_str("error: session_open: A board session is open; try again when it ends.\r\n");
+    } else if (dks_restart_gate_is_pending()) {
+        write_str("error: restart_pending: A restart is already scheduled; wait for it to finish.\r\n");
     } else {
         write_str("error: busy: A radio command is running; try again in a few seconds.\r\n");
     }
@@ -471,8 +470,13 @@ static void apply_config_update_with_restart(config_store_mutator_t mut,
         return;
     }
 
-    if (config_store_update(mut, ctx) != ESP_OK) {
+    esp_err_t upd = config_store_update(mut, ctx);
+    if (upd != ESP_OK) {
         dks_restart_gate_release();
+        if (upd == ESP_ERR_INVALID_STATE) {
+            write_str("error: busy: A server/network trial is in progress; try again when it ends.\r\n");
+            return;
+        }
         snprintf(s_out_buf, sizeof(s_out_buf), "error: %s: %s\r\n", err_code, err_msg);
         write_str(s_out_buf);
         return;
@@ -561,6 +565,22 @@ static void cmd_setup_wifi(void)
     chosen_ssid[0] = '\0';
     chosen_pass[0] = '\0';
 
+    {
+        wifi_status_t cur_wifi;
+        wifi_mgr_get_status(&cur_wifi);
+        eth_status_t cur_eth;
+        eth_mgr_get_status(&cur_eth);
+        if (cur_wifi.connected && !cur_eth.has_ip && ws_bridge_is_session_active()) {
+            write_str("A board session is open over Wi-Fi; scanning/joining will drop it.\r\n"
+                      "Continue? [y/N]: ");
+            if (!read_prompt_line(s_prompt_buf, sizeof(s_prompt_buf), CONSOLE_PROMPT_MS, true, false) ||
+                (s_prompt_buf[0] != 'y' && s_prompt_buf[0] != 'Y')) {
+                write_str("Cancelled.\r\n");
+                goto done;
+            }
+        }
+    }
+
     write_str("Scanning Wi-Fi networks (2.4/5 GHz)...\r\n");
     static wifi_ap_record_t records[20];
     uint16_t found = 0;
@@ -572,10 +592,12 @@ static void cmd_setup_wifi(void)
         write_str("No networks found.\r\n");
     } else {
         for (uint16_t i = 0; i < found; i++) {
+            char list_ssid[33];
+            (void)dks_display_sanitize((const char *)records[i].ssid, list_ssid, sizeof(list_ssid));
             snprintf(s_out_buf, sizeof(s_out_buf),
                      "  %2u) %-32s  %4d dBm  ch=%u\r\n",
                      (unsigned)(i + 1U),
-                     (const char *)records[i].ssid,
+                     list_ssid,
                      (int)records[i].rssi,
                      (unsigned)records[i].primary);
             write_str(s_out_buf);
@@ -618,7 +640,9 @@ static void cmd_setup_wifi(void)
         goto done;
     }
 
-    snprintf(s_out_buf, sizeof(s_out_buf), "Testing connection to '%s' (up to 20s)...\r\n", chosen_ssid);
+    char safe_ssid[33];
+    (void)dks_display_sanitize(chosen_ssid, safe_ssid, sizeof(safe_ssid));
+    snprintf(s_out_buf, sizeof(s_out_buf), "Testing connection to '%s' (up to 20s)...\r\n", safe_ssid);
     write_str(s_out_buf);
 
     const char *reason = NULL;
@@ -652,10 +676,11 @@ static void cmd_setup_wifi(void)
             goto done;
         }
         wifi_save_ctx_t wctx = { .ssid = chosen_ssid, .pass = chosen_pass };
-        if (config_store_update(mut_wifi_save, &wctx) == ESP_OK) {
+        esp_err_t save_err = config_store_update(mut_wifi_save, &wctx);
+        if (save_err == ESP_OK) {
             snprintf(s_out_buf, sizeof(s_out_buf),
                      "Saved WiFi \"%s\". Restarting in 2 s.\r\n",
-                     chosen_ssid);
+                     safe_ssid);
             write_str(s_out_buf);
             (void)dks_restart_gate_commit_ms(DKS_RESTART_REASON_CONSOLE_CMD, 2000);
         } else {
@@ -666,7 +691,11 @@ static void cmd_setup_wifi(void)
                 wifi_mgr_restore_from_config(&prev_cfg);
                 mbedtls_platform_zeroize(&prev_cfg, sizeof(prev_cfg));
             }
-            write_str("error: config_save_failed: Failed to save Wi-Fi credentials.\r\n");
+            if (save_err == ESP_ERR_INVALID_STATE) {
+                write_str("error: busy: A server/network trial is in progress; try again when it ends.\r\n");
+            } else {
+                write_str("error: config_save_failed: Failed to save Wi-Fi credentials.\r\n");
+            }
         }
     } else {
         if (join_ok) {
@@ -746,16 +775,40 @@ static const char *rct_err_sentence(dks_rct_err_t err)
     }
 }
 
+/* Print a radio reply line by line; control bytes (incl. ESC/C1) are stripped per line. */
+static void write_sanitized_reply(const char *reply)
+{
+    char seg[96];
+    const char *p = reply;
+    while (*p != '\0') {
+        size_t n = 0U;
+        while (p[n] != '\0' && p[n] != '\n' && n < sizeof(seg) - 1U) {
+            n++;
+        }
+        char raw[sizeof(seg)];
+        memcpy(raw, p, n);
+        raw[n] = '\0';
+        (void)dks_display_sanitize(raw, seg, sizeof(seg));
+        write_str(seg);
+        p += n;
+        if (*p == '\n') {
+            write_str("\r\n");
+            p++;
+        }
+    }
+    write_str("\r\n");
+}
+
 static void print_rct_results(const dks_at_txn_result_t *res)
 {
     for (size_t i = 0; i < res->results_count; i++) {
         snprintf(s_out_buf, sizeof(s_out_buf),
-                 "[%s] %s%s\r\n%s\r\n",
+                 "[%s] %s%s\r\n",
                  res->results[i].cmd,
                  res->results[i].ok ? "OK" : "ERR",
-                 res->results[i].truncated ? " (truncated)" : "",
-                 res->results[i].reply);
+                 res->results[i].truncated ? " (truncated)" : "");
         write_str(s_out_buf);
+        write_sanitized_reply(res->results[i].reply);
     }
 }
 
@@ -838,7 +891,6 @@ void console_on_ws_console_auth_message(const char *msg_type, const char *json_s
         s_login_expect == LOGIN_EXPECT_CHALLENGE) {
         if (dks_proto_parse_console_auth_challenge(json_str, &s_ws_rx_challenge) &&
             s_ws_rx_challenge.id == s_login_active_id) {
-            s_rx_challenge = s_ws_rx_challenge;
             s_login_event = LOGIN_EVT_CHALLENGE;
             xSemaphoreGive(s_login_sem);
         }
@@ -846,7 +898,6 @@ void console_on_ws_console_auth_message(const char *msg_type, const char *json_s
                s_login_expect == LOGIN_EXPECT_RESULT) {
         if (dks_proto_parse_console_auth_result(json_str, &s_ws_rx_result) &&
             s_ws_rx_result.id == s_login_active_id) {
-            s_rx_result = s_ws_rx_result;
             s_login_event = LOGIN_EVT_RESULT;
             xSemaphoreGive(s_login_sem);
         }
@@ -854,7 +905,6 @@ void console_on_ws_console_auth_message(const char *msg_type, const char *json_s
                s_login_expect == LOGIN_EXPECT_ASSIGN_RESULT) {
         if (dks_proto_parse_console_gate_assign_result(json_str, &s_ws_rx_assign_result) &&
             s_ws_rx_assign_result.id == s_login_active_id) {
-            s_rx_assign_result = s_ws_rx_assign_result;
             s_login_event = LOGIN_EVT_ASSIGN_RESULT;
             xSemaphoreGive(s_login_sem);
         }
@@ -884,13 +934,13 @@ static bool take_login_event_locked(login_expect_t next_expect, login_evt_t *out
     login_evt_t evt = s_login_event;
     s_login_event = LOGIN_EVT_NONE;
     if (evt == LOGIN_EVT_CHALLENGE) {
-        s_console_challenge = s_rx_challenge;
+        s_console_challenge = s_ws_rx_challenge;
         s_login_expect = next_expect;
     } else if (evt == LOGIN_EVT_RESULT) {
-        s_console_result = s_rx_result;
+        s_console_result = s_ws_rx_result;
         s_login_expect = next_expect;
     } else if (evt == LOGIN_EVT_ASSIGN_RESULT) {
-        s_console_assign_result = s_rx_assign_result;
+        s_console_assign_result = s_ws_rx_assign_result;
         s_login_expect = next_expect;
     } else {
         s_login_expect = LOGIN_EXPECT_NONE;
@@ -907,6 +957,8 @@ static login_wait_status_t wait_login_event(
 {
     int64_t deadline_us = esp_timer_get_time() + ((int64_t)timeout_s * 1000000LL);
     *out_evt = LOGIN_EVT_NONE;
+    dks_menu_parser_t parser;
+    dks_menu_parser_init(&parser);
 
     while (true) {
         (void)esp_task_wdt_reset();
@@ -926,10 +978,12 @@ static login_wait_status_t wait_login_event(
 
         uint8_t ch = 0U;
         int n = uart_read_bytes(CONSOLE_UART, &ch, 1, pdMS_TO_TICKS(50));
-        if (n > 0) {
-            if (ch == 0x03U || ch == 0x1BU || ch == (uint8_t)'q' || ch == (uint8_t)'Q') {
-                return LOGIN_WAIT_CANCELLED;
-            }
+        uint64_t now_ms = (uint64_t)(esp_timer_get_time() / 1000LL);
+        dks_menu_key_t key = (n > 0)
+            ? dks_menu_parser_feed(&parser, ch, now_ms)
+            : dks_menu_parser_tick(&parser, now_ms);
+        if (key == DKS_MENU_KEY_CANCEL) {
+            return LOGIN_WAIT_CANCELLED;
         }
 
         if (take_login_event_locked(next_expect, out_evt)) {

@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
-bool dks_json_check_depth(const char *json, size_t max_depth)
+bool dks_json_check_depth_len(const char *json, size_t len, size_t max_depth)
 {
     if (!json || max_depth == 0U) {
         return false;
@@ -13,8 +13,11 @@ bool dks_json_check_depth(const char *json, size_t max_depth)
     bool in_string = false;
     bool escaped = false;
 
-    for (const char *p = json; *p != '\0'; p++) {
-        char c = *p;
+    for (size_t i = 0U; i < len; i++) {
+        char c = json[i];
+        if (c == '\0') {
+            return false;
+        }
         if (in_string) {
             if (escaped) {
                 escaped = false;
@@ -40,6 +43,36 @@ bool dks_json_check_depth(const char *json, size_t max_depth)
     }
 
     return true;
+}
+
+bool dks_json_check_depth(const char *json, size_t max_depth)
+{
+    if (!json) {
+        return false;
+    }
+    return dks_json_check_depth_len(json, strlen(json), max_depth);
+}
+
+size_t dks_display_sanitize(const char *src, char *dst, size_t dst_cap)
+{
+    if (!dst || dst_cap == 0U) {
+        return 0U;
+    }
+    if (!src) {
+        dst[0] = '\0';
+        return 0U;
+    }
+    size_t out_len = 0U;
+    for (const unsigned char *p = (const unsigned char *)src;
+         *p != '\0' && out_len + 1U < dst_cap;
+         p++) {
+        if (*p < 0x20U || *p == 0x7FU || (*p >= 0x80U && *p <= 0x9FU)) {
+            continue;
+        }
+        dst[out_len++] = (char)*p;
+    }
+    dst[out_len] = '\0';
+    return out_len;
 }
 
 bool dks_proto_parse_u32(const cJSON *item, uint32_t *out)
@@ -269,16 +302,7 @@ static bool copy_json_display_str(
     if (!cJSON_IsString(item) || !item->valuestring || dst_cap == 0U) {
         return false;
     }
-    size_t out_len = 0U;
-    for (const unsigned char *p = (const unsigned char *)item->valuestring;
-         *p != '\0' && out_len + 1U < dst_cap;
-         p++) {
-        if (*p < 0x20U || *p == 0x7FU) {
-            continue;
-        }
-        dst[out_len++] = (char)*p;
-    }
-    dst[out_len] = '\0';
+    size_t out_len = dks_display_sanitize(item->valuestring, dst, dst_cap);
     if (!allow_empty && out_len == 0U) {
         return false;
     }

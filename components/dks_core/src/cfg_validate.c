@@ -55,7 +55,7 @@ bool dks_ipv4_parse(const char *str, uint8_t out[4])
     return true;
 }
 
-static bool is_valid_hostname(const char *hostname)
+bool dks_hostname_valid(const char *hostname)
 {
     if (!hostname || hostname[0] == '\0') {
         return false;
@@ -64,13 +64,12 @@ static bool is_valid_hostname(const char *hostname)
     if (len > 32U) {
         return false;
     }
-    if (hostname[0] == '-' || hostname[len - 1] == '-') {
+    if (hostname[0] == '-' || hostname[len - 1U] == '-') {
         return false;
     }
     for (size_t i = 0; i < len; i++) {
         unsigned char c = (unsigned char)hostname[i];
         bool ok = (c >= 'a' && c <= 'z') ||
-                  (c >= 'A' && c <= 'Z') ||
                   (c >= '0' && c <= '9') ||
                   (c == '-');
         if (!ok) {
@@ -85,7 +84,7 @@ bool dks_cfg_validate(const dks_cfg_fields_t *cfg)
     if (!cfg) {
         return false;
     }
-    if (!is_valid_hostname(cfg->hostname)) {
+    if (!dks_hostname_valid(cfg->hostname)) {
         return false;
     }
 

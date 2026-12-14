@@ -296,6 +296,25 @@ static void test_proto_ota_features_and_messages(void)
     cJSON_Delete(res_err);
 }
 
+static void test_display_sanitize_strips_control_bytes(void)
+{
+    char out[32];
+    /* C0 (0x01, \n), DEL (0x7F), 8-bit C1 (0x80, 0x9F) stripped; 0xA0 and 0xC3 0xA9 (UTF-8 e-acute) kept. */
+    const char *in = "A\x01" "B\n" "C\x7F" "D\x80" "E\x9F" "F\xA0" "\xC3\xA9";
+    size_t n = dks_display_sanitize(in, out, sizeof(out));
+    TEST_ASSERT_EQUAL_STRING("ABCDEF\xA0\xC3\xA9", out);
+    TEST_ASSERT_EQUAL_UINT32(strlen(out), (uint32_t)n);
+
+    /* Truncates to dst_cap - 1 and always NUL terminates. */
+    char small[4];
+    TEST_ASSERT_EQUAL_UINT32(3U, (uint32_t)dks_display_sanitize("abcdef", small, sizeof(small)));
+    TEST_ASSERT_EQUAL_STRING("abc", small);
+
+    TEST_ASSERT_EQUAL_UINT32(0U, (uint32_t)dks_display_sanitize(NULL, out, sizeof(out)));
+    TEST_ASSERT_EQUAL_STRING("", out);
+    TEST_ASSERT_EQUAL_UINT32(0U, (uint32_t)dks_display_sanitize("x", out, 0U));
+}
+
 void register_proto_msg_tests(void)
 {
     RUN_TEST(test_proto_u32_session_id_and_written_wrap);
@@ -303,5 +322,6 @@ void register_proto_msg_tests(void)
     RUN_TEST(test_proto_hello_metadata_and_gpio_matrix);
     RUN_TEST(test_proto_status_fixed_baud_and_rssi);
     RUN_TEST(test_json_depth_limit);
+    RUN_TEST(test_display_sanitize_strips_control_bytes);
     RUN_TEST(test_proto_ota_features_and_messages);
 }

@@ -253,8 +253,27 @@ static void test_edge_cases_uptime_zero_saved_above_cap_limit_eq_now_int64_max(v
     TEST_ASSERT_EQUAL_INT64(now_s + DKS_CLOCK_MAX_STEP_S, act_max.new_floor_s);
 }
 
+static void test_clock_after_welcome_at_limit(void)
+{
+    int64_t now_s = 1800000000LL;
+
+    /* Cert cap == now: clock cannot advance and at_limit is reported. */
+    dks_clock_state_t st = { .saved_floor = 0LL };
+    dks_clock_action_t act = dks_clock_after_welcome(
+        &st, now_s, 5LL, now_s + 10LL * 86400LL, now_s + DKS_CLOCK_CERT_MARGIN_S);
+    TEST_ASSERT_TRUE(act.at_limit);
+    TEST_ASSERT_FALSE(act.set_clock);
+
+    /* Plenty of headroom: not at limit. */
+    dks_clock_state_t st2 = { .saved_floor = 0LL };
+    dks_clock_action_t far = dks_clock_after_welcome(
+        &st2, now_s, 5LL, now_s + 86400LL, now_s + 90LL * 86400LL);
+    TEST_ASSERT_FALSE(far.at_limit);
+}
+
 void register_clock_floor_tests(void)
 {
+    RUN_TEST(test_clock_after_welcome_at_limit);
     RUN_TEST(test_boot_max_build_and_floor);
     RUN_TEST(test_utc_to_epoch_known_dates);
     RUN_TEST(test_clock_never_moves_backwards);

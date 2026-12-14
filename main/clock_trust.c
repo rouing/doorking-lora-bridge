@@ -120,24 +120,8 @@ bool clock_trust_on_welcome(int64_t server_time_s)
             portEXIT_CRITICAL(&s_lock);
             return false;
         }
-    } else if (leaf_not_after > DKS_CLOCK_CERT_MARGIN_S &&
-               leaf_not_after > now_s &&
-               now_s >= 0 &&
-               uptime_s >= 0) {
-        int64_t cert_cap = leaf_not_after - DKS_CLOCK_CERT_MARGIN_S;
-        int64_t max_step_s = (now_s <= INT64_MAX - DKS_CLOCK_MAX_STEP_S)
-                                 ? (now_s + DKS_CLOCK_MAX_STEP_S)
-                                 : INT64_MAX;
-        int64_t limit = server_time_s;
-        if (max_step_s < limit) {
-            limit = max_step_s;
-        }
-        if (cert_cap < limit) {
-            limit = cert_cap;
-        }
-        if (now_s >= limit) {
-            synced = true;
-        }
+    } else if (act.at_limit) {
+        synced = true;
     }
 
     if (act.write_floor) {

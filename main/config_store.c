@@ -6,6 +6,7 @@
 #include "dks_cfg_validate.h"
 #include "dks_sec2_session.h"
 #include "dks_trial.h"
+#include "mbedtls/platform_util.h"
 #include "dks_url_host.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -253,6 +254,7 @@ esp_err_t config_store_load(void)
              loaded.stop_bits == 2 ? 2 : 1,
              loaded.configured ? 1 : 0,
              loaded.linked ? 1 : 0);
+    mbedtls_platform_zeroize(&loaded, sizeof(loaded));
     return ESP_OK;
 }
 
@@ -328,28 +330,6 @@ static esp_err_t save_to_nvs_locked(const bridge_config_t *cfg, bool clear_trial
     return ESP_OK;
 }
 
-esp_err_t config_store_save(const bridge_config_t *cfg)
-{
-    ensure_mutex();
-    if (!cfg) {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
-    esp_err_t err = save_to_nvs_locked(cfg, true);
-    if (err == ESP_OK) {
-        s_cfg = *cfg;
-        dks_trial_clear_local(&s_trial_state);
-        s_commit_retry_pending = false;
-    }
-    xSemaphoreGive(s_cfg_mutex);
-
-    if (err == ESP_OK) {
-        ESP_LOGI(TAG, "Config saved to NVS");
-    }
-    return err;
-}
-
 esp_err_t config_store_update(config_store_mutator_t fn, void *ctx)
 {
     if (!fn) {
@@ -358,6 +338,11 @@ esp_err_t config_store_update(config_store_mutator_t fn, void *ctx)
     ensure_mutex();
 
     xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
+    if (s_trial_state.active) {
+        /* C-1: an in-flight trial owns trial/prev_net NVS state; local edits must wait. */
+        xSemaphoreGive(s_cfg_mutex);
+        return ESP_ERR_INVALID_STATE;
+    }
     bridge_config_t next = s_cfg;
     const bool orig_linked = s_cfg.linked;
 
@@ -371,29 +356,11 @@ esp_err_t config_store_update(config_store_mutator_t fn, void *ctx)
             s_commit_retry_pending = false;
         }
     }
+    mbedtls_platform_zeroize(&next, sizeof(next));
     xSemaphoreGive(s_cfg_mutex);
 
     if (err == ESP_OK) {
         ESP_LOGI(TAG, "Config updated in NVS");
-    }
-    return err;
-}
-
-esp_err_t config_store_set_linked(bool linked)
-{
-    ensure_mutex();
-
-    xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
-    bridge_config_t next = s_cfg;
-    next.linked = linked;
-    esp_err_t err = save_to_nvs_locked(&next, false);
-    if (err == ESP_OK) {
-        s_cfg = next;
-    }
-    xSemaphoreGive(s_cfg_mutex);
-
-    if (err == ESP_OK) {
-        ESP_LOGI(TAG, "Config linked=%d saved to NVS", linked ? 1 : 0);
     }
     return err;
 }
@@ -432,8 +399,8 @@ esp_err_t config_store_set_local_user(const char *username,
 
     bool should_zeroize = false;
     if (err == ESP_OK) {
-        dks_sec2_link_transition_t tr = dks_sec2_on_local_user_persisted(&s_cfg.linked);
-        should_zeroize = tr.should_zeroize_claim_code;
+        should_zeroize = !s_cfg.linked;
+        s_cfg.linked = true;
         s_lu_valid = true;
         memcpy(s_lu_user, username, ulen + 1U);
         memcpy(s_lu_salt, salt, DKS_SEC2_SALT_LEN);
@@ -636,25 +603,6 @@ esp_err_t config_store_begin_trial(const bridge_config_t *new_cfg)
     return err;
 }
 
-bool config_store_is_trial_active(void)
-{
-    ensure_mutex();
-    xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
-    bool active = s_trial_state.active;
-    xSemaphoreGive(s_cfg_mutex);
-    return active;
-}
-
-bool config_store_should_revert_trial(void)
-{
-    ensure_mutex();
-    int64_t up_s = esp_timer_get_time() / 1000000LL;
-    xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
-    bool should = dks_trial_should_revert(&s_trial_state, up_s);
-    xSemaphoreGive(s_cfg_mutex);
-    return should;
-}
-
 esp_err_t config_store_commit_trial(void)
 {
     ensure_mutex();
@@ -760,15 +708,7 @@ static esp_err_t revert_trial_locked(void)
         ESP_LOGE(TAG, "Failed reverting trial config: %s", esp_err_to_name(err));
     }
 
-    return err;
-}
-
-esp_err_t config_store_revert_trial(void)
-{
-    ensure_mutex();
-    xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
-    esp_err_t err = revert_trial_locked();
-    xSemaphoreGive(s_cfg_mutex);
+    mbedtls_platform_zeroize(&reverted, sizeof(reverted));
     return err;
 }
 

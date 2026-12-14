@@ -60,6 +60,7 @@ dks_clock_action_t dks_clock_after_welcome(dks_clock_state_t *st,
     if (cert_cap < limit) {
         limit = cert_cap;
     }
+    act.at_limit = (now_s >= limit);
 
     int64_t effective_now = now_s;
     if (limit > now_s &&

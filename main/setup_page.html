@@ -422,7 +422,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
       if (!res.ok) {
         return res.json().catch(function () { return {}; }).then(function (j) {
           var err = new Error((j && j.error) ? String(j.error) : ("http_" + res.status));
-          err.retryAfter = (j && j.retryAfter) ? Number(j.retryAfter) : 0;
+          err.retryAfter = (j && j.retryAfter) ? Number(j.retryAfter) : (Number(res.headers.get("Retry-After")) || 0);
           throw err;
         });
       }
@@ -566,8 +566,11 @@ button:disabled{opacity:.5;cursor:not-allowed}
     });
 
     byId("logoutBtn").addEventListener("click", function () {
-      showLinkedSignedOut("");
-      setMsg("loginMsg", "Signed out.", false);
+      /* Ask the bridge to end the Security 2 session, then drop local keys either way. */
+      sendSec2Cmd({ op: "logout" }).catch(function () {}).then(function () {
+        showLinkedSignedOut("");
+        setMsg("loginMsg", "Signed out.", false);
+      });
     });
 
     byId("identBtn").addEventListener("click", function () {

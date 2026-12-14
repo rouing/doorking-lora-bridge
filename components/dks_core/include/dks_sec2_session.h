@@ -118,11 +118,6 @@ typedef struct {
     uint32_t backoff_s;
 } dks_sec2_cmd1_result_t;
 
-typedef struct {
-    bool transitioned_to_linked;
-    bool should_zeroize_claim_code;
-} dks_sec2_link_transition_t;
-
 /* Initialize manager state (both LAN and BLE transport instances). */
 void dks_sec2_mgr_init(dks_sec2_mgr_t *mgr);
 
@@ -185,8 +180,11 @@ const dks_sec2_cred_slot_t *dks_sec2_get_active_cred(
     const dks_sec2_mgr_t *mgr,
     dks_sec2_transport_t transport);
 
-/* PC-16: linked 0 -> 1 transition ONLY on persisted local_user_set. */
-dks_sec2_link_transition_t dks_sec2_on_local_user_persisted(bool *linked_flag);
+/* Classify a Protocomm Security 2 SessionData protobuf message (CMD0 vs CMD1). */
+bool dks_sec2_classify_session_msg(
+    const uint8_t *buf,
+    size_t len,
+    dks_sec2_msg_type_t *out_type);
 
 #ifdef __cplusplus
 }

@@ -40,8 +40,6 @@ bool usb_serial_host_txn_active(void);
 bool usb_serial_host_is_token_connected(uint32_t token);
 
 StreamBufferHandle_t usb_serial_host_get_rx_stream(void);
-size_t usb_serial_host_read(uint8_t *buf, size_t max_len, uint32_t timeout_ms);
-void usb_serial_host_flush_rx(void);
 
 size_t usb_serial_host_rct_read(uint32_t token, uint8_t *out, size_t max_len, uint32_t timeout_ms);
 void usb_serial_host_rct_flush(uint32_t token);

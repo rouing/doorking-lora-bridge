@@ -20,7 +20,9 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "mbedtls/platform_util.h"
 #include "restart_gate.h"
+#include "sec2_mgr.h"
 #include "usb_serial_host.h"
 #include "ws_bridge.h"
 
@@ -28,7 +30,6 @@
 #include "dks_bt_policy.h"
 #include "dks_sec2_session.h"
 #include "prov_ble.h"
-#include "sec2_mgr.h"
 #include "wifi_mgr.h"
 #endif
 
@@ -66,11 +67,14 @@ static void apply_bt_action_unlocked(const dks_bt_action_t *act, bool was_active
         return;
     }
     if (act->should_start_adv && !was_active) {
-        if (prov_ble_start() == ESP_OK) {
-            xSemaphoreTake(s_mutex, portMAX_DELAY);
-            s_ble_active = true;
-            xSemaphoreGive(s_mutex);
+        bool started = (prov_ble_start() == ESP_OK);
+        xSemaphoreTake(s_mutex, portMAX_DELAY);
+        s_ble_active = started;
+        if (!started) {
+            /* Let the policy retry advertising on its next transition. */
+            s_bt_policy.ble_active = false;
         }
+        xSemaphoreGive(s_mutex);
     } else if (act->should_stop_adv && was_active) {
         prov_ble_stop();
         xSemaphoreTake(s_mutex, portMAX_DELAY);
@@ -160,19 +164,20 @@ esp_err_t prov_mgr_init(void)
     }
 
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
-    bridge_config_t cfg;
-    config_store_get(&cfg);
+    const bool linked = config_store_is_linked();
     uint64_t now_s = (uint64_t)(esp_timer_get_time() / 1000000ULL);
     xSemaphoreTake(s_mutex, portMAX_DELAY);
-    dks_bt_policy_init(&s_bt_policy, cfg.linked, now_s);
+    dks_bt_policy_init(&s_bt_policy, linked, now_s);
     bool need_start = s_bt_policy.ble_active;
     xSemaphoreGive(s_mutex);
     if (need_start) {
-        if (prov_ble_start() == ESP_OK) {
-            xSemaphoreTake(s_mutex, portMAX_DELAY);
-            s_ble_active = true;
-            xSemaphoreGive(s_mutex);
+        bool started = (prov_ble_start() == ESP_OK);
+        xSemaphoreTake(s_mutex, portMAX_DELAY);
+        s_ble_active = started;
+        if (!started) {
+            s_bt_policy.ble_active = false;
         }
+        xSemaphoreGive(s_mutex);
     }
 #endif
 
@@ -333,7 +338,9 @@ esp_err_t prov_mgr_build_info_json(char *out, size_t out_size)
         .serial_ready = ws.serial_ready,
     };
 
-    return dks_info_format_json(&params, out, out_size) ? ESP_OK : ESP_ERR_NO_MEM;
+    esp_err_t fmt_err = dks_info_format_json(&params, out, out_size) ? ESP_OK : ESP_ERR_NO_MEM;
+    mbedtls_platform_zeroize(&cfg, sizeof(cfg));
+    return fmt_err;
 }
 
 static bool is_valid_hostname_str(const char *s)
@@ -387,11 +394,10 @@ typedef struct {
     const char *err_code;
 } prov_configure_ctx_t;
 
-static esp_err_t apply_configure_mutator(bridge_config_t *next, void *raw_ctx)
+static esp_err_t apply_configure_impl(bridge_config_t *next, const bridge_config_t *cur_p, prov_configure_ctx_t *ctx)
 {
-    prov_configure_ctx_t *ctx = (prov_configure_ctx_t *)raw_ctx;
     const cJSON *root = ctx->root;
-    const bridge_config_t cur = *next;
+    const bridge_config_t *const cur = cur_p;
 
     const cJSON *srv = cJSON_GetObjectItemCaseSensitive(root, "serverUrl");
     if (srv != NULL) {
@@ -498,15 +504,15 @@ static esp_err_t apply_configure_mutator(bridge_config_t *next, void *raw_ctx)
         return ESP_ERR_INVALID_ARG;
     }
 
-    ctx->restart_required = (cur.eth_use_static != next->eth_use_static) ||
-                            (strcmp(cur.eth_ip, next->eth_ip) != 0) ||
-                            (strcmp(cur.eth_netmask, next->eth_netmask) != 0) ||
-                            (strcmp(cur.eth_gateway, next->eth_gateway) != 0) ||
-                            (strcmp(cur.eth_dns, next->eth_dns) != 0) ||
-                            (strcmp(cur.wifi_ssid, next->wifi_ssid) != 0) ||
-                            (strcmp(cur.wifi_pass, next->wifi_pass) != 0) ||
-                            (strcmp(cur.hostname, next->hostname) != 0) ||
-                            (strcmp(cur.server_url, next->server_url) != 0);
+    ctx->restart_required = (cur->eth_use_static != next->eth_use_static) ||
+                            (strcmp(cur->eth_ip, next->eth_ip) != 0) ||
+                            (strcmp(cur->eth_netmask, next->eth_netmask) != 0) ||
+                            (strcmp(cur->eth_gateway, next->eth_gateway) != 0) ||
+                            (strcmp(cur->eth_dns, next->eth_dns) != 0) ||
+                            (strcmp(cur->wifi_ssid, next->wifi_ssid) != 0) ||
+                            (strcmp(cur->wifi_pass, next->wifi_pass) != 0) ||
+                            (strcmp(cur->hostname, next->hostname) != 0) ||
+                            (strcmp(cur->server_url, next->server_url) != 0);
 
     if (ctx->restart_required) {
         dks_restart_action_t action = dks_restart_gate_reserve(DKS_RESTART_COMMAND);
@@ -520,6 +526,14 @@ static esp_err_t apply_configure_mutator(bridge_config_t *next, void *raw_ctx)
 
     next->configured = true;
     return ESP_OK;
+}
+
+static esp_err_t apply_configure_mutator(bridge_config_t *next, void *raw_ctx)
+{
+    bridge_config_t snapshot = *next;
+    esp_err_t err = apply_configure_impl(next, &snapshot, (prov_configure_ctx_t *)raw_ctx);
+    mbedtls_platform_zeroize(&snapshot, sizeof(snapshot));
+    return err;
 }
 
 esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json,
@@ -554,9 +568,18 @@ esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json,
         return prov_mgr_build_info_json(resp_buf, resp_size);
     }
 
-    bridge_config_t cur_cfg;
-    config_store_get(&cur_cfg);
-    if (cur_cfg.linked &&
+    if (strcmp(op, "logout") == 0) {
+        cJSON_Delete(root);
+        if (carrier != PROV_CARRIER_LAN_SEC2 && carrier != PROV_CARRIER_BLE_SEC2) {
+            return write_error_json("unknown_op", resp_buf, resp_size);
+        }
+        sec2_mgr_request_logout(carrier == PROV_CARRIER_BLE_SEC2 ? DKS_SEC2_TRANSPORT_BLE
+                                                                 : DKS_SEC2_TRANSPORT_LAN);
+        int n = snprintf(resp_buf, resp_size, "{\"ok\":true,\"op\":\"logout\"}");
+        return (n > 0 && (size_t)n < resp_size) ? ESP_OK : ESP_ERR_NO_MEM;
+    }
+
+    if (config_store_is_linked() &&
         (carrier == PROV_CARRIER_LAN || carrier == PROV_CARRIER_BLE)) {
         cJSON_Delete(root);
         return write_error_json("auth_required", resp_buf, resp_size);
@@ -609,7 +632,11 @@ esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json,
             if (ctx.gate_reserved) {
                 dks_restart_gate_release();
             }
-            return write_error_json(ctx.err_code ? ctx.err_code : "save_failed", resp_buf, resp_size);
+            const char *code = ctx.err_code;
+            if (code == NULL) {
+                code = (save_err == ESP_ERR_INVALID_STATE) ? "busy" : "save_failed";
+            }
+            return write_error_json(code, resp_buf, resp_size);
         }
 
         if (ctx.restart_required) {

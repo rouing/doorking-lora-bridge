@@ -20,46 +20,6 @@ static void set_err(dks_admin_parse_err_t *err, const char *code, const char *fi
     err->index = index;
 }
 
-static bool check_json_depth_len(const char *json, size_t len, size_t max_depth)
-{
-    if (!json || max_depth == 0U) {
-        return false;
-    }
-    size_t depth = 0U;
-    bool in_string = false;
-    bool escaped = false;
-
-    for (size_t i = 0U; i < len; i++) {
-        char c = json[i];
-        if (c == '\0') {
-            return false;
-        }
-        if (in_string) {
-            if (escaped) {
-                escaped = false;
-            } else if (c == '\\') {
-                escaped = true;
-            } else if (c == '"') {
-                in_string = false;
-            }
-        } else {
-            if (c == '"') {
-                in_string = true;
-            } else if (c == '{' || c == '[') {
-                depth++;
-                if (depth > max_depth) {
-                    return false;
-                }
-            } else if (c == '}' || c == ']') {
-                if (depth > 0U) {
-                    depth--;
-                }
-            }
-        }
-    }
-    return true;
-}
-
 static bool parse_i32_pos(const cJSON *item, int32_t *out)
 {
     if (!item || !cJSON_IsNumber(item)) {
@@ -75,28 +35,6 @@ static bool parse_i32_pos(const cJSON *item, int32_t *out)
     }
     if (out) {
         *out = v;
-    }
-    return true;
-}
-
-static bool is_valid_admin_hostname(const char *s)
-{
-    if (!s || s[0] == '\0') {
-        return false;
-    }
-    size_t len = strlen(s);
-    if (len > 32U) {
-        return false;
-    }
-    if (s[0] == '-' || s[len - 1U] == '-') {
-        return false;
-    }
-    for (size_t i = 0U; i < len; i++) {
-        unsigned char c = (unsigned char)s[i];
-        bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (c == '-');
-        if (!ok) {
-            return false;
-        }
     }
     return true;
 }
@@ -123,7 +61,7 @@ static bool parse_config_set(const cJSON *root, dks_admin_req_t *out, dks_admin_
     const cJSON *hostname = cJSON_GetObjectItemCaseSensitive(root, "hostname");
     if (hostname) {
         if (!cJSON_IsString(hostname) || !hostname->valuestring ||
-            !is_valid_admin_hostname(hostname->valuestring)) {
+            !dks_hostname_valid(hostname->valuestring)) {
             set_err(err, "invalid_field", "hostname", -1);
             return false;
         }
@@ -457,7 +395,7 @@ bool dks_admin_parse_request_with_profile(
         set_err(err, "invalid_request", "", -1);
         return false;
     }
-    if (!check_json_depth_len(json, len, 16U)) {
+    if (!dks_json_check_depth_len(json, len, 16U)) {
         set_err(err, "invalid_request", "", -1);
         return false;
     }
