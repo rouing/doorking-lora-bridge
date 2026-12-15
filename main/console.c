@@ -124,9 +124,58 @@ static dks_console_gate_assign_result_t s_console_assign_result;
 static dks_menu_gate_t s_menu_gates[DKS_MENU_MAX_GATES];
 static char s_menu_render_buf[4096];
 
+/* Staged configuration state (committed atomically via "save", cancelled via "discard") */
+static bool s_staged_dirty = false;
+static bool s_staged_needs_restart = false;
+static bridge_config_t s_staged_cfg;
+#ifdef CONFIG_DKS_ENABLE_WIRELESS
+static bool s_staged_eap_dirty = false;
+static bool s_staged_eap_clear = false;
+static wifi_eap_config_t s_staged_eap_cfg;
+#endif
+
+static bool console_has_staged_changes(void)
+{
+#ifdef CONFIG_DKS_ENABLE_WIRELESS
+    return s_staged_dirty || s_staged_eap_dirty;
+#else
+    return s_staged_dirty;
+#endif
+}
+
+static void console_get_effective_cfg(bridge_config_t *out)
+{
+    if (!out) {
+        return;
+    }
+    if (s_staged_dirty) {
+        *out = s_staged_cfg;
+    } else {
+        config_store_get(out);
+    }
+}
+
+static void console_stage_begin(void)
+{
+    if (!s_staged_dirty) {
+        config_store_get(&s_staged_cfg);
+        s_staged_dirty = true;
+    }
+}
+
+static const char *console_prompt(void)
+{
+    return console_has_staged_changes() ? "dks*> " : "dks> ";
+}
+
 static void write_str(const char *s)
 {
     log_ring_write_console(s);
+}
+
+static void console_print_save_reminder(void)
+{
+    write_str("Reminder: unsaved changes — run \"save\" to commit (or \"discard\" to cancel).\r\n");
 }
 
 static void write_bytes_raw(const char *s, size_t len)
@@ -141,19 +190,8 @@ static void write_bytes_raw(const char *s, size_t len)
 
 static bool select_read_byte(int fd, uint8_t *out, uint32_t timeout_ms)
 {
-    fd_set rfds;
-    FD_ZERO(&rfds);
-    FD_SET(fd, &rfds);
-    struct timeval tv = {
-        .tv_sec = (time_t)(timeout_ms / 1000U),
-        .tv_usec = (suseconds_t)((timeout_ms % 1000U) * 1000U),
-    };
-    int sel = select(fd + 1, &rfds, NULL, NULL, &tv);
-    if (sel <= 0) {
-        return false;
-    }
-    ssize_t r = read(fd, out, 1);
-    return (r == 1);
+    (void)fd;
+    return (uart_read_bytes(CONSOLE_UART, out, 1, pdMS_TO_TICKS(timeout_ms)) == 1);
 }
 
 static ssize_t console_linenoise_read(int fd, void *buf, size_t count)
@@ -170,10 +208,12 @@ static ssize_t console_linenoise_read(int fd, void *buf, size_t count)
 
     if (s_has_peek) {
         s_has_peek = false;
-        /* Ensure >= LINENOISE_PASTE_KEY_DELAY (30 ms) so linenoiseEdit() does not treat
-         * a peeked ESC (e.g. Up-Arrow) as pasted text. */
-        (void)esp_task_wdt_reset();
-        vTaskDelay(pdMS_TO_TICKS(35));
+        /* Ensure >= LINENOISE_PASTE_KEY_DELAY (30 ms) only on ESC (e.g. Up-Arrow)
+         * so linenoiseEdit() does not treat it as pasted text. */
+        if (s_peek_ch == 0x1BU) {
+            (void)esp_task_wdt_reset();
+            vTaskDelay(pdMS_TO_TICKS(35));
+        }
         *(uint8_t *)buf = s_peek_ch;
         return 1;
     }
@@ -345,26 +385,35 @@ static void print_restart_refusal(dks_restart_action_t act)
     }
 }
 
-static void apply_config_update_with_restart(config_store_mutator_t mut,
-                                             void *ctx,
-                                             const char *err_code,
-                                             const char *err_msg)
+static bool stage_config_mutation(config_store_mutator_t mut,
+                                  void *ctx,
+                                  bool needs_restart,
+                                  const char *err_code,
+                                  const char *err_msg)
 {
-    dks_restart_action_t act = dks_restart_gate_reserve(DKS_RESTART_COMMAND);
-    if (act != DKS_RESTART_PROCEED) {
-        print_restart_refusal(act);
-        return;
+    bridge_config_t cand;
+    console_get_effective_cfg(&cand);
+    esp_err_t err = mut(&cand, ctx);
+    if (err == ESP_OK &&
+        cand.server_url[0] != '\0' &&
+        !config_store_is_host_allowed(cand.server_url)) {
+        err = ESP_ERR_INVALID_ARG;
     }
-
-    esp_err_t upd = config_store_update(mut, ctx);
-    if (upd != ESP_OK) {
-        dks_restart_gate_release();
-        print_cfg_update_err(upd, err_code, err_msg);
-        return;
+    if (err == ESP_OK && !config_store_validate(&cand)) {
+        err = ESP_ERR_INVALID_ARG;
     }
-
-    write_str("Saved. Restarting in 2 s.\r\n");
-    (void)dks_restart_gate_commit_ms(DKS_RESTART_REASON_CONSOLE_CMD, 2000);
+    if (err != ESP_OK) {
+        mbedtls_platform_zeroize(&cand, sizeof(cand));
+        print_cfg_update_err(err, err_code, err_msg);
+        return false;
+    }
+    console_stage_begin();
+    s_staged_cfg = cand;
+    if (needs_restart) {
+        s_staged_needs_restart = true;
+    }
+    mbedtls_platform_zeroize(&cand, sizeof(cand));
+    return true;
 }
 
 static void format_utc_time(int64_t epoch_s, char *buf, size_t cap)
@@ -496,6 +545,7 @@ static const char *const k_top_commands[] = {
     "wifi", "ble",
 #endif
     "server", "ota", "radio", "login", "claim-code",
+    "save", "discard",
     "logs", "diag", "restart", "reset-settings", "factory-reset",
     "id", "log", "help",
 };
@@ -663,6 +713,8 @@ static void print_help_all(void)
         "  radio           USB radio status and AT commands\r\n"
         "  login           Sign in and assign a gate\r\n"
         "  claim-code      Show device claim code\r\n"
+        "  save            Commit staged configuration changes to NVS\r\n"
+        "  discard         Discard staged configuration changes\r\n"
         "  logs            Print buffered console and system logs\r\n"
         "  diag            Heap, stack, and crash diagnostics\r\n"
         "  restart         Reboot the bridge\r\n"
@@ -801,6 +853,23 @@ static int print_help_for(const char *cmd)
             "EXAMPLES\r\n"
             "  restart\r\n"
             "  status\r\n"
+        },
+        {
+            "save",
+            "save - Commit staged configuration changes to NVS\r\n\r\n"
+            "USAGE\r\n"
+            "  save [--no-restart]\r\n\r\n"
+            "EXAMPLES\r\n"
+            "  save\r\n"
+            "  save --no-restart\r\n"
+        },
+        {
+            "discard",
+            "discard - Discard staged configuration changes and restore persisted settings\r\n\r\n"
+            "USAGE\r\n"
+            "  discard\r\n\r\n"
+            "EXAMPLES\r\n"
+            "  discard\r\n"
         },
         {
             "reset-settings",
@@ -1009,7 +1078,7 @@ static int cmd_status_fn(int argc, char **argv)
     diag_heap_info_t heap;
     diag_crash_summary_t crash;
 
-    config_store_get(&cfg);
+    console_get_effective_cfg(&cfg);
     eth_mgr_get_status(&eth);
     ws_bridge_get_status(&ws);
     usb_serial_host_get_status(&usb);
@@ -1358,7 +1427,7 @@ static void format_netif_dns(esp_netif_t *netif, esp_netif_dns_type_t type, char
 static void cmd_net_dns_show(void)
 {
     bridge_config_t cfg;
-    config_store_get(&cfg);
+    console_get_effective_cfg(&cfg);
 
     char eth_d1[16], eth_d2[16];
     format_netif_dns(eth_mgr_get_netif(), ESP_NETIF_DNS_MAIN, eth_d1, sizeof(eth_d1));
@@ -1411,7 +1480,7 @@ static void cmd_net_eth_status(void)
 {
     bridge_config_t cfg;
     eth_status_t eth;
-    config_store_get(&cfg);
+    console_get_effective_cfg(&cfg);
     eth_mgr_get_status(&eth);
     uint8_t mode = (cfg.eth_phy_mode <= 4U) ? cfg.eth_phy_mode : 0U;
     snprintf(s_out_buf, sizeof(s_out_buf),
@@ -1441,21 +1510,23 @@ static int cmd_net_eth(const char *arg)
         print_net_usage();
         return 1;
     }
-    esp_err_t upd = config_store_update(mut_eth_phy, &mode);
-    if (upd != ESP_OK) {
-        print_cfg_update_err(upd, "config_save_failed", "Failed to save Ethernet PHY mode.");
+    if (!stage_config_mutation(mut_eth_phy, &mode, false,
+                               "config_save_failed", "Failed to stage Ethernet PHY mode.")) {
         return 1;
     }
-    write_str("Saved. Applying PHY mode (link will restart)...\r\n");
+    write_str("Applying PHY mode (link will restart)...\r\n");
     esp_err_t err = eth_mgr_set_phy_mode(mode);
     if (err != ESP_OK) {
         snprintf(s_out_buf, sizeof(s_out_buf),
-                 "error: phy_apply_failed: %s (saved; applies on next boot)\r\n", esp_err_to_name(err));
+                 "error: phy_apply_failed: %s (staged; applies on next boot after save)\r\n",
+                 esp_err_to_name(err));
         write_str(s_out_buf);
+        console_print_save_reminder();
         return 1;
     }
-    snprintf(s_out_buf, sizeof(s_out_buf), "Ethernet PHY mode: %s\r\n", k_eth_phy_names[mode]);
+    snprintf(s_out_buf, sizeof(s_out_buf), "Ethernet PHY mode: %s (staged)\r\n", k_eth_phy_names[mode]);
     write_str(s_out_buf);
+    console_print_save_reminder();
     return 0;
 }
 
@@ -1486,7 +1557,7 @@ static void cmd_net_syslog_status(void)
 {
     bridge_config_t cfg;
     syslog_sink_status_t st;
-    config_store_get(&cfg);
+    console_get_effective_cfg(&cfg);
     syslog_sink_get_status(&st);
     snprintf(s_out_buf, sizeof(s_out_buf),
              "Syslog:   %s\r\n"
@@ -1503,15 +1574,15 @@ static void cmd_net_syslog_status(void)
 
 static int net_syslog_apply(const net_syslog_ctx_t *ctx)
 {
-    esp_err_t upd = config_store_update(mut_net_syslog, (void *)ctx);
-    if (upd != ESP_OK) {
-        print_cfg_update_err(upd, "invalid_syslog", "Failed to save syslog settings (host required to enable).");
+    if (!stage_config_mutation(mut_net_syslog, (void *)ctx, false,
+                               "invalid_syslog", "Failed to stage syslog settings (host required to enable).")) {
         return 1;
     }
     bridge_config_t cfg;
-    config_store_get(&cfg);
+    console_get_effective_cfg(&cfg);
     syslog_sink_configure(cfg.syslog_enabled, cfg.syslog_host, cfg.syslog_port, cfg.hostname);
     cmd_net_syslog_status();
+    console_print_save_reminder();
     return 0;
 }
 
@@ -1584,13 +1655,13 @@ static void cmd_net_wdt_status(void)
 static int net_wdt_apply(bool enabled, uint32_t timeout_s)
 {
     net_wdt_ctx_t ctx = { .enabled = enabled, .timeout_s = timeout_s };
-    esp_err_t upd = config_store_update(mut_net_wdt, &ctx);
-    if (upd != ESP_OK) {
-        print_cfg_update_err(upd, "config_save_failed", "Failed to save network watchdog settings.");
+    if (!stage_config_mutation(mut_net_wdt, &ctx, false,
+                               "config_save_failed", "Failed to stage network watchdog settings.")) {
         return 1;
     }
     net_watchdog_configure(enabled, timeout_s);
     cmd_net_wdt_status();
+    console_print_save_reminder();
     return 0;
 }
 
@@ -1601,7 +1672,7 @@ static int cmd_net_watchdog(const char *a1, const char *a2)
         return 0;
     }
     bridge_config_t cfg;
-    config_store_get(&cfg);
+    console_get_effective_cfg(&cfg);
     uint32_t cur_s = (cfg.net_wdt_timeout_s != 0U) ? cfg.net_wdt_timeout_s : NET_WDT_DEFAULT_TIMEOUT_S;
     if ((strcasecmp(a1, "enable") == 0 || strcasecmp(a1, "disable") == 0) && a2 == NULL) {
         return net_wdt_apply(strcasecmp(a1, "enable") == 0, cur_s);
@@ -1652,7 +1723,7 @@ static const char *net_test_cert_flag_str(int flags, char *buf, size_t cap)
 static int cmd_net_test(void)
 {
     bridge_config_t cfg;
-    config_store_get(&cfg);
+    console_get_effective_cfg(&cfg);
     dks_wss_url_t url;
     if (cfg.server_url[0] == '\0' || !dks_url_parse_wss(cfg.server_url, &url)) {
         write_str("error: no_server: configure a valid server first (server set wss://...)\r\n");
@@ -1807,8 +1878,12 @@ static int cmd_net_fn(int argc, char **argv)
             print_net_usage();
             return 1;
         }
-        apply_config_update_with_restart(mut_net_dhcp, NULL, "config_save_failed",
-                                         "Failed to save DHCP configuration.");
+        if (!stage_config_mutation(mut_net_dhcp, NULL, true, "config_save_failed",
+                                   "Failed to stage DHCP configuration.")) {
+            return 1;
+        }
+        write_str("Staged Ethernet mode: DHCP (restart required on save).\r\n");
+        console_print_save_reminder();
         return 0;
     }
 
@@ -1827,8 +1902,14 @@ static int cmd_net_fn(int argc, char **argv)
             return 1;
         }
         net_static_ctx_t ctx = { .ip = ip, .mask = mask, .gw = gw, .dns = dns };
-        apply_config_update_with_restart(mut_net_static, &ctx, "invalid_config",
-                                         "Invalid static IPv4 configuration.");
+        if (!stage_config_mutation(mut_net_static, &ctx, true, "invalid_config",
+                                   "Invalid static IPv4 configuration.")) {
+            return 1;
+        }
+        snprintf(s_out_buf, sizeof(s_out_buf),
+                 "Staged static IPv4: %s/%s (restart required on save).\r\n", ip, mask);
+        write_str(s_out_buf);
+        console_print_save_reminder();
         return 0;
     }
 
@@ -1839,21 +1920,28 @@ static int cmd_net_fn(int argc, char **argv)
         }
         if (s_net_args.a1->count == 0) {
             bridge_config_t cfg;
-            config_store_get(&cfg);
+            console_get_effective_cfg(&cfg);
             snprintf(s_out_buf, sizeof(s_out_buf), "hostname: %s\r\n", cfg.hostname);
             write_str(s_out_buf);
             mbedtls_platform_zeroize(&cfg, sizeof(cfg));
             return 0;
         }
-        apply_config_update_with_restart(mut_net_hostname, (void *)s_net_args.a1->sval[0],
-                                         "invalid_hostname", "Invalid hostname.");
+        const char *name = s_net_args.a1->sval[0];
+        if (!stage_config_mutation(mut_net_hostname, (void *)name, true,
+                                   "invalid_hostname", "Invalid hostname.")) {
+            return 1;
+        }
+        snprintf(s_out_buf, sizeof(s_out_buf),
+                 "Staged hostname: %s (restart required on save).\r\n", name);
+        write_str(s_out_buf);
+        console_print_save_reminder();
         return 0;
     }
 
     if (strcasecmp(sub, "mdns") == 0) {
         if (s_net_args.a1->count == 0) {
             bridge_config_t cfg;
-            config_store_get(&cfg);
+            console_get_effective_cfg(&cfg);
             const char *eff = cfg.mdns_hostname[0] ? cfg.mdns_hostname : cfg.hostname;
             snprintf(s_out_buf, sizeof(s_out_buf),
                      "mDNS: %s (%s%s)\r\n",
@@ -1870,19 +1958,27 @@ static int cmd_net_fn(int argc, char **argv)
         }
         const char *m = s_net_args.a1->sval[0];
         if (strcasecmp(m, "enable") == 0 && s_net_args.a2->count == 0) {
-            apply_config_update_with_restart(mut_net_mdns_enable, NULL, "config_save_failed",
-                                             "Failed to save mDNS configuration.");
+            if (!stage_config_mutation(mut_net_mdns_enable, NULL, true, "config_save_failed",
+                                       "Failed to stage mDNS configuration.")) {
+                return 1;
+            }
+            write_str("Staged mDNS: enabled (restart required on save).\r\n");
+            console_print_save_reminder();
             return 0;
         }
         if (strcasecmp(m, "disable") == 0 && s_net_args.a2->count == 0) {
-            apply_config_update_with_restart(mut_net_mdns_disable, NULL, "config_save_failed",
-                                             "Failed to save mDNS configuration.");
+            if (!stage_config_mutation(mut_net_mdns_disable, NULL, true, "config_save_failed",
+                                       "Failed to stage mDNS configuration.")) {
+                return 1;
+            }
+            write_str("Staged mDNS: disabled (restart required on save).\r\n");
+            console_print_save_reminder();
             return 0;
         }
         if (strcasecmp(m, "hostname") == 0) {
             if (s_net_args.a2->count == 0) {
                 bridge_config_t cfg;
-                config_store_get(&cfg);
+                console_get_effective_cfg(&cfg);
                 const char *eff = cfg.mdns_hostname[0] ? cfg.mdns_hostname : cfg.hostname;
                 snprintf(s_out_buf, sizeof(s_out_buf),
                          "mDNS: %s (%s%s)\r\n",
@@ -1893,8 +1989,15 @@ static int cmd_net_fn(int argc, char **argv)
                 mbedtls_platform_zeroize(&cfg, sizeof(cfg));
                 return 0;
             }
-            apply_config_update_with_restart(mut_net_mdns_hostname, (void *)s_net_args.a2->sval[0],
-                                             "invalid_hostname", "Invalid mDNS hostname.");
+            const char *mname = s_net_args.a2->sval[0];
+            if (!stage_config_mutation(mut_net_mdns_hostname, (void *)mname, true,
+                                       "invalid_hostname", "Invalid mDNS hostname.")) {
+                return 1;
+            }
+            snprintf(s_out_buf, sizeof(s_out_buf),
+                     "Staged mDNS hostname: %s (restart required on save).\r\n", mname);
+            write_str(s_out_buf);
+            console_print_save_reminder();
             return 0;
         }
         print_net_usage();
@@ -1920,19 +2023,19 @@ static int cmd_net_fn(int argc, char **argv)
                 return 1;
             }
             net_dns_ctx_t dctx = { .primary = p, .backup = b };
-            esp_err_t upd = config_store_update(mut_net_dns_set, &dctx);
-            if (upd != ESP_OK) {
-                print_cfg_update_err(upd, "invalid_dns", "Failed to save DNS override.");
+            if (!stage_config_mutation(mut_net_dns_set, &dctx, false,
+                                       "invalid_dns", "Failed to stage DNS override.")) {
                 return 1;
             }
             bridge_config_t cfg;
-            config_store_get(&cfg);
+            console_get_effective_cfg(&cfg);
             eth_mgr_apply_dns(&cfg);
             wifi_mgr_apply_dns(&cfg);
             snprintf(s_out_buf, sizeof(s_out_buf),
-                     "DNS override applied: primary=%s%s%s\r\n",
+                     "DNS override applied (staged): primary=%s%s%s\r\n",
                      p, b[0] ? ", backup=" : "", b);
             write_str(s_out_buf);
+            console_print_save_reminder();
             return 0;
         }
         if (strcasecmp(dsub, "dhcp") == 0 || strcasecmp(dsub, "clear") == 0) {
@@ -1940,8 +2043,16 @@ static int cmd_net_fn(int argc, char **argv)
                 print_net_usage();
                 return 1;
             }
-            apply_config_update_with_restart(mut_net_dns_clear, NULL, "config_save_failed",
-                                             "Failed to clear DNS override.");
+            if (!stage_config_mutation(mut_net_dns_clear, NULL, false,
+                                       "config_save_failed", "Failed to stage DNS clear.")) {
+                return 1;
+            }
+            bridge_config_t cfg;
+            console_get_effective_cfg(&cfg);
+            eth_mgr_apply_dns(&cfg);
+            wifi_mgr_apply_dns(&cfg);
+            write_str("DNS override cleared (staged).\r\n");
+            console_print_save_reminder();
             return 0;
         }
         print_net_usage();
@@ -2042,7 +2153,7 @@ static int cmd_server_fn(int argc, char **argv)
 
     if (s_server_args.sub->count == 0) {
         bridge_config_t cfg;
-        config_store_get(&cfg);
+        console_get_effective_cfg(&cfg);
         snprintf(s_out_buf, sizeof(s_out_buf),
                  "Server URL: %s\r\nStage:      %s\r\nState:      %s\r\n",
                  cfg.server_url[0] ? cfg.server_url : "(not configured)",
@@ -2058,9 +2169,15 @@ static int cmd_server_fn(int argc, char **argv)
             print_server_usage();
             return 1;
         }
-        apply_config_update_with_restart(mut_server_set, (void *)s_server_args.url->sval[0],
-                                         "invalid_server_url",
-                                         "Invalid or disallowed server URL.");
+        const char *url = s_server_args.url->sval[0];
+        if (!stage_config_mutation(mut_server_set, (void *)url, true,
+                                   "invalid_server_url", "Invalid or disallowed server URL.")) {
+            return 1;
+        }
+        snprintf(s_out_buf, sizeof(s_out_buf),
+                 "Staged server URL: %s (restart required on save).\r\n", url);
+        write_str(s_out_buf);
+        console_print_save_reminder();
         return 0;
     }
     if (strcasecmp(sub, "clear") == 0) {
@@ -2068,8 +2185,12 @@ static int cmd_server_fn(int argc, char **argv)
             print_server_usage();
             return 1;
         }
-        apply_config_update_with_restart(mut_server_clear, NULL, "config_save_failed",
-                                         "Failed to clear server URL.");
+        if (!stage_config_mutation(mut_server_clear, NULL, true,
+                                   "config_save_failed", "Failed to stage server URL clear.")) {
+            return 1;
+        }
+        write_str("Staged server URL: cleared to default (restart required on save).\r\n");
+        console_print_save_reminder();
         return 0;
     }
 
@@ -2122,7 +2243,7 @@ static void cmd_ntp_status(void)
 {
     bridge_config_t cfg;
     clock_trust_ntp_status_t st;
-    config_store_get(&cfg);
+    console_get_effective_cfg(&cfg);
     clock_trust_get_ntp_status(&st);
 
     char utc_buf[36];
@@ -2196,7 +2317,7 @@ static int cmd_ntp_fn(int argc, char **argv)
     if (strcasecmp(sub, "server") == 0 || strcasecmp(sub, "set") == 0) {
         if (s_ntp_args.arg->count == 0) {
             bridge_config_t cfg;
-            config_store_get(&cfg);
+            console_get_effective_cfg(&cfg);
             snprintf(s_out_buf, sizeof(s_out_buf),
                      "NTP Server: %s\r\n",
                      cfg.ntp_server[0] ? cfg.ntp_server : "pool.ntp.org (default)");
@@ -2206,58 +2327,58 @@ static int cmd_ntp_fn(int argc, char **argv)
         const char *host = (strcasecmp(s_ntp_args.arg->sval[0], "default") == 0)
             ? ""
             : s_ntp_args.arg->sval[0];
-        esp_err_t upd = config_store_update(mut_ntp_server, (void *)host);
-        if (upd != ESP_OK) {
-            print_cfg_update_err(upd, "invalid_ntp_server",
-                                 "Invalid NTP server (must be hostname/IPv4, max 64 chars).");
+        if (!stage_config_mutation(mut_ntp_server, (void *)host, false,
+                                   "invalid_ntp_server",
+                                   "Invalid NTP server (must be hostname/IPv4, max 64 chars).")) {
             return 1;
         }
         bridge_config_t cfg;
-        config_store_get(&cfg);
+        console_get_effective_cfg(&cfg);
         clock_trust_reconfigure_sntp(cfg.ntp_enabled, cfg.ntp_server);
         snprintf(s_out_buf, sizeof(s_out_buf),
-                 "NTP server set to %s.\r\n",
+                 "NTP server set to %s (staged).\r\n",
                  cfg.ntp_server[0] ? cfg.ntp_server : "pool.ntp.org");
         write_str(s_out_buf);
+        console_print_save_reminder();
         return 0;
     }
 
     if (strcasecmp(sub, "clear") == 0 && s_ntp_args.arg->count == 0) {
-        esp_err_t upd = config_store_update(mut_ntp_server, (void *)"");
-        if (upd != ESP_OK) {
-            print_cfg_update_err(upd, "invalid_ntp_server", "Failed to clear NTP server.");
+        if (!stage_config_mutation(mut_ntp_server, (void *)"", false,
+                                   "invalid_ntp_server", "Failed to clear NTP server.")) {
             return 1;
         }
         bridge_config_t cfg;
-        config_store_get(&cfg);
+        console_get_effective_cfg(&cfg);
         clock_trust_reconfigure_sntp(cfg.ntp_enabled, cfg.ntp_server);
-        write_str("NTP server set to pool.ntp.org.\r\n");
+        write_str("NTP server set to pool.ntp.org (staged).\r\n");
+        console_print_save_reminder();
         return 0;
     }
 
     if (strcasecmp(sub, "enable") == 0 && s_ntp_args.arg->count == 0) {
-        esp_err_t upd = config_store_update(mut_ntp_enable, NULL);
-        if (upd != ESP_OK) {
-            print_cfg_update_err(upd, "config_save_failed", "Failed to enable NTP.");
+        if (!stage_config_mutation(mut_ntp_enable, NULL, false,
+                                   "config_save_failed", "Failed to stage NTP enable.")) {
             return 1;
         }
         bridge_config_t cfg;
-        config_store_get(&cfg);
+        console_get_effective_cfg(&cfg);
         clock_trust_reconfigure_sntp(true, cfg.ntp_server);
-        write_str("NTP enabled.\r\n");
+        write_str("NTP enabled (staged).\r\n");
+        console_print_save_reminder();
         return 0;
     }
 
     if (strcasecmp(sub, "disable") == 0 && s_ntp_args.arg->count == 0) {
-        esp_err_t upd = config_store_update(mut_ntp_disable, NULL);
-        if (upd != ESP_OK) {
-            print_cfg_update_err(upd, "config_save_failed", "Failed to disable NTP.");
+        if (!stage_config_mutation(mut_ntp_disable, NULL, false,
+                                   "config_save_failed", "Failed to stage NTP disable.")) {
             return 1;
         }
         bridge_config_t cfg;
-        config_store_get(&cfg);
+        console_get_effective_cfg(&cfg);
         clock_trust_reconfigure_sntp(false, cfg.ntp_server);
-        write_str("NTP disabled.\r\n");
+        write_str("NTP disabled (staged).\r\n");
+        console_print_save_reminder();
         return 0;
     }
 
@@ -2282,7 +2403,7 @@ static int cmd_ntp_fn(int argc, char **argv)
     if (strcasecmp(sub, "tz") == 0) {
         if (s_ntp_args.arg->count == 0) {
             bridge_config_t cfg;
-            config_store_get(&cfg);
+            console_get_effective_cfg(&cfg);
             int64_t now = (int64_t)time(NULL);
             char local_buf[48];
             char utc_buf[36];
@@ -2301,18 +2422,18 @@ static int cmd_ntp_fn(int argc, char **argv)
             write_str("error: invalid_tz: Unknown timezone or invalid POSIX TZ string.\r\n");
             return 1;
         }
-        esp_err_t upd = config_store_update(mut_ntp_tz, posix_tz);
-        if (upd != ESP_OK) {
-            print_cfg_update_err(upd, "invalid_tz", "Failed to save timezone.");
+        if (!stage_config_mutation(mut_ntp_tz, posix_tz, false,
+                                   "invalid_tz", "Failed to stage timezone.")) {
             return 1;
         }
         clock_trust_apply_tz(posix_tz);
         char local_buf[48];
         format_local_time((int64_t)time(NULL), local_buf, sizeof(local_buf));
         snprintf(s_out_buf, sizeof(s_out_buf),
-                 "Timezone set to %s (local: %s).\r\n",
+                 "Timezone set to %s (local: %s, staged).\r\n",
                  posix_tz, local_buf);
         write_str(s_out_buf);
+        console_print_save_reminder();
         return 0;
     }
 
@@ -2355,7 +2476,7 @@ static void cmd_wifi_show(void)
 {
     bridge_config_t cfg;
     wifi_status_t wifi;
-    config_store_get(&cfg);
+    console_get_effective_cfg(&cfg);
     wifi_mgr_get_status(&wifi);
 
     snprintf(s_out_buf, sizeof(s_out_buf),
@@ -2503,38 +2624,19 @@ static void cmd_setup_wifi(void)
 
     if (read_prompt_line(s_prompt_buf, sizeof(s_prompt_buf), CONSOLE_PROMPT_MS, true, false) &&
         (s_prompt_buf[0] == 'y' || s_prompt_buf[0] == 'Y')) {
-        dks_restart_action_t act = dks_restart_gate_reserve(DKS_RESTART_COMMAND);
-        if (act != DKS_RESTART_PROCEED) {
-            if (join_ok) {
-                bridge_config_t prev_cfg;
-                config_store_get(&prev_cfg);
-                wifi_mgr_restore_from_config(&prev_cfg);
-                mbedtls_platform_zeroize(&prev_cfg, sizeof(prev_cfg));
-            }
-            print_restart_refusal(act);
-            goto done;
-        }
         wifi_save_ctx_t wctx = { .ssid = chosen_ssid, .pass = chosen_pass };
-        esp_err_t save_err = config_store_update(mut_wifi_save, &wctx);
-        if (save_err == ESP_OK) {
+        if (stage_config_mutation(mut_wifi_save, &wctx, true,
+                                  "config_save_failed", "Failed to stage Wi-Fi credentials.")) {
             snprintf(s_out_buf, sizeof(s_out_buf),
-                     "Saved WiFi \"%s\". Restarting in 2 s.\r\n",
+                     "Staged WiFi \"%s\" (restart required on save).\r\n",
                      safe_ssid);
             write_str(s_out_buf);
-            (void)dks_restart_gate_commit_ms(DKS_RESTART_REASON_CONSOLE_CMD, 2000);
-        } else {
-            dks_restart_gate_release();
-            if (join_ok) {
-                bridge_config_t prev_cfg;
-                config_store_get(&prev_cfg);
-                wifi_mgr_restore_from_config(&prev_cfg);
-                mbedtls_platform_zeroize(&prev_cfg, sizeof(prev_cfg));
-            }
-            if (save_err == ESP_ERR_INVALID_STATE) {
-                write_str("error: busy: A server/network trial is in progress; try again when it ends.\r\n");
-            } else {
-                write_str("error: config_save_failed: Failed to save Wi-Fi credentials.\r\n");
-            }
+            console_print_save_reminder();
+        } else if (join_ok) {
+            bridge_config_t prev_cfg;
+            config_store_get(&prev_cfg);
+            wifi_mgr_restore_from_config(&prev_cfg);
+            mbedtls_platform_zeroize(&prev_cfg, sizeof(prev_cfg));
         }
     } else {
         if (join_ok) {
@@ -2561,7 +2663,18 @@ done:
 static void cmd_wifi_eap_status(void)
 {
     wifi_eap_summary_t s;
-    wifi_eap_get_summary(&s);
+    if (s_staged_eap_dirty) {
+        memset(&s, 0, sizeof(s));
+        if (!s_staged_eap_clear) {
+            s.enabled = s_staged_eap_cfg.enabled;
+            s.method = s_staged_eap_cfg.method;
+            strlcpy(s.identity, s_staged_eap_cfg.identity, sizeof(s.identity));
+            strlcpy(s.username, s_staged_eap_cfg.username, sizeof(s.username));
+            s.pass_set = (s_staged_eap_cfg.password[0] != '\0');
+        }
+    } else {
+        wifi_eap_get_summary(&s);
+    }
     snprintf(s_out_buf, sizeof(s_out_buf),
              "EAP:       %s\r\n"
              "Method:    %s\r\n"
@@ -2621,27 +2734,17 @@ static int cmd_wifi_eap_set(const char *method_s, const char *ssid, const char *
     strlcpy(eap.password, s_prompt_buf, sizeof(eap.password));
     mbedtls_platform_zeroize(s_prompt_buf, sizeof(s_prompt_buf));
 
-    dks_restart_action_t act = dks_restart_gate_reserve(DKS_RESTART_COMMAND);
-    if (act != DKS_RESTART_PROCEED) {
-        print_restart_refusal(act);
-        goto done;
-    }
-    esp_err_t err = wifi_eap_save(&eap);
-    if (err != ESP_OK) {
-        dks_restart_gate_release();
-        write_str("error: eap_save_failed: Failed to save 802.1X credentials.\r\n");
-        goto done;
-    }
     wifi_save_ctx_t wctx = { .ssid = ssid, .pass = "" };
-    err = config_store_update(mut_wifi_save, &wctx);
-    if (err != ESP_OK) {
-        (void)wifi_eap_clear();
-        dks_restart_gate_release();
-        print_cfg_update_err(err, "config_save_failed", "Failed to save Wi-Fi SSID.");
+    if (!stage_config_mutation(mut_wifi_save, &wctx, true,
+                               "config_save_failed", "Failed to stage Wi-Fi SSID.")) {
         goto done;
     }
-    write_str("Saved 802.1X Wi-Fi. Restarting in 2 s.\r\n");
-    (void)dks_restart_gate_commit_ms(DKS_RESTART_REASON_CONSOLE_CMD, 2000);
+    s_staged_eap_cfg = eap;
+    s_staged_eap_dirty = true;
+    s_staged_eap_clear = false;
+    s_staged_needs_restart = true;
+    write_str("Staged 802.1X Wi-Fi (restart required on save).\r\n");
+    console_print_save_reminder();
     ret = 0;
 
 done:
@@ -2659,18 +2762,12 @@ done:
 
 static int cmd_wifi_eap_clear(void)
 {
-    dks_restart_action_t act = dks_restart_gate_reserve(DKS_RESTART_COMMAND);
-    if (act != DKS_RESTART_PROCEED) {
-        print_restart_refusal(act);
-        return 1;
-    }
-    if (wifi_eap_clear() != ESP_OK) {
-        dks_restart_gate_release();
-        write_str("error: eap_clear_failed: Failed to clear 802.1X credentials.\r\n");
-        return 1;
-    }
-    write_str("Cleared 802.1X credentials. Restarting in 2 s.\r\n");
-    (void)dks_restart_gate_commit_ms(DKS_RESTART_REASON_CONSOLE_CMD, 2000);
+    mbedtls_platform_zeroize(&s_staged_eap_cfg, sizeof(s_staged_eap_cfg));
+    s_staged_eap_dirty = true;
+    s_staged_eap_clear = true;
+    s_staged_needs_restart = true;
+    write_str("Staged 802.1X credentials: clear (restart required on save).\r\n");
+    console_print_save_reminder();
     return 0;
 }
 
@@ -2725,8 +2822,12 @@ static int cmd_wifi_fn(int argc, char **argv)
         return 0;
     }
     if (strcasecmp(sub, "off") == 0) {
-        apply_config_update_with_restart(mut_wifi_off, NULL, "config_save_failed",
-                                         "Failed to clear Wi-Fi credentials.");
+        if (!stage_config_mutation(mut_wifi_off, NULL, true, "config_save_failed",
+                                   "Failed to stage Wi-Fi off.")) {
+            return 1;
+        }
+        write_str("Staged Wi-Fi: off (restart required on save).\r\n");
+        console_print_save_reminder();
         return 0;
     }
     static const char *const k_wifi_subs[] = { "setup", "off", "eap" };
@@ -2966,7 +3067,136 @@ static int cmd_radio_fn(int argc, char **argv)
     return 1;
 }
 
-/* ---------------- restart, reset-settings, factory-reset ---------------- */
+/* ---------------- save, discard, restart, reset-settings, factory-reset ---------------- */
+
+static esp_err_t mut_stage_commit(bridge_config_t *cfg, void *ctx)
+{
+    const bridge_config_t *staged = (const bridge_config_t *)ctx;
+    bool linked = cfg->linked;
+    *cfg = *staged;
+    cfg->linked = linked;
+    return ESP_OK;
+}
+
+static struct {
+    struct arg_lit *no_restart;
+    struct arg_end *end;
+} s_save_args;
+
+static int cmd_save_fn(int argc, char **argv)
+{
+    if (has_help_flag(argc, argv)) {
+        return print_help_for("save");
+    }
+    int nerrors = arg_parse(argc, argv, (void **)&s_save_args);
+    if (nerrors != 0) {
+        return print_help_for("save");
+    }
+
+    if (!console_has_staged_changes()) {
+        write_str("No unsaved changes.\r\n");
+        return 0;
+    }
+
+    bool do_restart = s_staged_needs_restart && (s_save_args.no_restart->count == 0);
+    if (do_restart) {
+        dks_restart_action_t act = dks_restart_gate_reserve(DKS_RESTART_COMMAND);
+        if (act != DKS_RESTART_PROCEED) {
+            print_restart_refusal(act);
+            return 1;
+        }
+    }
+
+    if (s_staged_dirty) {
+        esp_err_t upd = config_store_update(mut_stage_commit, &s_staged_cfg);
+        if (upd != ESP_OK) {
+            if (do_restart) {
+                dks_restart_gate_release();
+            }
+            print_cfg_update_err(upd, "config_save_failed", "Failed to save staged configuration.");
+            return 1;
+        }
+        s_staged_dirty = false;
+        mbedtls_platform_zeroize(&s_staged_cfg, sizeof(s_staged_cfg));
+    }
+
+#ifdef CONFIG_DKS_ENABLE_WIRELESS
+    if (s_staged_eap_dirty) {
+        esp_err_t eap_err = s_staged_eap_clear
+            ? wifi_eap_clear()
+            : wifi_eap_save(&s_staged_eap_cfg);
+        if (eap_err != ESP_OK) {
+            if (do_restart) {
+                dks_restart_gate_release();
+            }
+            write_str(s_staged_eap_clear
+                ? "error: eap_clear_failed: Failed to clear 802.1X credentials.\r\n"
+                : "error: eap_save_failed: Failed to save 802.1X credentials.\r\n");
+            return 1;
+        }
+        s_staged_eap_dirty = false;
+        s_staged_eap_clear = false;
+        mbedtls_platform_zeroize(&s_staged_eap_cfg, sizeof(s_staged_eap_cfg));
+    }
+#endif
+
+    s_staged_needs_restart = false;
+    if (do_restart) {
+        write_str("Saved. Restarting in 2 s.\r\n");
+        (void)dks_restart_gate_commit_ms(DKS_RESTART_REASON_CONSOLE_CMD, 2000);
+    } else {
+        write_str("Saved to NVS.\r\n");
+    }
+    return 0;
+}
+
+static struct {
+    struct arg_end *end;
+} s_discard_args;
+
+static int cmd_discard_fn(int argc, char **argv)
+{
+    if (has_help_flag(argc, argv)) {
+        return print_help_for("discard");
+    }
+    int nerrors = arg_parse(argc, argv, (void **)&s_discard_args);
+    if (nerrors != 0) {
+        arg_print_errors(stderr, s_discard_args.end, argv[0]);
+        return 1;
+    }
+
+    bool was_dirty = s_staged_dirty;
+    uint8_t staged_phy_mode = s_staged_cfg.eth_phy_mode;
+
+    s_staged_dirty = false;
+    s_staged_needs_restart = false;
+    mbedtls_platform_zeroize(&s_staged_cfg, sizeof(s_staged_cfg));
+#ifdef CONFIG_DKS_ENABLE_WIRELESS
+    s_staged_eap_dirty = false;
+    s_staged_eap_clear = false;
+    mbedtls_platform_zeroize(&s_staged_eap_cfg, sizeof(s_staged_eap_cfg));
+#endif
+
+    bridge_config_t cfg;
+    config_store_get(&cfg);
+    clock_trust_reconfigure_sntp(cfg.ntp_enabled, cfg.ntp_server);
+    clock_trust_apply_tz(cfg.timezone[0] ? cfg.timezone : "UTC0");
+    eth_mgr_apply_dns(&cfg);
+    wifi_mgr_apply_dns(&cfg);
+    if (was_dirty && staged_phy_mode != cfg.eth_phy_mode) {
+        (void)eth_mgr_set_phy_mode(cfg.eth_phy_mode);
+    }
+    syslog_sink_configure(cfg.syslog_enabled, cfg.syslog_host, cfg.syslog_port, cfg.hostname);
+    net_watchdog_configure(cfg.net_wdt_enabled,
+                           (cfg.net_wdt_timeout_s != 0U) ? cfg.net_wdt_timeout_s : NET_WDT_DEFAULT_TIMEOUT_S);
+#ifdef CONFIG_DKS_ENABLE_WIRELESS
+    wifi_mgr_restore_from_config(&cfg);
+#endif
+    mbedtls_platform_zeroize(&cfg, sizeof(cfg));
+
+    write_str("Discarded unsaved changes.\r\n");
+    return 0;
+}
 
 static struct {
     struct arg_end *end;
@@ -3553,7 +3783,7 @@ static void cmd_rtc_status(void)
 {
     bridge_config_t cfg;
     clock_trust_ntp_status_t st;
-    config_store_get(&cfg);
+    console_get_effective_cfg(&cfg);
     clock_trust_get_ntp_status(&st);
     char utc_buf[36];
     char local_buf[48];
@@ -3941,6 +4171,27 @@ static void register_console_commands(void)
     };
     (void)esp_console_cmd_register(&cmd_restart);
 
+    s_save_args.no_restart = arg_lit0(NULL, "no-restart", "Commit to NVS without rebooting");
+    s_save_args.end = arg_end(1);
+    const esp_console_cmd_t cmd_save = {
+        .command = "save",
+        .help = "Commit staged configuration changes to NVS [--no-restart]",
+        .hint = NULL,
+        .func = &cmd_save_fn,
+        .argtable = &s_save_args,
+    };
+    (void)esp_console_cmd_register(&cmd_save);
+
+    s_discard_args.end = arg_end(1);
+    const esp_console_cmd_t cmd_discard = {
+        .command = "discard",
+        .help = "Discard staged configuration changes",
+        .hint = NULL,
+        .func = &cmd_discard_fn,
+        .argtable = &s_discard_args,
+    };
+    (void)esp_console_cmd_register(&cmd_discard);
+
     s_reset_settings_args.yes = arg_lit0("y", "yes", "Skip confirmation prompt");
     s_reset_settings_args.end = arg_end(1);
     const esp_console_cmd_t cmd_reset_settings = {
@@ -4027,7 +4278,8 @@ static void console_task(void *arg)
         s_prev_cr = (ch == '\r');
 
         if (ch == '\r' || ch == '\n') {
-            write_str("\r\ndks> ");
+            write_str("\r\n");
+            write_str(console_prompt());
             continue;
         }
 
@@ -4044,7 +4296,7 @@ static void console_task(void *arg)
         s_replay_pos = 0U;
 
         write_str("\r");
-        char *line = linenoise("dks> ");
+        char *line = linenoise(console_prompt());
 
         s_has_peek = false;
         s_probe_skip = false;
@@ -4092,10 +4344,27 @@ static void console_task(void *arg)
                     snprintf(s_out_buf, sizeof(s_out_buf), "error: %s\r\n", esp_err_to_name(err));
                     write_str(s_out_buf);
                 }
+
+                if (console_has_staged_changes()) {
+                    const char *p = line;
+                    while (*p == ' ' || *p == '\t') {
+                        p++;
+                    }
+                    size_t n = 0U;
+                    while (p[n] != '\0' && p[n] != ' ' && p[n] != '\t') {
+                        n++;
+                    }
+                    bool is_save_or_discard =
+                        (n == 4U && strncasecmp(p, "save", 4U) == 0) ||
+                        (n == 7U && strncasecmp(p, "discard", 7U) == 0);
+                    if (!is_save_or_discard) {
+                        write_str("Unsaved changes — run \"save\" to commit.\r\n");
+                    }
+                }
             }
             linenoiseFree(line);
         }
-        write_str("dks> ");
+        write_str(console_prompt());
     }
 }
 
@@ -4121,6 +4390,9 @@ esp_err_t console_init(void)
             return err;
         }
     }
+    (void)uart_set_rx_full_threshold(CONSOLE_UART, 1);
+    uart_vfs_dev_port_set_rx_line_endings(CONSOLE_UART, ESP_LINE_ENDINGS_CR);
+    uart_vfs_dev_port_set_tx_line_endings(CONSOLE_UART, ESP_LINE_ENDINGS_CRLF);
 
     fflush(stdout);
     fsync(fileno(stdout));
@@ -4138,6 +4410,7 @@ esp_err_t console_init(void)
     }
 
     linenoiseSetMultiLine(0);
+    linenoiseSetDumbMode(0);
     linenoiseHistorySetMaxLen(32);
     linenoiseSetCompletionCallback(&esp_console_get_completion);
     linenoiseSetHintsCallback(NULL);
