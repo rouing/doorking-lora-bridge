@@ -21,6 +21,12 @@ extern "C" {
 #define DKS_ADMIN_SEC2_TTL_DEFAULT  300U
 #define DKS_ADMIN_SEC2_TTL_MIN      30U
 #define DKS_ADMIN_SEC2_TTL_MAX      600U
+#define DKS_ADMIN_LOG_TAG_MAX       31U
+#define DKS_ADMIN_COREDUMP_CHUNK    2048U
+#define DKS_ADMIN_RTC_EPOCH_MIN     1700000000LL
+#define DKS_ADMIN_RTC_EPOCH_MAX     4102444800LL
+#define DKS_ADMIN_TZ_MAX            63U
+#define DKS_ADMIN_HOST_MAX          64U
 
 typedef enum {
     DKS_ADMIN_OP_NONE = 0,
@@ -38,6 +44,11 @@ typedef enum {
     DKS_ADMIN_OP_OTA_ABORT,
     DKS_ADMIN_OP_E220_READ,
     DKS_ADMIN_OP_E220_WRITE,
+    DKS_ADMIN_OP_BLE_SET,
+    DKS_ADMIN_OP_RTC_GET,
+    DKS_ADMIN_OP_RTC_SET,
+    DKS_ADMIN_OP_LOGLEVEL_SET,
+    DKS_ADMIN_OP_COREDUMP_GET,
 } dks_admin_op_t;
 
 typedef struct {
@@ -59,6 +70,47 @@ typedef struct {
     char eth_dns[16];
     bool has_server_url;
     char server_url[DKS_ADMIN_SERVER_URL_MAX];
+    bool has_mdns_enabled;
+    bool mdns_enabled;
+    bool has_mdns_hostname;
+    char mdns_hostname[33];
+    bool has_dns_primary;
+    char dns_primary[16];
+    bool has_dns_backup;
+    char dns_backup[16];
+    bool has_eth_phy_mode;
+    uint8_t eth_phy_mode;
+    bool has_watchdog_enabled;
+    bool watchdog_enabled;
+    bool has_watchdog_timeout_s;
+    uint32_t watchdog_timeout_s;
+    bool has_ntp_enabled;
+    bool ntp_enabled;
+    bool has_ntp_server;
+    char ntp_server[DKS_ADMIN_HOST_MAX + 1U];
+    bool has_timezone;
+    char timezone[DKS_ADMIN_TZ_MAX + 1U];
+    bool has_syslog_enabled;
+    bool syslog_enabled;
+    bool has_syslog_host;
+    char syslog_host[DKS_ADMIN_HOST_MAX + 1U];
+    bool has_syslog_port;
+    uint16_t syslog_port;
+
+    /* ble_set */
+    bool ble_enabled;
+
+    /* rtc_set */
+    int64_t rtc_epoch;
+
+    /* loglevel_set (level: none|error|warn|info|debug|verbose) */
+    char log_tag[DKS_ADMIN_LOG_TAG_MAX + 1U];
+    char log_level[8];
+
+    /* coredump_get */
+    uint32_t cd_offset;
+    uint32_t cd_max_bytes;
+    bool cd_erase;
 
     /* radio_at fields */
     size_t cmd_count;

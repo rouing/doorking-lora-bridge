@@ -439,6 +439,130 @@ static void test_admin_ota_ops(void)
     TEST_ASSERT_FALSE(req.has_ota_release_id);
 }
 
+static bool parse_json(const char *json, dks_admin_req_t *req, dks_admin_parse_err_t *err)
+{
+    return dks_admin_parse_request(json, strlen(json), req, err);
+}
+
+static void test_admin_config_set_device_fields(void)
+{
+    dks_admin_req_t req;
+    dks_admin_parse_err_t err;
+
+    TEST_ASSERT_TRUE(parse_json(
+        "{\"type\":\"admin\",\"id\":70,\"op\":\"config_set\",\"mdnsEnabled\":false,"
+        "\"mdnsHostname\":\"bridge-1\",\"dnsPrimary\":\"1.1.1.1\",\"dnsBackup\":\"\","
+        "\"ethPhyMode\":4,\"watchdogEnabled\":true,\"watchdogTimeoutS\":120,"
+        "\"ntpEnabled\":true,\"ntpServer\":\"pool.ntp.org\",\"timezone\":\"America/New_York\","
+        "\"syslogEnabled\":true,\"syslogHost\":\"10.0.0.5\",\"syslogPort\":65535}", &req, &err));
+    TEST_ASSERT_TRUE(req.has_mdns_enabled);
+    TEST_ASSERT_FALSE(req.mdns_enabled);
+    TEST_ASSERT_EQUAL_STRING("bridge-1", req.mdns_hostname);
+    TEST_ASSERT_TRUE(req.has_dns_primary);
+    TEST_ASSERT_EQUAL_STRING("1.1.1.1", req.dns_primary);
+    TEST_ASSERT_TRUE(req.has_dns_backup);
+    TEST_ASSERT_EQUAL_STRING("", req.dns_backup);
+    TEST_ASSERT_EQUAL_UINT8(4, req.eth_phy_mode);
+    TEST_ASSERT_TRUE(req.watchdog_enabled);
+    TEST_ASSERT_EQUAL_UINT32(120U, req.watchdog_timeout_s);
+    TEST_ASSERT_EQUAL_STRING("pool.ntp.org", req.ntp_server);
+    TEST_ASSERT_EQUAL_STRING("America/New_York", req.timezone);
+    TEST_ASSERT_EQUAL_UINT16(65535, req.syslog_port);
+    TEST_ASSERT_EQUAL_STRING("10.0.0.5", req.syslog_host);
+
+    /* Empty mdnsHostname (inherit) / empty ntpServer / syslogHost accepted */
+    TEST_ASSERT_TRUE(parse_json(
+        "{\"type\":\"admin\",\"id\":71,\"op\":\"config_set\",\"mdnsHostname\":\"\","
+        "\"ntpServer\":\"\",\"syslogHost\":\"\"}", &req, &err));
+    TEST_ASSERT_TRUE(req.has_mdns_hostname && req.has_ntp_server && req.has_syslog_host);
+
+    static const struct { const char *frag; const char *field; } bad[] = {
+        { "\"mdnsEnabled\":1", "mdnsEnabled" },
+        { "\"mdnsHostname\":\"Bad_Name\"", "mdnsHostname" },
+        { "\"dnsPrimary\":\"999.1.1.1\"", "dnsPrimary" },
+        { "\"dnsBackup\":\"nope\"", "dnsBackup" },
+        { "\"ethPhyMode\":5", "ethPhyMode" },
+        { "\"ethPhyMode\":-1", "ethPhyMode" },
+        { "\"watchdogEnabled\":\"yes\"", "watchdogEnabled" },
+        { "\"watchdogTimeoutS\":119", "watchdogTimeoutS" },
+        { "\"watchdogTimeoutS\":3601", "watchdogTimeoutS" },
+        { "\"ntpEnabled\":null", "ntpEnabled" },
+        { "\"ntpServer\":\"bad host!\"", "ntpServer" },
+        { "\"ntpServer\":\"-lead.example\"", "ntpServer" },
+        { "\"timezone\":\"\"", "timezone" },
+        { "\"timezone\":\"0123456789012345678901234567890123456789012345678901234567890123\"", "timezone" },
+        { "\"syslogEnabled\":0", "syslogEnabled" },
+        { "\"syslogHost\":\"a b\"", "syslogHost" },
+        { "\"syslogPort\":0", "syslogPort" },
+        { "\"syslogPort\":65536", "syslogPort" },
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        char json[256];
+        snprintf(json, sizeof(json), "{\"type\":\"admin\",\"id\":72,\"op\":\"config_set\",%s}", bad[i].frag);
+        TEST_ASSERT_FALSE_MESSAGE(parse_json(json, &req, &err), bad[i].frag);
+        TEST_ASSERT_EQUAL_STRING(bad[i].field, err.field);
+        TEST_ASSERT_EQUAL_STRING("invalid_field", err.code);
+    }
+}
+
+static void test_admin_device_control_ops(void)
+{
+    dks_admin_req_t req;
+    dks_admin_parse_err_t err;
+
+    /* ble_set */
+    TEST_ASSERT_TRUE(parse_json("{\"type\":\"admin\",\"id\":80,\"op\":\"ble_set\",\"enabled\":true}", &req, &err));
+    TEST_ASSERT_EQUAL_INT(DKS_ADMIN_OP_BLE_SET, req.op);
+    TEST_ASSERT_TRUE(req.ble_enabled);
+    TEST_ASSERT_FALSE(parse_json("{\"type\":\"admin\",\"id\":80,\"op\":\"ble_set\"}", &req, &err));
+    TEST_ASSERT_EQUAL_STRING("enabled", err.field);
+    TEST_ASSERT_FALSE(parse_json("{\"type\":\"admin\",\"id\":80,\"op\":\"ble_set\",\"enabled\":1}", &req, &err));
+
+    /* rtc_get / rtc_set */
+    TEST_ASSERT_TRUE(parse_json("{\"type\":\"admin\",\"id\":81,\"op\":\"rtc_get\"}", &req, &err));
+    TEST_ASSERT_EQUAL_INT(DKS_ADMIN_OP_RTC_GET, req.op);
+    TEST_ASSERT_TRUE(parse_json("{\"type\":\"admin\",\"id\":82,\"op\":\"rtc_set\",\"epoch\":1700000000}", &req, &err));
+    TEST_ASSERT_EQUAL_INT64(1700000000LL, req.rtc_epoch);
+    TEST_ASSERT_TRUE(parse_json("{\"type\":\"admin\",\"id\":82,\"op\":\"rtc_set\",\"epoch\":4102444800}", &req, &err));
+    TEST_ASSERT_EQUAL_INT64(4102444800LL, req.rtc_epoch);
+    TEST_ASSERT_FALSE(parse_json("{\"type\":\"admin\",\"id\":82,\"op\":\"rtc_set\",\"epoch\":1699999999}", &req, &err));
+    TEST_ASSERT_EQUAL_STRING("epoch", err.field);
+    TEST_ASSERT_FALSE(parse_json("{\"type\":\"admin\",\"id\":82,\"op\":\"rtc_set\",\"epoch\":4102444801}", &req, &err));
+    TEST_ASSERT_FALSE(parse_json("{\"type\":\"admin\",\"id\":82,\"op\":\"rtc_set\",\"epoch\":1700000000.5}", &req, &err));
+    TEST_ASSERT_FALSE(parse_json("{\"type\":\"admin\",\"id\":82,\"op\":\"rtc_set\",\"epoch\":\"1700000000\"}", &req, &err));
+    TEST_ASSERT_FALSE(parse_json("{\"type\":\"admin\",\"id\":82,\"op\":\"rtc_set\"}", &req, &err));
+
+    /* loglevel_set */
+    TEST_ASSERT_TRUE(parse_json("{\"type\":\"admin\",\"id\":83,\"op\":\"loglevel_set\",\"tag\":\"ws_link\",\"level\":\"debug\"}", &req, &err));
+    TEST_ASSERT_EQUAL_STRING("ws_link", req.log_tag);
+    TEST_ASSERT_EQUAL_STRING("debug", req.log_level);
+    TEST_ASSERT_TRUE(parse_json("{\"type\":\"admin\",\"id\":83,\"op\":\"loglevel_set\",\"tag\":\"*\",\"level\":\"verbose\"}", &req, &err));
+    TEST_ASSERT_FALSE(parse_json("{\"type\":\"admin\",\"id\":83,\"op\":\"loglevel_set\",\"tag\":\"\",\"level\":\"info\"}", &req, &err));
+    TEST_ASSERT_EQUAL_STRING("tag", err.field);
+    TEST_ASSERT_FALSE(parse_json("{\"type\":\"admin\",\"id\":83,\"op\":\"loglevel_set\",\"tag\":\"0123456789012345678901234567890x\",\"level\":\"info\"}", &req, &err));
+    TEST_ASSERT_EQUAL_STRING("tag", err.field);
+    TEST_ASSERT_FALSE(parse_json("{\"type\":\"admin\",\"id\":83,\"op\":\"loglevel_set\",\"tag\":\"a\\u0001b\",\"level\":\"info\"}", &req, &err));
+    TEST_ASSERT_FALSE(parse_json("{\"type\":\"admin\",\"id\":83,\"op\":\"loglevel_set\",\"tag\":\"x\",\"level\":\"trace\"}", &req, &err));
+    TEST_ASSERT_EQUAL_STRING("level", err.field);
+
+    /* coredump_get */
+    TEST_ASSERT_TRUE(parse_json("{\"type\":\"admin\",\"id\":84,\"op\":\"coredump_get\"}", &req, &err));
+    TEST_ASSERT_EQUAL_UINT32(0U, req.cd_offset);
+    TEST_ASSERT_EQUAL_UINT32(2048U, req.cd_max_bytes);
+    TEST_ASSERT_FALSE(req.cd_erase);
+    TEST_ASSERT_TRUE(parse_json("{\"type\":\"admin\",\"id\":84,\"op\":\"coredump_get\",\"offset\":4096,\"maxBytes\":100000}", &req, &err));
+    TEST_ASSERT_EQUAL_UINT32(4096U, req.cd_offset);
+    TEST_ASSERT_EQUAL_UINT32(2048U, req.cd_max_bytes);
+    TEST_ASSERT_TRUE(parse_json("{\"type\":\"admin\",\"id\":84,\"op\":\"coredump_get\",\"maxBytes\":0}", &req, &err));
+    TEST_ASSERT_EQUAL_UINT32(1U, req.cd_max_bytes);
+    TEST_ASSERT_TRUE(parse_json("{\"type\":\"admin\",\"id\":84,\"op\":\"coredump_get\",\"erase\":true}", &req, &err));
+    TEST_ASSERT_TRUE(req.cd_erase);
+    TEST_ASSERT_FALSE(parse_json("{\"type\":\"admin\",\"id\":84,\"op\":\"coredump_get\",\"erase\":\"yes\"}", &req, &err));
+    TEST_ASSERT_EQUAL_STRING("erase", err.field);
+    TEST_ASSERT_FALSE(parse_json("{\"type\":\"admin\",\"id\":84,\"op\":\"coredump_get\",\"offset\":-1}", &req, &err));
+    TEST_ASSERT_EQUAL_STRING("offset", err.field);
+}
+
 void register_admin_req_tests(void)
 {
     RUN_TEST(test_admin_envelope_and_unknown_op);
@@ -449,4 +573,6 @@ void register_admin_req_tests(void)
     RUN_TEST(test_admin_build_error_and_trimming);
     RUN_TEST(test_admin_local_auth_grant_and_user_set);
     RUN_TEST(test_admin_ota_ops);
+    RUN_TEST(test_admin_config_set_device_fields);
+    RUN_TEST(test_admin_device_control_ops);
 }

@@ -319,6 +319,7 @@ void ws_bridge_append_features(cJSON *features)
     }
     cJSON_AddItemToArray(features, cJSON_CreateString("e220_config"));
     cJSON_AddItemToArray(features, cJSON_CreateString("admin"));
+    cJSON_AddItemToArray(features, cJSON_CreateString("device_admin"));
 }
 
 void ws_bridge_populate_features(cJSON *features)

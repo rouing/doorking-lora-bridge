@@ -35,6 +35,9 @@ void prov_mgr_on_ws_welcome(void);
 void prov_mgr_on_ws_disconnect(void);
 void prov_mgr_on_linked_changed(bool linked);
 dks_bt_manual_result_t prov_mgr_ble_manual_start(void);
+/** Remote-admin BLE toggle (bypasses the offline-recovery policy). Returns the resulting active state. */
+bool prov_mgr_ble_set_enabled(bool enabled);
+bool prov_mgr_is_ble_active(void);
 #else
 static inline void prov_mgr_bt_tick(uint64_t now_s) { (void)now_s; }
 static inline void prov_mgr_on_ws_welcome(void) {}
@@ -44,6 +47,8 @@ static inline dks_bt_manual_result_t prov_mgr_ble_manual_start(void)
 {
     return DKS_BT_MANUAL_IGNORED_UNLINKED;
 }
+static inline bool prov_mgr_ble_set_enabled(bool enabled) { (void)enabled; return false; }
+static inline bool prov_mgr_is_ble_active(void) { return false; }
 #endif
 
 #ifdef __cplusplus

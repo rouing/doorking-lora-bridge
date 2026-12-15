@@ -177,6 +177,38 @@ dks_bt_manual_result_t prov_mgr_ble_manual_start(void)
     xSemaphoreGive(s_bt_apply_mutex);
     return res;
 }
+
+bool prov_mgr_ble_set_enabled(bool enabled)
+{
+    if (!s_mutex || !s_bt_apply_mutex) {
+        return false;
+    }
+    xSemaphoreTake(s_bt_apply_mutex, portMAX_DELAY);
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    bool was_active = s_ble_active;
+    xSemaphoreGive(s_mutex);
+    dks_bt_action_t act = {0};
+    act.should_start_adv = enabled;
+    act.should_stop_adv = !enabled;
+    apply_bt_action_locked(&act, was_active);
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    s_bt_policy.ble_active = s_ble_active;
+    bool now_active = s_ble_active;
+    xSemaphoreGive(s_mutex);
+    xSemaphoreGive(s_bt_apply_mutex);
+    return now_active;
+}
+
+bool prov_mgr_is_ble_active(void)
+{
+    if (!s_mutex) {
+        return false;
+    }
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    bool active = s_ble_active;
+    xSemaphoreGive(s_mutex);
+    return active;
+}
 #endif
 
 esp_err_t prov_mgr_init(void)
