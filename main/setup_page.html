@@ -522,7 +522,8 @@ progress{width:100%;height:14px;margin-top:10px}
   function showLinkedSignedOut(msg) {
     clearSec2Session();
     byId("setupCard").classList.add("hidden");
-    byId("otaCard").classList.add("hidden");
+    var otaCardHide = byId("otaCard");
+    if (otaCardHide) otaCardHide.classList.add("hidden");
     byId("loginCard").classList.remove("hidden");
     byId("loginBtn").disabled = false;
     if (msg) setMsg("loginMsg", msg, true);
@@ -645,7 +646,8 @@ progress{width:100%;height:14px;margin-top:10px}
     if (location.search) history.replaceState(null, "", location.pathname || "/");
     var handedOffUrl = (rawServerUrl && SERVER_URL_RE.test(rawServerUrl)) ? rawServerUrl : "";
 
-    byId("otaBtn").addEventListener("click", startOta);
+    var otaBtnEl = byId("otaBtn");
+    if (otaBtnEl) otaBtnEl.addEventListener("click", startOta);
     byId("ethUseStatic").addEventListener("change", syncStaticVisibility);
     byId("serverUrl").addEventListener("input", function () { updateTargetNotice(byId("serverUrl").value.trim()); });
 
@@ -660,7 +662,8 @@ progress{width:100%;height:14px;margin-top:10px}
         setMsg("loginMsg", "", false);
         byId("loginCard").classList.add("hidden");
         byId("setupCard").classList.remove("hidden");
-        byId("otaCard").classList.remove("hidden");
+        var otaCardEl = byId("otaCard");
+        if (otaCardEl) otaCardEl.classList.remove("hidden");
         byId("setupTitle").textContent = "Configure Bridge (Encrypted)";
         byId("identBtn").classList.remove("hidden");
         byId("logoutBtn").classList.remove("hidden");
@@ -754,7 +757,8 @@ progress{width:100%;height:14px;margin-top:10px}
           byId("claimCode").textContent = info.claimCode ? String(info.claimCode) : "-";
           byId("loginCard").classList.add("hidden");
           byId("setupCard").classList.remove("hidden");
-          byId("otaCard").classList.remove("hidden");
+          var otaCardShow = byId("otaCard");
+          if (otaCardShow) otaCardShow.classList.remove("hidden");
           if (rawServerUrl && !handedOffUrl) {
             setMsg("statusMsg", "The link carried an invalid server address.", true);
           }

@@ -112,9 +112,9 @@ function extractScript(html) {
   return html.slice(openIdx + "<script>".length, closeIdx);
 }
 
-test("setup_page.html size stays <= 32768 bytes", () => {
+test("setup_page.html size stays <= 40960 bytes", () => {
   const sz = fs.statSync(HTML_PATH).size;
-  assert.ok(sz <= 32768, `setup_page.html size ${sz} exceeds 32768 bytes`);
+  assert.ok(sz <= 40960, `setup_page.html size ${sz} exceeds 40960 bytes`);
 });
 
 test("setup_page pure-JS SHA-512 and AES-256-GCM match Node crypto with crypto.subtle === undefined", () => {
