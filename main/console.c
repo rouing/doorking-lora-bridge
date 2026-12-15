@@ -216,7 +216,12 @@ static ssize_t console_linenoise_read(int fd, void *buf, size_t count)
             (void)esp_task_wdt_reset();
             vTaskDelay(pdMS_TO_TICKS(35));
         }
-        *(uint8_t *)buf = s_peek_ch;
+        uint8_t ch = s_peek_ch;
+        if (ch == '\r') {
+            s_prev_cr = true;
+            ch = '\n';
+        }
+        *(uint8_t *)buf = ch;
         return 1;
     }
 
@@ -292,6 +297,11 @@ static ssize_t console_linenoise_read(int fd, void *buf, size_t count)
             continue;
         }
         s_prev_cr = (b == '\r');
+        if (b == '\r') {
+            /* ESP-IDF linenoise treats '\n' (0x0A) as ENTER; direct uart_read_bytes
+             * bypasses uart_vfs_dev CR->LF translation. */
+            b = '\n';
+        }
 
         *(uint8_t *)buf = b;
         return 1;
@@ -4546,6 +4556,10 @@ static int cmd_ota_fn(int argc, char **argv)
     if (strcasecmp(sub, "update") == 0) {
         if (s_ota_args.what->count != 1) {
             print_ota_usage();
+            return 1;
+        }
+        if (ota_mgr_is_active()) {
+            write_str("error: ota_busy: an OTA update is already in progress. Run \"ota watch\" or \"ota status\" to monitor it.\r\n");
             return 1;
         }
         const char *ver = s_ota_args.what->sval[0];
