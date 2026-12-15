@@ -320,8 +320,11 @@ static esp_err_t e220_do_read(rct_io_ctx_t *ctx, dks_e220_cfg_t *cfg, bool ident
         return ESP_ERR_INVALID_RESPONSE;
     }
     if (ident) {
-        e220_query_text(ctx, "AT+FWCODE=?\r\n", 17, 300, cfg->fw_code, sizeof(cfg->fw_code));
-        e220_query_text(ctx, "AT+DEVTYPE=?\r\n", 23, 400, cfg->dev_type, sizeof(cfg->dev_type));
+        /* DSD.cs sends AT+FWCODE=? and AT+DEVTYPE=? without CRLF and sleeps ~80 ms between queries. */
+        vTaskDelay(pdMS_TO_TICKS(80));
+        e220_query_text(ctx, "AT+FWCODE=?", 17, 300, cfg->fw_code, sizeof(cfg->fw_code));
+        vTaskDelay(pdMS_TO_TICKS(80));
+        e220_query_text(ctx, "AT+DEVTYPE=?", 23, 400, cfg->dev_type, sizeof(cfg->dev_type));
     }
     return ESP_OK;
 }
