@@ -15,11 +15,10 @@
 #include "esp_attr.h"
 #include "esp_hosted_host_fw_ver.h"
 #include "esp_log.h"
+#include "esp_ota_ops.h"
 #include "esp_task_wdt.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "nvs.h"
-#include "psa/crypto.h"
 #include "restart_gate.h"
 
 static const char *TAG = "c6_ota";
@@ -29,33 +28,6 @@ static const char *TAG = "c6_ota";
 #define C6_OTA_CHUNK_CAP     1400u
 #define C6_OTA_BOOT_WAIT_SLICES 5
 #define C6_OTA_BOOT_SLICE_MS 500u
-#define C6_OTA_NVS_NS        "bridge_cfg"
-#define C6_OTA_NVS_KEY_SHA   "c6_cp_sha"
-
-static bool c6_ota_nvs_sha_matches(const uint8_t sha[32])
-{
-    nvs_handle_t h = 0;
-    if (nvs_open(C6_OTA_NVS_NS, NVS_READONLY, &h) != ESP_OK) {
-        return false;
-    }
-    uint8_t stored[32];
-    size_t len = sizeof(stored);
-    esp_err_t err = nvs_get_blob(h, C6_OTA_NVS_KEY_SHA, stored, &len);
-    nvs_close(h);
-    return (err == ESP_OK && len == sizeof(stored) && memcmp(stored, sha, sizeof(stored)) == 0);
-}
-
-static void c6_ota_nvs_sha_save(const uint8_t sha[32])
-{
-    nvs_handle_t h = 0;
-    if (nvs_open(C6_OTA_NVS_NS, NVS_READWRITE, &h) != ESP_OK) {
-        return;
-    }
-    if (nvs_set_blob(h, C6_OTA_NVS_KEY_SHA, sha, 32) == ESP_OK) {
-        (void)nvs_commit(h);
-    }
-    nvs_close(h);
-}
 
 typedef struct {
     uint32_t magic;
@@ -97,27 +69,22 @@ esp_err_t c6_ota_ensure_updated(void)
         return ESP_ERR_INVALID_SIZE;
     }
 
-    uint8_t fw_sha[32] = {0};
-    size_t fw_sha_len = 0;
-    bool have_sha = (psa_hash_compute(PSA_ALG_SHA_256,
-                                      _binary_c6_cp_fw_bin_start, total_size,
-                                      fw_sha, sizeof(fw_sha), &fw_sha_len) == PSA_SUCCESS &&
-                     fw_sha_len == sizeof(fw_sha));
-
     eh_host_coprocessor_fwver_t slave_ver = {0};
     esp_err_t ver_err = eh_host_sys_get_cp_fw_version(&slave_ver);
     if (ver_err == ESP_OK) {
         if (slave_ver.major1 == ESP_HOSTED_VERSION_MAJOR_1 &&
             slave_ver.minor1 == ESP_HOSTED_VERSION_MINOR_1 &&
-            (!have_sha || c6_ota_nvs_sha_matches(fw_sha))) {
+            slave_ver.patch1 == ESP_HOSTED_VERSION_PATCH_1) {
             s_rtc_guard.attempts = 0;
-            ESP_LOGI(TAG, "ESP32-C6 coprocessor v%" PRIu32 ".%" PRIu32 ".%" PRIu32 " matches embedded image; skipping OTA",
+            ESP_LOGI(TAG, "ESP32-C6 coprocessor v%" PRIu32 ".%" PRIu32 ".%" PRIu32 " matches host; skipping OTA",
                      slave_ver.major1, slave_ver.minor1, slave_ver.patch1);
             return ESP_OK;
         }
         if (slave_ver.major1 > ESP_HOSTED_VERSION_MAJOR_1 ||
             (slave_ver.major1 == ESP_HOSTED_VERSION_MAJOR_1 &&
-             slave_ver.minor1 > ESP_HOSTED_VERSION_MINOR_1)) {
+             (slave_ver.minor1 > ESP_HOSTED_VERSION_MINOR_1 ||
+              (slave_ver.minor1 == ESP_HOSTED_VERSION_MINOR_1 &&
+               slave_ver.patch1 > ESP_HOSTED_VERSION_PATCH_1)))) {
             s_rtc_guard.attempts = 0;
             ESP_LOGW(TAG, "ESP32-C6 coprocessor v%" PRIu32 ".%" PRIu32 ".%" PRIu32
                      " is newer than host v%u.%u.%u; skipping OTA",
@@ -127,6 +94,17 @@ esp_err_t c6_ota_ensure_updated(void)
                      (unsigned)ESP_HOSTED_VERSION_PATCH_1);
             return ESP_OK;
         }
+        /* Never reboot the P4 for a C6 SDIO OTA while the P4 itself is PENDING_VERIFY:
+         * rebooting before ws_link's welcome marks the P4 app valid causes the bootloader
+         * to immediately roll the P4 back to the previous OTA slot! */
+        const esp_partition_t *running = esp_ota_get_running_partition();
+        esp_ota_img_states_t ota_state = ESP_OTA_IMG_VALID;
+        if (running != NULL &&
+            esp_ota_get_state_partition(running, &ota_state) == ESP_OK &&
+            ota_state == ESP_OTA_IMG_PENDING_VERIFY) {
+            ESP_LOGW(TAG, "P4 app is PENDING_VERIFY; deferring ESP32-C6 OTA until after host OTA is confirmed");
+            return ESP_OK;
+        }
         ESP_LOGW(TAG, "ESP32-C6 coprocessor v%" PRIu32 ".%" PRIu32 ".%" PRIu32
                  " needs embedded v%u.%u.%u update; starting SDIO OTA",
                  slave_ver.major1, slave_ver.minor1, slave_ver.patch1,
@@ -134,6 +112,15 @@ esp_err_t c6_ota_ensure_updated(void)
                  (unsigned)ESP_HOSTED_VERSION_MINOR_1,
                  (unsigned)ESP_HOSTED_VERSION_PATCH_1);
     } else {
+        const esp_partition_t *running = esp_ota_get_running_partition();
+        esp_ota_img_states_t ota_state = ESP_OTA_IMG_VALID;
+        if (running != NULL &&
+            esp_ota_get_state_partition(running, &ota_state) == ESP_OK &&
+            ota_state == ESP_OTA_IMG_PENDING_VERIFY) {
+            ESP_LOGW(TAG, "P4 app is PENDING_VERIFY and C6 version query failed (%s); deferring C6 OTA",
+                     esp_err_to_name(ver_err));
+            return ESP_OK;
+        }
         ESP_LOGW(TAG, "Could not query ESP32-C6 coprocessor version (%s); attempting SDIO OTA",
                  esp_err_to_name(ver_err));
     }
@@ -203,9 +190,6 @@ esp_err_t c6_ota_ensure_updated(void)
         ESP_LOGI(TAG, "ESP32-C6 activate skipped (slave version < 2.6.0 or unknown)");
     }
 
-    if (have_sha) {
-        c6_ota_nvs_sha_save(fw_sha);
-    }
     (void)eh_host_deinit();
 
     ESP_LOGW(TAG, "Waiting 2500 ms for ESP32-C6 pending-verify boot before host restart...");
