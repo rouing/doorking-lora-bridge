@@ -11,6 +11,7 @@
 #include "esp_http_client.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
+#include "esp_random.h"
 #include "esp_partition.h"
 #include "esp_task_wdt.h"
 #include "esp_timer.h"
@@ -60,6 +61,21 @@ static char s_ota_token[DKS_OTA_TOKEN_MAX];
 static char s_auth_header[DKS_OTA_TOKEN_MAX + 16U];
 static uint8_t s_hdr_buf[DKS_OTA_APP_DESC_MIN_LEN];
 static uint8_t s_chunk_buf[OTA_CHUNK_BUF_BYTES];
+
+/* Local streaming OTA session (guarded by s_ota_mutex). */
+#define OTA_LOCAL_IDLE_TIMEOUT_US (120ULL * 1000000ULL)
+static struct {
+    bool active;
+    bool hash_begun;
+    esp_ota_handle_t handle;
+    const esp_partition_t *part;
+    psa_hash_operation_t hash;
+    size_t total;
+    size_t written;
+    uint8_t expected_sha[32];
+    char token[OTA_MGR_LOCAL_TOKEN_HEX_LEN + 1U];
+    int64_t last_activity_us;
+} s_local;
 
 static bool partition_is_pending_verify(void)
 {
@@ -528,9 +544,297 @@ bool ota_mgr_is_active(void)
         return false;
     }
     xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
-    bool active = s_active;
+    bool active = s_active || s_local.active;
     xSemaphoreGive(s_ota_mutex);
     return active;
+}
+
+static void local_set_err(char *err_out, size_t err_cap, const char *msg)
+{
+    if (err_out && err_cap > 0U) {
+        snprintf(err_out, err_cap, "%s", msg);
+    }
+}
+
+/* Caller holds s_ota_mutex. */
+static void local_teardown_locked(const char *state)
+{
+    if (s_local.hash_begun) {
+        (void)psa_hash_abort(&s_local.hash);
+        s_local.hash_begun = false;
+    }
+    if (s_local.active) {
+        (void)esp_ota_abort(s_local.handle);
+    }
+    s_local.active = false;
+    s_local.handle = 0;
+    s_local.part = NULL;
+    mbedtls_platform_zeroize(s_local.token, sizeof(s_local.token));
+    mbedtls_platform_zeroize(s_local.expected_sha, sizeof(s_local.expected_sha));
+    snprintf(s_state, sizeof(s_state), "%s", state);
+}
+
+esp_err_t ota_mgr_local_begin(const char *board_variant, size_t total_size, const char *sha256_hex,
+                              char *upload_token_out, size_t token_cap, char *err_out, size_t err_cap)
+{
+    local_set_err(err_out, err_cap, "");
+    if (!s_ota_mutex || !upload_token_out || token_cap < OTA_MGR_LOCAL_TOKEN_HEX_LEN + 1U) {
+        local_set_err(err_out, err_cap, "ota_busy");
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (ota_mgr_is_active()) {
+        local_set_err(err_out, err_cap, "ota_busy");
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (ws_bridge_is_session_active()) {
+        local_set_err(err_out, err_cap, "session_open");
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (usb_serial_host_txn_active() || radio_txn_is_update_mode()) {
+        local_set_err(err_out, err_cap, "radio_busy");
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (dks_restart_gate_is_pending()) {
+        local_set_err(err_out, err_cap, "restart_pending");
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!board_variant || strcmp(board_variant, CONFIG_DKS_BOARD_VARIANT) != 0) {
+        local_set_err(err_out, err_cap, "variant_mismatch");
+        return ESP_ERR_INVALID_ARG;
+    }
+    const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
+    if (!part || total_size == 0U || total_size > part->size) {
+        local_set_err(err_out, err_cap, "invalid_size");
+        return ESP_ERR_INVALID_ARG;
+    }
+    uint8_t sha[32];
+    if (!sha256_hex || !hex_to_bytes32(sha256_hex, sha)) {
+        local_set_err(err_out, err_cap, "invalid_sha256");
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+    if (s_active || s_local.active) {
+        xSemaphoreGive(s_ota_mutex);
+        local_set_err(err_out, err_cap, "ota_busy");
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_ota_handle_t handle = 0;
+    if (esp_ota_begin(part, total_size, &handle) != ESP_OK) {
+        xSemaphoreGive(s_ota_mutex);
+        local_set_err(err_out, err_cap, "ota_begin_failed");
+        return ESP_FAIL;
+    }
+    psa_hash_operation_t hash_init = PSA_HASH_OPERATION_INIT;
+    s_local.hash = hash_init;
+    if (psa_crypto_init() != PSA_SUCCESS ||
+        psa_hash_setup(&s_local.hash, PSA_ALG_SHA_256) != PSA_SUCCESS) {
+        (void)esp_ota_abort(handle);
+        xSemaphoreGive(s_ota_mutex);
+        local_set_err(err_out, err_cap, "hash_failed");
+        return ESP_FAIL;
+    }
+    uint8_t rnd[OTA_MGR_LOCAL_TOKEN_HEX_LEN / 2U];
+    esp_fill_random(rnd, sizeof(rnd));
+    for (size_t i = 0U; i < sizeof(rnd); i++) {
+        snprintf(&s_local.token[i * 2U], 3U, "%02x", rnd[i]);
+    }
+    mbedtls_platform_zeroize(rnd, sizeof(rnd));
+
+    s_local.hash_begun = true;
+    s_local.handle = handle;
+    s_local.part = part;
+    s_local.total = total_size;
+    s_local.written = 0U;
+    memcpy(s_local.expected_sha, sha, sizeof(sha));
+    s_local.last_activity_us = esp_timer_get_time();
+    s_local.active = true;
+
+    s_release_id[0] = '\0';
+    s_version[0] = '\0';
+    s_expected_size = (uint32_t)total_size;
+    s_bytes_written = 0U;
+    s_percent = 0U;
+    snprintf(s_state, sizeof(s_state), "downloading");
+    snprintf(upload_token_out, token_cap, "%s", s_local.token);
+    xSemaphoreGive(s_ota_mutex);
+    ESP_LOGI(TAG, "Local OTA begin: %u bytes", (unsigned)total_size);
+    return ESP_OK;
+}
+
+esp_err_t ota_mgr_local_write(size_t offset, const uint8_t *data, size_t len,
+                              size_t *expected_offset_out, char *err_out, size_t err_cap)
+{
+    local_set_err(err_out, err_cap, "");
+    if (!s_ota_mutex) {
+        local_set_err(err_out, err_cap, "not_active");
+        return ESP_ERR_INVALID_STATE;
+    }
+    xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+    if (!s_local.active) {
+        xSemaphoreGive(s_ota_mutex);
+        local_set_err(err_out, err_cap, "not_active");
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (expected_offset_out) {
+        *expected_offset_out = s_local.written;
+    }
+    if (offset != s_local.written) {
+        xSemaphoreGive(s_ota_mutex);
+        local_set_err(err_out, err_cap, "offset_mismatch");
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!data || len == 0U || len > s_local.total - s_local.written) {
+        xSemaphoreGive(s_ota_mutex);
+        local_set_err(err_out, err_cap, "invalid_size");
+        return ESP_ERR_INVALID_ARG;
+    }
+    bool wdt = (esp_task_wdt_status(NULL) == ESP_OK);
+    esp_err_t rc = ESP_OK;
+    const char *emsg = NULL;
+    if (psa_hash_update(&s_local.hash, data, len) != PSA_SUCCESS) {
+        rc = ESP_FAIL;
+        emsg = "hash_failed";
+    } else {
+        if (wdt) {
+            (void)esp_task_wdt_reset();
+        }
+        if (esp_ota_write(s_local.handle, data, len) != ESP_OK) {
+            rc = ESP_FAIL;
+            emsg = "write_failed";
+        }
+        if (wdt) {
+            (void)esp_task_wdt_reset();
+        }
+    }
+    if (rc != ESP_OK) {
+        local_teardown_locked("idle");
+        xSemaphoreGive(s_ota_mutex);
+        local_set_err(err_out, err_cap, emsg);
+        return rc;
+    }
+    s_local.written += len;
+    s_local.last_activity_us = esp_timer_get_time();
+    s_bytes_written = (uint32_t)s_local.written;
+    s_percent = dks_ota_calc_percent(s_bytes_written, (uint32_t)s_local.total);
+    if (expected_offset_out) {
+        *expected_offset_out = s_local.written;
+    }
+    xSemaphoreGive(s_ota_mutex);
+    return ESP_OK;
+}
+
+esp_err_t ota_mgr_local_finish(char *err_out, size_t err_cap)
+{
+    local_set_err(err_out, err_cap, "");
+    if (!s_ota_mutex) {
+        local_set_err(err_out, err_cap, "not_active");
+        return ESP_ERR_INVALID_STATE;
+    }
+    xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+    if (!s_local.active) {
+        xSemaphoreGive(s_ota_mutex);
+        local_set_err(err_out, err_cap, "not_active");
+        return ESP_ERR_INVALID_STATE;
+    }
+    const char *emsg = NULL;
+    snprintf(s_state, sizeof(s_state), "verifying");
+    if (s_local.written != s_local.total) {
+        emsg = "incomplete";
+        goto fail;
+    }
+    uint8_t actual[32];
+    size_t actual_len = 0U;
+    psa_status_t pst = psa_hash_finish(&s_local.hash, actual, sizeof(actual), &actual_len);
+    s_local.hash_begun = false;
+    uint8_t diff = 0U;
+    for (size_t i = 0U; i < 32U; i++) {
+        diff |= (uint8_t)(actual[i] ^ s_local.expected_sha[i]);
+    }
+    if (pst != PSA_SUCCESS || actual_len != 32U || diff != 0U) {
+        emsg = "sha256_mismatch";
+        goto fail;
+    }
+    bool wdt = (esp_task_wdt_status(NULL) == ESP_OK);
+    if (wdt) {
+        (void)esp_task_wdt_reset();
+    }
+    esp_err_t err = esp_ota_end(s_local.handle);
+    s_local.active = false; /* esp_ota_end always frees the handle */
+    if (wdt) {
+        (void)esp_task_wdt_reset();
+    }
+    if (err != ESP_OK) {
+        emsg = "verify_failed";
+        goto fail;
+    }
+    dks_restart_action_t ract = dks_restart_gate_reserve(DKS_RESTART_TIMER);
+    if (ract != DKS_RESTART_PROCEED && ract != DKS_RESTART_WAIT_RCT) {
+        emsg = "restart_busy";
+        goto fail;
+    }
+    if (esp_ota_set_boot_partition(s_local.part) != ESP_OK) {
+        dks_restart_gate_release();
+        emsg = "set_boot_failed";
+        goto fail;
+    }
+    if (dks_restart_gate_commit_ms(DKS_RESTART_REASON_OTA, 2000U) != ESP_OK) {
+        emsg = "restart_failed";
+        goto fail;
+    }
+    local_teardown_locked("rebooting");
+    xSemaphoreGive(s_ota_mutex);
+    ESP_LOGI(TAG, "Local OTA complete; restarting");
+    return ESP_OK;
+
+fail:
+    local_teardown_locked("idle");
+    xSemaphoreGive(s_ota_mutex);
+    local_set_err(err_out, err_cap, emsg);
+    return ESP_FAIL;
+}
+
+void ota_mgr_local_abort(void)
+{
+    if (!s_ota_mutex) {
+        return;
+    }
+    xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+    if (s_local.active) {
+        local_teardown_locked("idle");
+        ESP_LOGW(TAG, "Local OTA aborted");
+    }
+    xSemaphoreGive(s_ota_mutex);
+}
+
+bool ota_mgr_local_verify_token(const char *token)
+{
+    if (!s_ota_mutex || !token) {
+        return false;
+    }
+    size_t n = strnlen(token, OTA_MGR_LOCAL_TOKEN_HEX_LEN + 1U);
+    xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+    bool ok = s_local.active && n == OTA_MGR_LOCAL_TOKEN_HEX_LEN;
+    if (ok) {
+        uint8_t diff = 0U;
+        for (size_t i = 0U; i < OTA_MGR_LOCAL_TOKEN_HEX_LEN; i++) {
+            diff |= (uint8_t)((uint8_t)token[i] ^ (uint8_t)s_local.token[i]);
+        }
+        ok = (diff == 0U);
+    }
+    xSemaphoreGive(s_ota_mutex);
+    return ok;
+}
+
+bool ota_mgr_local_is_active(void)
+{
+    if (!s_ota_mutex) {
+        return false;
+    }
+    xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+    bool a = s_local.active;
+    xSemaphoreGive(s_ota_mutex);
+    return a;
 }
 
 bool ota_mgr_is_rollback_pending(void)
@@ -713,7 +1017,12 @@ void ota_mgr_tick_rollback(void)
     }
 
     xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
-    if (s_rollback_triggered || s_active) {
+    if (s_local.active &&
+        (uint64_t)(esp_timer_get_time() - s_local.last_activity_us) > OTA_LOCAL_IDLE_TIMEOUT_US) {
+        ESP_LOGW(TAG, "Local OTA idle timeout; aborting");
+        local_teardown_locked("idle");
+    }
+    if (s_rollback_triggered || s_active || s_local.active) {
         xSemaphoreGive(s_ota_mutex);
         return;
     }

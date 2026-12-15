@@ -28,6 +28,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .msg{font-size:.86rem;margin:10px 0 0;min-height:1.2em}
 .msg.ok{color:var(--ok)}
 .msg.err{color:var(--err)}
+progress{width:100%;height:14px;margin-top:10px}
 .hidden{display:none}
 </style>
 </head>
@@ -87,6 +88,16 @@ button:disabled{opacity:.5;cursor:not-allowed}
       </div>
       <p id="statusMsg" class="msg"></p>
     </form>
+  </div>
+  <div class="card hidden" id="otaCard">
+    <h2>Local Firmware Update (LAN OTA)</h2>
+    <label for="otaFile">Firmware image (.bin) for this board</label>
+    <input id="otaFile" type="file" accept=".bin">
+    <div class="row">
+      <button id="otaBtn" type="button">Upload &amp; Install</button>
+    </div>
+    <progress id="otaProg" max="100" value="0" class="hidden"></progress>
+    <p id="otaMsg" class="msg"></p>
   </div>
 </div>
 <script>
@@ -511,6 +522,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
   function showLinkedSignedOut(msg) {
     clearSec2Session();
     byId("setupCard").classList.add("hidden");
+    byId("otaCard").classList.add("hidden");
     byId("loginCard").classList.remove("hidden");
     byId("loginBtn").disabled = false;
     if (msg) setMsg("loginMsg", msg, true);
@@ -533,12 +545,107 @@ button:disabled{opacity:.5;cursor:not-allowed}
     else if (loadedServerUrl) { byId("serverUrl").value = loadedServerUrl; updateTargetNotice(loadedServerUrl); }
   }
 
+  /* Pure-JS SHA-256 (crypto.subtle is unavailable on plain http://). */
+  function sha256Hex(m) {
+    var K = [], H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    var p = 2, n = 0, i, j;
+    while (n < 64) {
+      for (i = 2; i * i <= p && p % i; i++) {}
+      if (i * i > p) { K[n++] = (Math.pow(p, 1 / 3) % 1 * 4294967296) | 0; }
+      p++;
+    }
+    var len = m.length, padLen = ((len + 9 + 63) >> 6) << 6, b = new Uint8Array(padLen);
+    b.set(m); b[len] = 0x80;
+    var dv = new DataView(b.buffer);
+    dv.setUint32(padLen - 8, Math.floor(len / 536870912));
+    dv.setUint32(padLen - 4, (len << 3) >>> 0);
+    var w = new Array(64);
+    for (var o = 0; o < padLen; o += 64) {
+      for (i = 0; i < 16; i++) w[i] = dv.getUint32(o + i * 4);
+      for (i = 16; i < 64; i++) {
+        var a15 = w[i - 15], a2 = w[i - 2];
+        var s0 = ((a15 >>> 7) | (a15 << 25)) ^ ((a15 >>> 18) | (a15 << 14)) ^ (a15 >>> 3);
+        var s1 = ((a2 >>> 17) | (a2 << 15)) ^ ((a2 >>> 19) | (a2 << 13)) ^ (a2 >>> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
+      }
+      var v = H.slice();
+      for (i = 0; i < 64; i++) {
+        var e = v[4], a = v[0];
+        var t1 = (v[7] + (((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7))) +
+                 ((e & v[5]) ^ (~e & v[6])) + K[i] + w[i]) | 0;
+        var t2 = ((((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10))) +
+                 ((a & v[1]) ^ (a & v[2]) ^ (v[1] & v[2]))) | 0;
+        v = [(t1 + t2) | 0, a, v[1], v[2], (v[3] + t1) | 0, e, v[5], v[6]];
+      }
+      for (i = 0; i < 8; i++) H[i] = (H[i] + v[i]) | 0;
+    }
+    var hex = "";
+    for (j = 0; j < 8; j++) hex += ("00000000" + (H[j] >>> 0).toString(16)).slice(-8);
+    return hex;
+  }
+
+  function sendCtrl(payload) {
+    if (isLinked) return sendSec2Cmd(payload);
+    return fetch("/api/prov/cmd", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-DKS-Bridge": "1" },
+      body: JSON.stringify(payload)
+    }).then(function (r) { return r.json(); });
+  }
+
+  function uploadOta(buf, token) {
+    return new Promise(function (resolve, reject) {
+      var xhr = new XMLHttpRequest();
+      xhr.open("POST", "/api/ota");
+      xhr.setRequestHeader("X-DKS-OTA-Token", token);
+      xhr.setRequestHeader("Content-Type", "application/octet-stream");
+      xhr.upload.onprogress = function (ev) {
+        if (ev.lengthComputable) byId("otaProg").value = Math.round(ev.loaded * 100 / ev.total);
+      };
+      xhr.onload = function () {
+        var j = {};
+        try { j = JSON.parse(xhr.responseText); } catch (e) {}
+        if (xhr.status === 200 && j.ok) resolve(j);
+        else reject(new Error(j.error || ("http_" + xhr.status)));
+      };
+      xhr.onerror = function () { reject(new Error("network_error")); };
+      xhr.send(buf);
+    });
+  }
+
+  function startOta() {
+    var f = byId("otaFile").files[0], btn = byId("otaBtn"), prog = byId("otaProg");
+    if (!f) { setMsg("otaMsg", "Choose a .bin firmware file first.", true); return; }
+    btn.disabled = true; prog.value = 0; prog.classList.remove("hidden");
+    setMsg("otaMsg", "Reading and hashing image...", false);
+    var board = byId("boardVariant").textContent, token = "";
+    f.arrayBuffer().then(function (ab) {
+      var buf = new Uint8Array(ab);
+      var sha = sha256Hex(buf);
+      setMsg("otaMsg", "Starting update...", false);
+      return sendCtrl({ op: "ota_begin", boardVariant: board, size: buf.length, sha256: sha }).then(function (r) {
+        if (!r || !r.ok || !r.uploadToken) throw new Error((r && r.error) || "ota_begin_failed");
+        token = String(r.uploadToken);
+        setMsg("otaMsg", "Uploading...", false);
+        return uploadOta(buf, token);
+      });
+    }).then(function () {
+      prog.value = 100;
+      setMsg("otaMsg", "Installed. Bridge is restarting...", false);
+    }).catch(function (err) {
+      sendCtrl({ op: "ota_abort" }).catch(function () {});
+      setMsg("otaMsg", "Update failed: " + (err && err.message ? err.message : "error"), true);
+      btn.disabled = false;
+    });
+  }
+
   function init() {
     var params = new URLSearchParams(location.search || "");
     var rawServerUrl = params.get("serverUrl");
     if (location.search) history.replaceState(null, "", location.pathname || "/");
     var handedOffUrl = (rawServerUrl && SERVER_URL_RE.test(rawServerUrl)) ? rawServerUrl : "";
 
+    byId("otaBtn").addEventListener("click", startOta);
     byId("ethUseStatic").addEventListener("change", syncStaticVisibility);
     byId("serverUrl").addEventListener("input", function () { updateTargetNotice(byId("serverUrl").value.trim()); });
 
@@ -553,6 +660,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
         setMsg("loginMsg", "", false);
         byId("loginCard").classList.add("hidden");
         byId("setupCard").classList.remove("hidden");
+        byId("otaCard").classList.remove("hidden");
         byId("setupTitle").textContent = "Configure Bridge (Encrypted)";
         byId("identBtn").classList.remove("hidden");
         byId("logoutBtn").classList.remove("hidden");
@@ -646,6 +754,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
           byId("claimCode").textContent = info.claimCode ? String(info.claimCode) : "-";
           byId("loginCard").classList.add("hidden");
           byId("setupCard").classList.remove("hidden");
+          byId("otaCard").classList.remove("hidden");
           if (rawServerUrl && !handedOffUrl) {
             setMsg("statusMsg", "The link carried an invalid server address.", true);
           }

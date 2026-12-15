@@ -21,6 +21,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "mbedtls/platform_util.h"
+#include "ota_mgr.h"
 #include "restart_gate.h"
 #include "sec2_mgr.h"
 #include "usb_serial_host.h"
@@ -626,6 +627,47 @@ esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json,
         cJSON_Delete(root);
         prov_mgr_trigger_identify_s(seconds);
         int n = snprintf(resp_buf, resp_size, "{\"ok\":true,\"op\":\"identify\"}");
+        return (n > 0 && (size_t)n < resp_size) ? ESP_OK : ESP_ERR_NO_MEM;
+    }
+
+    if (strcmp(op, "ota_begin") == 0) {
+        const cJSON *bv = cJSON_GetObjectItemCaseSensitive(root, "boardVariant");
+        const cJSON *sz = cJSON_GetObjectItemCaseSensitive(root, "size");
+        const cJSON *sh = cJSON_GetObjectItemCaseSensitive(root, "sha256");
+        if (!cJSON_IsString(bv) || !cJSON_IsNumber(sz) || sz->valuedouble < 1.0 ||
+            sz->valuedouble > 16777216.0 || !cJSON_IsString(sh)) {
+            cJSON_Delete(root);
+            return write_error_json("invalid_field", resp_buf, resp_size);
+        }
+        char token[OTA_MGR_LOCAL_TOKEN_HEX_LEN + 1U];
+        char err[24];
+        esp_err_t oerr = ota_mgr_local_begin(bv->valuestring, (size_t)sz->valuedouble,
+                                             sh->valuestring, token, sizeof(token),
+                                             err, sizeof(err));
+        cJSON_Delete(root);
+        if (oerr != ESP_OK) {
+            return write_error_json(err[0] ? err : "ota_failed", resp_buf, resp_size);
+        }
+        int n = snprintf(resp_buf, resp_size,
+                         "{\"ok\":true,\"uploadToken\":\"%s\",\"maxChunk\":496}", token);
+        mbedtls_platform_zeroize(token, sizeof(token));
+        return (n > 0 && (size_t)n < resp_size) ? ESP_OK : ESP_ERR_NO_MEM;
+    }
+
+    if (strcmp(op, "ota_finish") == 0) {
+        cJSON_Delete(root);
+        char err[24];
+        if (ota_mgr_local_finish(err, sizeof(err)) != ESP_OK) {
+            return write_error_json(err[0] ? err : "ota_failed", resp_buf, resp_size);
+        }
+        int n = snprintf(resp_buf, resp_size, "{\"ok\":true,\"restarting\":true}");
+        return (n > 0 && (size_t)n < resp_size) ? ESP_OK : ESP_ERR_NO_MEM;
+    }
+
+    if (strcmp(op, "ota_abort") == 0) {
+        cJSON_Delete(root);
+        ota_mgr_local_abort();
+        int n = snprintf(resp_buf, resp_size, "{\"ok\":true}");
         return (n > 0 && (size_t)n < resp_size) ? ESP_OK : ESP_ERR_NO_MEM;
     }
 

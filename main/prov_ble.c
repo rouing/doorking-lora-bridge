@@ -22,6 +22,7 @@
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
 #include "mbedtls/platform_util.h"
+#include "ota_mgr.h"
 
 static const char *TAG = "prov_ble";
 
@@ -43,12 +44,23 @@ static const ble_uuid128_t k_chr_ctrl_uuid = BLE_UUID128_INIT(
     0x00, 0x2b, 0x10, 0x5f, 0x8e, 0x6c, 0x1d, 0x9a,
     0x2e, 0x4f, 0x3c, 0x7b, 0x02, 0x00, 0xa4, 0xd9);
 
+/* d9a40003-7b3c-4f2e-9a1d-6c8e5f102b00 (little-endian): bulk OTA data */
+static const ble_uuid128_t k_chr_ota_uuid = BLE_UUID128_INIT(
+    0x00, 0x2b, 0x10, 0x5f, 0x8e, 0x6c, 0x1d, 0x9a,
+    0x2e, 0x4f, 0x3c, 0x7b, 0x03, 0x00, 0xa4, 0xd9);
+
+#define BLE_OTA_NOTIFY_STEP 16384U
+#define BLE_OTA_PKT_MAX     512U
+
 static bool s_ble_inited = false;
 static atomic_bool s_ble_synced = false;
 static atomic_bool s_ble_running = false;
 static uint8_t s_own_addr_type = 0;
 static uint16_t s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
 static uint16_t s_ctrl_val_handle = 0;
+static uint16_t s_ota_val_handle = 0;
+static atomic_bool s_ota_notify_enabled = false;
+static uint8_t s_ota_pkt[BLE_OTA_PKT_MAX];
 static uint16_t s_conn_mtu = 23;
 static atomic_bool s_notify_enabled = false;
 static char s_ble_name[24];
@@ -422,6 +434,65 @@ static int gatt_ctrl_access_cb(uint16_t conn_handle, uint16_t attr_handle,
     return 0;
 }
 
+static void ota_notify_json(const char *json)
+{
+    const uint16_t conn = get_conn_handle();
+    if (conn == BLE_HS_CONN_HANDLE_NONE ||
+        !atomic_load_explicit(&s_ota_notify_enabled, memory_order_acquire)) {
+        return;
+    }
+    struct os_mbuf *om = ble_hs_mbuf_from_flat(json, (uint16_t)strlen(json));
+    if (om && ble_gatts_notify_custom(conn, s_ota_val_handle, om) != 0) {
+        ESP_LOGW(TAG, "OTA notify failed");
+    }
+}
+
+/* Packet: u32 little-endian offset + payload. Progress/errors reported via notify. */
+static int gatt_ota_access_cb(uint16_t conn_handle, uint16_t attr_handle,
+                              struct ble_gatt_access_ctxt *ctxt, void *arg)
+{
+    (void)conn_handle;
+    (void)attr_handle;
+    (void)arg;
+
+    if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) {
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+    uint16_t om_len = OS_MBUF_PKTLEN(ctxt->om);
+    if (om_len < 5U || om_len > BLE_OTA_PKT_MAX) {
+        return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+    }
+    uint16_t got = 0;
+    if (ble_hs_mbuf_to_flat(ctxt->om, s_ota_pkt, sizeof(s_ota_pkt), &got) != 0 || got != om_len) {
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+    uint32_t offset = (uint32_t)s_ota_pkt[0] | ((uint32_t)s_ota_pkt[1] << 8U) |
+                      ((uint32_t)s_ota_pkt[2] << 16U) | ((uint32_t)s_ota_pkt[3] << 24U);
+    size_t payload_len = (size_t)om_len - 4U;
+
+    char err[24];
+    size_t expected = 0U;
+    esp_err_t rc = ota_mgr_local_write((size_t)offset, s_ota_pkt + 4, payload_len,
+                                       &expected, err, sizeof(err));
+    char json[96];
+    if (rc != ESP_OK) {
+        snprintf(json, sizeof(json), "{\"ok\":false,\"error\":\"%s\",\"expectedOffset\":%u}",
+                 err, (unsigned)expected);
+        ota_notify_json(json);
+        return 0;
+    }
+    ota_status_t st;
+    ota_mgr_get_status(&st);
+    size_t before = (size_t)offset;
+    size_t after = expected;
+    if ((before / BLE_OTA_NOTIFY_STEP) != (after / BLE_OTA_NOTIFY_STEP) ||
+        after >= (size_t)st.total_bytes) {
+        snprintf(json, sizeof(json), "{\"ok\":true,\"offset\":%u}", (unsigned)after);
+        ota_notify_json(json);
+    }
+    return 0;
+}
+
 static const struct ble_gatt_svc_def s_gatt_svcs[] = {
     {
         .type = BLE_GATT_SVC_TYPE_PRIMARY,
@@ -441,6 +512,14 @@ static const struct ble_gatt_svc_def s_gatt_svcs[] = {
                  * commands are end-to-end encrypted & authenticated by Protocomm Security 2
                  * (SRP6a 3072-bit + AES-256-GCM), matching Espressif's protocomm_ble. */
                 .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_NOTIFY,
+            },
+            {
+                .uuid = &k_chr_ota_uuid.u,
+                .access_cb = gatt_ota_access_cb,
+                .val_handle = &s_ota_val_handle,
+                /* Writes are only accepted while a local OTA session is open; that session
+                 * is created by the Security 2-gated ota_begin control op. */
+                .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP | BLE_GATT_CHR_F_NOTIFY,
             },
             { 0 },
         },
@@ -473,6 +552,10 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
         ESP_LOGI(TAG, "BLE client disconnected (reason=%d)", event->disconnect.reason);
         set_conn_handle(BLE_HS_CONN_HANDLE_NONE);
         s_conn_mtu = 23;
+        if (ota_mgr_local_is_active()) {
+            ota_mgr_local_abort();
+        }
+        atomic_store_explicit(&s_ota_notify_enabled, false, memory_order_release);
         atomic_store_explicit(&s_notify_enabled, false, memory_order_release);
         reset_all_rx();
         clear_cached_info();
@@ -491,6 +574,8 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
         if (event->subscribe.attr_handle == s_ctrl_val_handle) {
             atomic_store_explicit(&s_notify_enabled, (event->subscribe.cur_notify != 0), memory_order_release);
             ESP_LOGI(TAG, "BLE control notifications %s", atomic_load_explicit(&s_notify_enabled, memory_order_acquire) ? "enabled" : "disabled");
+        } else if (event->subscribe.attr_handle == s_ota_val_handle) {
+            atomic_store_explicit(&s_ota_notify_enabled, (event->subscribe.cur_notify != 0), memory_order_release);
         }
         break;
 

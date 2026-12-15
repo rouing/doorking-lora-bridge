@@ -4,13 +4,16 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "config_store.h"
 #include "cJSON.h"
 #include "dks_http_check.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
+#include "esp_task_wdt.h"
 #include "eth_mgr.h"
+#include "ota_mgr.h"
 #include "prov_mgr.h"
 #include "sec2_mgr.h"
 #include "setup_page_csp.h"
@@ -505,6 +508,64 @@ static esp_err_t json_err_handler(httpd_req_t *req, httpd_err_code_t err)
     return ESP_FAIL;
 }
 
+#define PROV_HTTP_OTA_BUF_BYTES 4096U
+
+/* Streaming LAN OTA. Auth: one-time upload token minted by the Security 2-gated ota_begin op. */
+static esp_err_t handle_post_ota(httpd_req_t *req)
+{
+    char tok[OTA_MGR_LOCAL_TOKEN_HEX_LEN + 1U] = {0};
+    size_t tok_len = httpd_req_get_hdr_value_len(req, "X-DKS-OTA-Token");
+    if (tok_len != OTA_MGR_LOCAL_TOKEN_HEX_LEN ||
+        httpd_req_get_hdr_value_str(req, "X-DKS-OTA-Token", tok, sizeof(tok)) != ESP_OK ||
+        !ota_mgr_local_verify_token(tok)) {
+        mbedtls_platform_zeroize(tok, sizeof(tok));
+        return send_json_error(req, "401 Unauthorized", "unauthorized");
+    }
+    mbedtls_platform_zeroize(tok, sizeof(tok));
+
+    uint8_t *buf = (uint8_t *)malloc(PROV_HTTP_OTA_BUF_BYTES);
+    if (!buf) {
+        ota_mgr_local_abort();
+        return send_json_error(req, "500 Internal Server Error", "internal_error");
+    }
+
+    const bool wdt = (esp_task_wdt_status(NULL) == ESP_OK);
+    char err[24] = {0};
+    size_t offset = 0U;
+    size_t remaining = req->content_len;
+    while (remaining > 0U) {
+        size_t want = remaining > PROV_HTTP_OTA_BUF_BYTES ? PROV_HTTP_OTA_BUF_BYTES : remaining;
+        int r = httpd_req_recv(req, (char *)buf, want);
+        if (r == HTTPD_SOCK_ERR_TIMEOUT) {
+            continue;
+        }
+        if (r <= 0) {
+            free(buf);
+            ota_mgr_local_abort();
+            return ESP_FAIL; /* socket is dead; httpd closes it */
+        }
+        size_t expected = 0U;
+        if (ota_mgr_local_write(offset, buf, (size_t)r, &expected, err, sizeof(err)) != ESP_OK) {
+            free(buf);
+            ota_mgr_local_abort();
+            return send_json_error(req, "400 Bad Request", err[0] ? err : "ota_failed");
+        }
+        offset += (size_t)r;
+        remaining -= (size_t)r;
+        if (wdt) {
+            (void)esp_task_wdt_reset();
+        }
+    }
+    free(buf);
+
+    if (ota_mgr_local_finish(err, sizeof(err)) != ESP_OK) {
+        return send_json_error(req, "400 Bad Request", err[0] ? err : "ota_failed");
+    }
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_sendstr(req, "{\"ok\":true,\"restarting\":true}");
+}
+
 esp_err_t prov_http_start(void)
 {
     if (s_server != NULL) {
@@ -549,7 +610,14 @@ esp_err_t prov_http_start(void)
         .handler = handle_post_sec2_cmd,
     };
 
+    static const httpd_uri_t uri_ota = {
+        .uri = "/api/ota",
+        .method = HTTP_POST,
+        .handler = handle_post_ota,
+    };
+
     (void)httpd_register_uri_handler(s_server, &uri_root);
+    (void)httpd_register_uri_handler(s_server, &uri_ota);
     (void)httpd_register_uri_handler(s_server, &uri_info);
     (void)httpd_register_uri_handler(s_server, &uri_cmd);
     (void)httpd_register_uri_handler(s_server, &uri_sec2_session);
