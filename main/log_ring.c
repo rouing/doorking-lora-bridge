@@ -25,6 +25,7 @@ static uint32_t s_dropped_lines = 0;
 static bool s_uart_enabled = true;
 static bool s_dialog_active = false;
 static uint32_t s_held_lines = 0;
+static char s_fmt_buf[LOG_LINE_BUF_SIZE]; /* guarded by s_mutex */
 
 static void ring_append_locked(const char *data, size_t len)
 {
@@ -66,21 +67,23 @@ static int log_ring_vprintf(const char *fmt, va_list args)
     }
 
     if (s_buf != NULL && s_mutex != NULL && !xPortInIsrContext()) {
-        char line[LOG_LINE_BUF_SIZE];
-        int n = vsnprintf(line, sizeof(line), fmt, copy);
-        if (n > 0) {
-            size_t len = ((size_t)n >= sizeof(line)) ? (sizeof(line) - 1) : (size_t)n;
-            if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(5)) == pdTRUE) {
-                ring_append_locked(line, len);
-                xSemaphoreGive(s_mutex);
-            } else {
-                portENTER_CRITICAL(&s_drop_lock);
-                s_dropped_lines++;
-                portEXIT_CRITICAL(&s_drop_lock);
+        /* Shared format buffer lives in .bss (guarded by s_mutex) so every
+         * ESP_LOG caller does not burn 512 B of its own stack. vsnprintf and
+         * syslog_sink_enqueue never log, so no recursion into this function. */
+        if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(5)) == pdTRUE) {
+            int n = vsnprintf(s_fmt_buf, sizeof(s_fmt_buf), fmt, copy);
+            if (n > 0) {
+                size_t len = ((size_t)n >= sizeof(s_fmt_buf)) ? (sizeof(s_fmt_buf) - 1) : (size_t)n;
+                ring_append_locked(s_fmt_buf, len);
+                s_fmt_buf[len] = '\0';
+                /* Non-blocking (0-tick) and copies the line; sink never logs. */
+                syslog_sink_enqueue(dks_syslog_severity_from_esp_line(s_fmt_buf), s_fmt_buf);
             }
-            /* Non-blocking, outside the ring lock; sink never logs. */
-            line[len] = '\0';
-            syslog_sink_enqueue(dks_syslog_severity_from_esp_line(line), line);
+            xSemaphoreGive(s_mutex);
+        } else {
+            portENTER_CRITICAL(&s_drop_lock);
+            s_dropped_lines++;
+            portEXIT_CRITICAL(&s_drop_lock);
         }
     }
 

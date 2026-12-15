@@ -9,6 +9,7 @@
 #include "esp_wifi.h"
 #include "mbedtls/platform_util.h"
 #include "eth_mgr.h"
+#include "ota_mgr.h"
 #include "wifi_eap.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
@@ -34,6 +35,9 @@ static bool s_has_sta_creds = false;
 static bool s_initial_phase = false;
 static bool s_wifi_started = false;
 static uint8_t s_last_disc_reason = 0;
+/* Set from the esp_timer / sys_evt tasks; consumed by wifi_mgr_tick() on the
+ * ws_supervisor task so NVS reads + esp_wifi_connect never run on shared tasks. */
+static volatile bool s_reconnect_requested = false;
 
 static void copy_str_field(uint8_t *dst, size_t dst_size, const char *src)
 {
@@ -69,7 +73,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
         case WIFI_EVENT_STA_START:
             if (s_has_sta_creds) {
                 ESP_LOGI(TAG, "STA started, connecting...");
-                wifi_connect_sta();
+                s_reconnect_requested = true;
             }
             break;
 
@@ -95,7 +99,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
             xEventGroupSetBits(s_wifi_events, BIT_STA_DISCONNECTED);
             ESP_LOGW(TAG, "STA disconnected (reason=%u)", reason);
             if (s_has_sta_creds && s_initial_phase) {
-                wifi_connect_sta();
+                s_reconnect_requested = true;
             }
             break;
         }
@@ -140,7 +144,14 @@ static void reconnect_timer_cb(void *arg)
 
     if (!connected) {
         ESP_LOGI(TAG, "Background STA reconnect attempt...");
-        wifi_connect_sta();
+        s_reconnect_requested = true;
+    }
+}
+
+void wifi_mgr_tick(void)
+{
+    if (__atomic_exchange_n(&s_reconnect_requested, false, __ATOMIC_ACQ_REL)) {
+        (void)wifi_connect_sta();
     }
 }
 
@@ -256,6 +267,8 @@ esp_err_t wifi_mgr_init(const bridge_config_t *cfg)
     return ESP_OK;
 }
 
+static int64_t s_last_rssi_us = 0;
+
 void wifi_mgr_get_status(wifi_status_t *out)
 {
     if (!out) {
@@ -266,14 +279,25 @@ void wifi_mgr_get_status(wifi_status_t *out)
         return;
     }
 
+    int64_t now_us = esp_timer_get_time();
+    bool need_rssi = false;
+
     xSemaphoreTake(s_status_mutex, portMAX_DELAY);
     *out = s_status;
+    if (out->connected && !ota_mgr_is_active() &&
+        (s_last_rssi_us == 0 || (now_us - s_last_rssi_us) >= 15000000LL)) {
+        s_last_rssi_us = now_us;
+        need_rssi = true;
+    }
     xSemaphoreGive(s_status_mutex);
 
-    if (out->connected) {
+    if (need_rssi) {
         wifi_ap_record_t ap_info;
         if (esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK) {
             out->rssi = ap_info.rssi;
+            xSemaphoreTake(s_status_mutex, portMAX_DELAY);
+            s_status.rssi = ap_info.rssi;
+            xSemaphoreGive(s_status_mutex);
         }
     }
 }

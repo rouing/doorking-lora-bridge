@@ -38,6 +38,8 @@ esp_err_t wifi_mgr_try_join(const char *ssid, const char *pass, uint32_t timeout
 void wifi_mgr_restore_from_config(const bridge_config_t *cfg);
 void wifi_mgr_apply_dns(const bridge_config_t *cfg);
 esp_netif_t *wifi_mgr_get_netif(void);
+/* Run deferred STA (re)connects; call from ws_supervisor_task every iteration. */
+void wifi_mgr_tick(void);
 #else
 static inline esp_err_t wifi_mgr_init(const bridge_config_t *cfg)
 {
@@ -61,6 +63,8 @@ static inline esp_netif_t *wifi_mgr_get_netif(void)
 {
     return NULL;
 }
+
+static inline void wifi_mgr_tick(void) {}
 #endif
 
 #ifdef __cplusplus

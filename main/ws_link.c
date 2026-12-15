@@ -65,7 +65,7 @@ bool s_server_reached = false;
 bridge_server_state_t s_server_state = BRIDGE_SERVER_STATE_UNKNOWN;
 uint32_t s_ping_sec = BRIDGE_PING_INTERVAL_S;
 char s_last_error[64];
-bool s_flush_rx_pending = false;
+uint32_t s_rx_flush_gen = 0;
 bool s_at_matcher_reset = false;
 bool s_usb_disconnected_latched = false;
 bool s_status_force_immediate = false;
@@ -309,6 +309,7 @@ static void ws_event_handler(void *handler_args, esp_event_base_t base, int32_t 
     switch (event_id) {
     case WEBSOCKET_EVENT_CONNECTED:
         ESP_LOGI(TAG, "WebSocket connected; awaiting server challenge");
+        clock_trust_snapshot_ws_expiry();
         s_text_len = 0;
         s_text_overflow = false;
         s_rx_msg_opcode = 0;
@@ -485,9 +486,8 @@ static void ws_event_handler(void *handler_args, esp_event_base_t base, int32_t 
             usb_serial_host_release(tok);
         }
         clock_trust_on_disconnect();
-        sec2_mgr_on_ws_disconnect();
-        prov_mgr_on_ws_disconnect();
-        console_on_ws_disconnect();
+        /* sec2/prov/console disconnect hooks run from ws_supervisor_task teardown: this handler
+         * runs on websocket_task and must stay minimal (state + give sem only). */
         if (s_conn_done_sem) {
             xSemaphoreGive(s_conn_done_sem);
         }
@@ -555,7 +555,21 @@ static void watchdog_safe_destroy_client(esp_websocket_client_handle_t client, b
     }
 
     ESP_LOGE(TAG, "WebSocket client teardown hung >60s; restarting");
-    (void)dks_restart(DKS_RESTART_REASON_AUTO_RECOVERY, DKS_RESTART_TIMER);
+    if (dks_restart(DKS_RESTART_REASON_AUTO_RECOVERY, DKS_RESTART_TIMER) != ESP_OK) {
+        /* Refused (restart already pending/waiting). The helper still owns arg/done, so do
+         * not free them. Give the pending restart a bounded grace period, then force. */
+        for (int i = 0; i < 6; i++) {
+            if (wdt_subscribed) {
+                (void)esp_task_wdt_reset();
+            }
+            if (xSemaphoreTake(done, pdMS_TO_TICKS(5000)) == pdTRUE) {
+                free(arg);
+                vSemaphoreDelete(done);
+                return;
+            }
+        }
+        dks_restart_force_now(DKS_RESTART_REASON_AUTO_RECOVERY);
+    }
 }
 
 static uint32_t get_pending_btn_remaining_s(void)
@@ -615,6 +629,7 @@ static void sleep_backoff(uint32_t delay_s, bool wdt_subscribed)
             (void)esp_task_wdt_reset();
         }
         ws_link_net_wdt_tick();
+        wifi_mgr_tick();
         int64_t now_us = esp_timer_get_time();
         int64_t rem_us = end_us - now_us;
         if (rem_us <= 0) {
@@ -685,6 +700,7 @@ static void ws_supervisor_task(void *arg)
                 (void)esp_task_wdt_reset();
             }
             ws_link_net_wdt_tick();
+            wifi_mgr_tick();
             vTaskDelay(pdMS_TO_TICKS(1000));
         }
     }
@@ -712,6 +728,7 @@ static void ws_supervisor_task(void *arg)
                 (void)esp_task_wdt_reset();
             }
             ws_link_net_wdt_tick();
+            wifi_mgr_tick();
             vTaskDelay(pdMS_TO_TICKS(500));
         }
 
@@ -817,6 +834,7 @@ static void ws_supervisor_task(void *arg)
             }
 
             ws_link_net_wdt_tick();
+            wifi_mgr_tick();
             if (!ws_link_is_network_up()) {
                 ESP_LOGW(TAG, "Network down; dropping WebSocket connection");
                 break;
@@ -948,6 +966,8 @@ static void ws_supervisor_task(void *arg)
 
         watchdog_safe_destroy_client(client, wdt_subscribed);
         clock_trust_on_disconnect();
+        sec2_mgr_on_ws_disconnect();
+        prov_mgr_on_ws_disconnect();
         console_on_ws_disconnect();
 
         uint32_t delay_s = compute_reconnect_backoff_s(close_code, http_status, &exp_backoff_s);
@@ -1036,13 +1056,13 @@ esp_err_t ws_bridge_init(const bridge_config_t *cfg)
     if (xTaskCreate(ws_serial_writer_task, "ws_serial_writer", 4096, NULL, 7, NULL) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
-    if (xTaskCreate(ws_serial_reader_task, "ws_serial_reader", 4096, NULL, 7, NULL) != pdPASS) {
+    if (xTaskCreate(ws_serial_reader_task, "ws_serial_reader", 6144, NULL, 7, NULL) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
-    if (xTaskCreate(ws_text_tx_task, "ws_text_tx", 4096, NULL, 6, NULL) != pdPASS) {
+    if (xTaskCreate(ws_text_tx_task, "ws_text_tx", 6144, NULL, 6, NULL) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
-    if (xTaskCreate(ws_supervisor_task, "ws_supervisor", 6144, NULL, 6, NULL) != pdPASS) {
+    if (xTaskCreate(ws_supervisor_task, "ws_supervisor", 8192, NULL, 6, NULL) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
 

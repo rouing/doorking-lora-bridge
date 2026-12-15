@@ -67,12 +67,48 @@ static bool s_cached_info_valid = false;
 
 static void start_advertising(void);
 
-static void reset_sec2_rx(void)
+/* Guards s_conn_handle, s_rx_len and the sec2 RX framing state against start/stop (supervisor,
+ * admin, console tasks) racing the NimBLE host task. Copy/reset only: never held across
+ * blocking or NimBLE calls. */
+static portMUX_TYPE s_ble_state_mux = portMUX_INITIALIZER_UNLOCKED;
+
+static void reset_sec2_rx_locked(void)
 {
     s_ble_sec2_hdr_have = 0;
     s_ble_sec2_rx_ch = 0;
     s_ble_sec2_expected = 0;
     s_ble_sec2_have = 0;
+}
+
+static void reset_sec2_rx(void)
+{
+    portENTER_CRITICAL(&s_ble_state_mux);
+    reset_sec2_rx_locked();
+    portEXIT_CRITICAL(&s_ble_state_mux);
+}
+
+/* Reset RX line buffer length and sec2 framing atomically. */
+static void reset_all_rx(void)
+{
+    portENTER_CRITICAL(&s_ble_state_mux);
+    s_rx_len = 0;
+    reset_sec2_rx_locked();
+    portEXIT_CRITICAL(&s_ble_state_mux);
+}
+
+static void set_conn_handle(uint16_t h)
+{
+    portENTER_CRITICAL(&s_ble_state_mux);
+    s_conn_handle = h;
+    portEXIT_CRITICAL(&s_ble_state_mux);
+}
+
+static uint16_t get_conn_handle(void)
+{
+    portENTER_CRITICAL(&s_ble_state_mux);
+    uint16_t h = s_conn_handle;
+    portEXIT_CRITICAL(&s_ble_state_mux);
+    return h;
 }
 
 static void clear_cached_info(void)
@@ -123,7 +159,8 @@ static bool is_complete_json_object(const char *buf, size_t len)
 
 static void send_notify_chunked(const char *data, size_t len)
 {
-    if (s_conn_handle == BLE_HS_CONN_HANDLE_NONE || !s_notify_enabled || !data || len == 0) {
+    const uint16_t conn = get_conn_handle();
+    if (conn == BLE_HS_CONN_HANDLE_NONE || !s_notify_enabled || !data || len == 0) {
         return;
     }
 
@@ -137,13 +174,13 @@ static void send_notify_chunked(const char *data, size_t len)
         struct os_mbuf *om = ble_hs_mbuf_from_flat(data + off, (uint16_t)chunk);
         if (!om) {
             ESP_LOGW(TAG, "Failed allocating notify mbuf; terminating connection");
-            (void)ble_gap_terminate(s_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+            (void)ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
             return;
         }
-        int rc = ble_gatts_notify_custom(s_conn_handle, s_ctrl_val_handle, om);
+        int rc = ble_gatts_notify_custom(conn, s_ctrl_val_handle, om);
         if (rc != 0) {
             ESP_LOGW(TAG, "ble_gatts_notify_custom failed (rc=%d); terminating connection", rc);
-            (void)ble_gap_terminate(s_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+            (void)ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
             return;
         }
         off += chunk;
@@ -330,7 +367,9 @@ static int gatt_ctrl_access_cb(uint16_t conn_handle, uint16_t attr_handle,
 
     if (s_rx_len + om_len >= BLE_RX_BUF_SIZE) {
         ESP_LOGW(TAG, "BLE control RX buffer overflow; resetting");
+        portENTER_CRITICAL(&s_ble_state_mux);
         s_rx_len = 0;
+        portEXIT_CRITICAL(&s_ble_state_mux);
         const char *ovf = "{\"ok\":false,\"error\":\"request_too_large\"}\n";
         send_notify_chunked(ovf, strlen(ovf));
         return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
@@ -408,13 +447,12 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
     switch (event->type) {
     case BLE_GAP_EVENT_CONNECT:
         if (event->connect.status == 0) {
-            s_conn_handle = event->connect.conn_handle;
-            s_conn_mtu = ble_att_mtu(s_conn_handle);
+            set_conn_handle(event->connect.conn_handle);
+            s_conn_mtu = ble_att_mtu(event->connect.conn_handle);
             s_notify_enabled = false;
-            s_rx_len = 0;
-            reset_sec2_rx();
+            reset_all_rx();
             clear_cached_info();
-            ESP_LOGI(TAG, "BLE client connected (handle=%u, mtu=%u)", s_conn_handle, s_conn_mtu);
+            ESP_LOGI(TAG, "BLE client connected (handle=%u, mtu=%u)", event->connect.conn_handle, s_conn_mtu);
         } else {
             ESP_LOGW(TAG, "BLE connect failed (status=%d); resuming advertising", event->connect.status);
             if (s_ble_running) {
@@ -425,11 +463,10 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
 
     case BLE_GAP_EVENT_DISCONNECT:
         ESP_LOGI(TAG, "BLE client disconnected (reason=%d)", event->disconnect.reason);
-        s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+        set_conn_handle(BLE_HS_CONN_HANDLE_NONE);
         s_conn_mtu = 23;
         s_notify_enabled = false;
-        s_rx_len = 0;
-        reset_sec2_rx();
+        reset_all_rx();
         clear_cached_info();
         sec2_mgr_close_transport_session(DKS_SEC2_TRANSPORT_BLE);
         if (s_ble_running) {
@@ -450,7 +487,7 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
         break;
 
     case BLE_GAP_EVENT_ADV_COMPLETE:
-        if (s_ble_running && s_conn_handle == BLE_HS_CONN_HANDLE_NONE) {
+        if (s_ble_running && get_conn_handle() == BLE_HS_CONN_HANDLE_NONE) {
             start_advertising();
         }
         break;
@@ -506,11 +543,10 @@ static void start_advertising(void)
 static void ble_on_reset(int reason)
 {
     ESP_LOGW(TAG, "NimBLE host reset (reason=%d)", reason);
-    s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    set_conn_handle(BLE_HS_CONN_HANDLE_NONE);
     s_conn_mtu = 23;
     s_notify_enabled = false;
-    s_rx_len = 0;
-    reset_sec2_rx();
+    reset_all_rx();
     clear_cached_info();
     sec2_mgr_close_transport_session(DKS_SEC2_TRANSPORT_BLE);
 }
@@ -604,11 +640,10 @@ esp_err_t prov_ble_start(void)
         return ESP_OK;
     }
 
-    s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    set_conn_handle(BLE_HS_CONN_HANDLE_NONE);
     s_conn_mtu = 23;
     s_notify_enabled = false;
-    s_rx_len = 0;
-    reset_sec2_rx();
+    reset_all_rx();
     clear_cached_info();
 
     s_ble_running = true;
@@ -627,15 +662,15 @@ void prov_ble_stop(void)
 
     s_ble_running = false;
     (void)ble_gap_adv_stop();
-    if (s_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
-        (void)ble_gap_terminate(s_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+    const uint16_t stop_conn = get_conn_handle();
+    if (stop_conn != BLE_HS_CONN_HANDLE_NONE) {
+        (void)ble_gap_terminate(stop_conn, BLE_ERR_REM_USER_CONN_TERM);
     }
     sec2_mgr_close_transport_session(DKS_SEC2_TRANSPORT_BLE);
 
-    s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    set_conn_handle(BLE_HS_CONN_HANDLE_NONE);
     s_notify_enabled = false;
-    s_rx_len = 0;
-    reset_sec2_rx();
+    reset_all_rx();
     clear_cached_info();
     ESP_LOGI(TAG, "BLE advertising stopped (persistent NimBLE host retained)");
 }

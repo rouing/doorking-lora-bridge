@@ -149,7 +149,6 @@ size_t diag_stack_report(diag_task_hwm_t *out, size_t max_entries)
         "tcpip",
         "emac_rx",
         "httpd",
-        "websocket_task",
         "USB-CDC",
         "mdns",
 #ifdef CONFIG_DKS_ENABLE_WIRELESS

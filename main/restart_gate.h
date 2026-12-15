@@ -58,6 +58,12 @@ dks_restart_action_t dks_restart_gate_check(dks_restart_kind_t kind);
 esp_err_t dks_restart(dks_restart_reason_t reason, dks_restart_kind_t kind);
 
 /**
+ * Unconditional restart (no AD-38 wait/refuse) for unrecoverable states such as a hung
+ * WebSocket teardown. Does not return. Prefer dks_restart() everywhere else.
+ */
+void dks_restart_force_now(dks_restart_reason_t reason);
+
+/**
  * Mark restart pending immediately (blocking new sessions/RCTs) and invoke
  * dks_restart(reason, kind) after delay_ms (e.g. 1200 ms after configure).
  * Refuses if AD-38 refuses or a restart is already pending.

@@ -36,6 +36,9 @@
 static const char *TAG = "prov_mgr";
 
 static SemaphoreHandle_t s_mutex = NULL;
+/* Serialises decide-and-apply of BLE start/stop (supervisor, admin, console callers). Lock order:
+ * s_bt_apply_mutex -> s_mutex. Never taken from the NimBLE host task. */
+static SemaphoreHandle_t s_bt_apply_mutex = NULL;
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
 static dks_bt_policy_t s_bt_policy;
 static bool s_ble_active = false;
@@ -61,7 +64,7 @@ static dks_prov_carrier_t to_core_carrier(prov_carrier_t carrier)
 }
 
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
-static void apply_bt_action_unlocked(const dks_bt_action_t *act, bool was_active)
+static void apply_bt_action_locked(const dks_bt_action_t *act, bool was_active)
 {
     if (!act) {
         return;
@@ -89,11 +92,13 @@ void prov_mgr_bt_tick(uint64_t now_s)
         return;
     }
     bool sess_active = sec2_mgr_is_session_active(DKS_SEC2_TRANSPORT_BLE);
+    xSemaphoreTake(s_bt_apply_mutex, portMAX_DELAY);
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     dks_bt_action_t act = dks_bt_policy_tick(&s_bt_policy, sess_active, now_s);
     bool was_active = s_ble_active;
     xSemaphoreGive(s_mutex);
-    apply_bt_action_unlocked(&act, was_active);
+    apply_bt_action_locked(&act, was_active);
+    xSemaphoreGive(s_bt_apply_mutex);
 }
 
 void prov_mgr_on_ws_welcome(void)
@@ -103,11 +108,13 @@ void prov_mgr_on_ws_welcome(void)
     }
     uint64_t now_s = (uint64_t)(esp_timer_get_time() / 1000000ULL);
     bool sess_active = sec2_mgr_is_session_active(DKS_SEC2_TRANSPORT_BLE);
+    xSemaphoreTake(s_bt_apply_mutex, portMAX_DELAY);
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     dks_bt_action_t act = dks_bt_policy_set_ws_connected(&s_bt_policy, true, sess_active, now_s);
     bool was_active = s_ble_active;
     xSemaphoreGive(s_mutex);
-    apply_bt_action_unlocked(&act, was_active);
+    apply_bt_action_locked(&act, was_active);
+    xSemaphoreGive(s_bt_apply_mutex);
 }
 
 void prov_mgr_on_ws_disconnect(void)
@@ -117,11 +124,13 @@ void prov_mgr_on_ws_disconnect(void)
     }
     uint64_t now_s = (uint64_t)(esp_timer_get_time() / 1000000ULL);
     bool sess_active = sec2_mgr_is_session_active(DKS_SEC2_TRANSPORT_BLE);
+    xSemaphoreTake(s_bt_apply_mutex, portMAX_DELAY);
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     dks_bt_action_t act = dks_bt_policy_set_ws_connected(&s_bt_policy, false, sess_active, now_s);
     bool was_active = s_ble_active;
     xSemaphoreGive(s_mutex);
-    apply_bt_action_unlocked(&act, was_active);
+    apply_bt_action_locked(&act, was_active);
+    xSemaphoreGive(s_bt_apply_mutex);
 }
 
 void prov_mgr_on_linked_changed(bool linked)
@@ -131,11 +140,13 @@ void prov_mgr_on_linked_changed(bool linked)
     }
     uint64_t now_s = (uint64_t)(esp_timer_get_time() / 1000000ULL);
     bool sess_active = sec2_mgr_is_session_active(DKS_SEC2_TRANSPORT_BLE);
+    xSemaphoreTake(s_bt_apply_mutex, portMAX_DELAY);
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     dks_bt_action_t act = dks_bt_policy_set_linked(&s_bt_policy, linked, sess_active, now_s);
     bool was_active = s_ble_active;
     xSemaphoreGive(s_mutex);
-    apply_bt_action_unlocked(&act, was_active);
+    apply_bt_action_locked(&act, was_active);
+    xSemaphoreGive(s_bt_apply_mutex);
 }
 
 dks_bt_manual_result_t prov_mgr_ble_manual_start(void)
@@ -145,17 +156,25 @@ dks_bt_manual_result_t prov_mgr_ble_manual_start(void)
     }
     uint64_t now_s = (uint64_t)(esp_timer_get_time() / 1000000ULL);
     dks_bt_action_t act = {0};
+    xSemaphoreTake(s_bt_apply_mutex, portMAX_DELAY);
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     dks_bt_manual_result_t res = dks_bt_policy_manual_start(&s_bt_policy, now_s, &act);
     bool was_active = s_ble_active;
     xSemaphoreGive(s_mutex);
-    apply_bt_action_unlocked(&act, was_active);
+    apply_bt_action_locked(&act, was_active);
+    xSemaphoreGive(s_bt_apply_mutex);
     return res;
 }
 #endif
 
 esp_err_t prov_mgr_init(void)
 {
+    if (!s_bt_apply_mutex) {
+        s_bt_apply_mutex = xSemaphoreCreateMutex();
+        if (!s_bt_apply_mutex) {
+            return ESP_ERR_NO_MEM;
+        }
+    }
     if (!s_mutex) {
         s_mutex = xSemaphoreCreateMutex();
         if (!s_mutex) {
@@ -171,6 +190,7 @@ esp_err_t prov_mgr_init(void)
     bool need_start = s_bt_policy.ble_active;
     xSemaphoreGive(s_mutex);
     if (need_start) {
+        xSemaphoreTake(s_bt_apply_mutex, portMAX_DELAY);
         bool started = (prov_ble_start() == ESP_OK);
         xSemaphoreTake(s_mutex, portMAX_DELAY);
         s_ble_active = started;
@@ -178,6 +198,7 @@ esp_err_t prov_mgr_init(void)
             s_bt_policy.ble_active = false;
         }
         xSemaphoreGive(s_mutex);
+        xSemaphoreGive(s_bt_apply_mutex);
     }
 #endif
 

@@ -28,6 +28,8 @@ static const char *TAG = "clock_trust";
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static dks_clock_state_t s_state = {0};
 static int64_t s_last_leaf_not_after = 0;
+/* Latched on WEBSOCKET_EVENT_CONNECTED so concurrent OTA/console TLS handshakes cannot overwrite it. */
+static int64_t s_ws_leaf_not_after = 0;
 static int64_t s_last_server_time_at = 0;
 static bool s_floor_set = false;
 static bool s_sntp_started = false;
@@ -175,6 +177,7 @@ void clock_trust_boot(void)
         .last_floor_write_uptime_s = 0,
     };
     s_last_leaf_not_after = 0;
+    s_ws_leaf_not_after = 0;
     s_last_server_time_at = 0;
     s_floor_set = (saved > 0);
     strlcpy(s_clock_source, (saved > 0) ? "floor" : "build", sizeof(s_clock_source));
@@ -398,7 +401,7 @@ bool clock_trust_on_welcome(int64_t server_time_s)
     int64_t uptime_s = esp_timer_get_time() / 1000000LL;
 
     portENTER_CRITICAL(&s_lock);
-    int64_t leaf_not_after = s_last_leaf_not_after;
+    int64_t leaf_not_after = s_ws_leaf_not_after;
     dks_clock_state_t prev = s_state;
     dks_clock_action_t act = dks_clock_after_welcome(
         &s_state, now_s, uptime_s, server_time_s, leaf_not_after);
@@ -455,10 +458,18 @@ bool clock_trust_on_welcome(int64_t server_time_s)
     return synced;
 }
 
+void clock_trust_snapshot_ws_expiry(void)
+{
+    portENTER_CRITICAL(&s_lock);
+    s_ws_leaf_not_after = s_last_leaf_not_after;
+    portEXIT_CRITICAL(&s_lock);
+}
+
 void clock_trust_on_disconnect(void)
 {
     portENTER_CRITICAL(&s_lock);
     s_last_leaf_not_after = 0;
+    s_ws_leaf_not_after = 0;
     portEXIT_CRITICAL(&s_lock);
 }
 

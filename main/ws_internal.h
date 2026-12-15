@@ -69,7 +69,7 @@ extern bool s_server_reached;
 extern bridge_server_state_t s_server_state;
 extern uint32_t s_ping_sec;
 extern char s_last_error[64];
-extern bool s_flush_rx_pending;
+extern uint32_t s_rx_flush_gen; /* monotonic; bumped (under s_state_mutex) to request an RX drain */
 extern bool s_at_matcher_reset;
 extern bool s_usb_disconnected_latched;
 extern bool s_status_force_immediate;

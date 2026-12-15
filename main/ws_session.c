@@ -368,6 +368,7 @@ void ws_serial_reader_task(void *arg)
 {
     (void)arg;
     uint8_t buf[BRIDGE_MAX_TX_FRAME_BYTES];
+    uint32_t seen_flush_gen = 0;
     bool wdt_subscribed = (esp_task_wdt_add(NULL) == ESP_OK);
 
     while (true) {
@@ -381,9 +382,9 @@ void ws_serial_reader_task(void *arg)
         }
 
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-        bool flush_req = s_flush_rx_pending;
+        bool flush_req = (s_rx_flush_gen != seen_flush_gen);
         if (flush_req) {
-            s_flush_rx_pending = false;
+            seen_flush_gen = s_rx_flush_gen;
         }
         bool active = s_connected && s_authenticated && s_session_open && !s_session_closing;
         xSemaphoreGive(s_state_mutex);
@@ -407,9 +408,9 @@ void ws_serial_reader_task(void *arg)
         }
 
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-        bool flushed_mid_read = s_flush_rx_pending;
+        bool flushed_mid_read = (s_rx_flush_gen != seen_flush_gen);
         if (flushed_mid_read) {
-            s_flush_rx_pending = false;
+            seen_flush_gen = s_rx_flush_gen;
         }
         active = s_connected && s_authenticated && s_session_open && !s_session_closing;
         xSemaphoreGive(s_state_mutex);

@@ -31,6 +31,8 @@ void clock_trust_apply_tz(const char *posix_tz);
 bool clock_trust_is_sntp_synced(void);
 bool clock_trust_on_welcome(int64_t server_time_s);
 void clock_trust_on_disconnect(void);
+/** Latch the just-handshaken WebSocket leaf expiry (call on WEBSOCKET_EVENT_CONNECTED). */
+void clock_trust_snapshot_ws_expiry(void);
 void clock_trust_get_status(bool *floor_set, int64_t *last_server_time_at);
 
 /** Clock source label: "build", "floor", "ntp", "server", or "manual". */

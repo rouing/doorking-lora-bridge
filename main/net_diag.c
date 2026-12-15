@@ -5,8 +5,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "sdkconfig.h"
+#include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_task_wdt.h"
 #include "eth_mgr.h"
@@ -28,6 +30,7 @@
 #define NET_DIAG_PING_INTERVAL_MS   1000U
 #define NET_DIAG_PING_TIMEOUT_MS    1000U
 #define NET_DIAG_WDT_SLICE_MS       1000U
+#define NET_DIAG_PING_STOP_WAIT_SLICES 10U
 #define NET_DIAG_LINE_BUF_SZ        256U
 
 typedef struct {
@@ -233,11 +236,16 @@ esp_err_t net_diag_ping(const char *host, uint32_t count, net_diag_print_fn prin
         return ESP_ERR_NO_MEM;
     }
 
-    net_diag_ping_ctx_t pctx;
-    memset(&pctx, 0, sizeof(pctx));
-    pctx.print_cb = print_cb;
-    pctx.user_ctx = ctx;
-    pctx.done_sem = done_sem;
+    /* Heap, not stack: if on_ping_end never fires we leak this instead of letting a late
+     * callback write into a dead stack frame. */
+    net_diag_ping_ctx_t *pctx = (net_diag_ping_ctx_t *)calloc(1, sizeof(*pctx));
+    if (!pctx) {
+        vSemaphoreDelete(done_sem);
+        return ESP_ERR_NO_MEM;
+    }
+    pctx->print_cb = print_cb;
+    pctx->user_ctx = ctx;
+    pctx->done_sem = done_sem;
 
     esp_ping_config_t ping_cfg = ESP_PING_DEFAULT_CONFIG();
     ping_cfg.target_addr = target_addr;
@@ -246,7 +254,7 @@ esp_err_t net_diag_ping(const char *host, uint32_t count, net_diag_print_fn prin
     ping_cfg.timeout_ms = NET_DIAG_PING_TIMEOUT_MS;
 
     esp_ping_callbacks_t cbs = {
-        .cb_args = &pctx,
+        .cb_args = pctx,
         .on_ping_success = ping_on_success,
         .on_ping_timeout = ping_on_timeout,
         .on_ping_end = ping_on_end,
@@ -263,6 +271,7 @@ esp_err_t net_diag_ping(const char *host, uint32_t count, net_diag_print_fn prin
     esp_err_t err = esp_ping_new_session(&ping_cfg, &cbs, &ping_hdl);
     if (err != ESP_OK) {
         vSemaphoreDelete(done_sem);
+        free(pctx);
         diag_printf(print_cb, ctx, "ping: esp_ping_new_session failed (%s)", esp_err_to_name(err));
         return err;
     }
@@ -271,6 +280,7 @@ esp_err_t net_diag_ping(const char *host, uint32_t count, net_diag_print_fn prin
     if (err != ESP_OK) {
         (void)esp_ping_delete_session(ping_hdl);
         vSemaphoreDelete(done_sem);
+        free(pctx);
         diag_printf(print_cb, ctx, "ping: esp_ping_start failed (%s)", esp_err_to_name(err));
         return err;
     }
@@ -290,17 +300,29 @@ esp_err_t net_diag_ping(const char *host, uint32_t count, net_diag_print_fn prin
 
     if (!finished) {
         (void)esp_ping_stop(ping_hdl);
-        (void)xSemaphoreTake(done_sem, pdMS_TO_TICKS(1500U));
-        (void)esp_task_wdt_reset();
+        /* Wait for on_ping_end (WDT-fed) so delete_session / sem delete never race it. */
+        bool ended = false;
+        for (uint32_t i = 0U; i < NET_DIAG_PING_STOP_WAIT_SLICES; i++) {
+            (void)esp_task_wdt_reset();
+            if (xSemaphoreTake(done_sem, pdMS_TO_TICKS(NET_DIAG_WDT_SLICE_MS)) == pdTRUE) {
+                ended = true;
+                break;
+            }
+        }
+        if (!ended) {
+            ESP_LOGW("net_diag", "ping did not report end after stop; leaking session to stay safe");
+            return ESP_ERR_TIMEOUT;
+        }
     }
 
     (void)esp_ping_delete_session(ping_hdl);
     vSemaphoreDelete(done_sem);
 
-    uint32_t sent = pctx.sent_count;
-    uint32_t recv = pctx.recv_count;
+    uint32_t sent = pctx->sent_count;
+    uint32_t recv = pctx->recv_count;
     uint32_t loss_pct = (sent > 0U && recv <= sent) ? (((sent - recv) * 100U) / sent) : 100U;
-    uint32_t avg_ms = (pctx.ok_replies > 0U) ? (pctx.sum_rtt_ms / pctx.ok_replies) : 0U;
+    uint32_t avg_ms = (pctx->ok_replies > 0U) ? (pctx->sum_rtt_ms / pctx->ok_replies) : 0U;
+    free(pctx);
 
     diag_printf(print_cb, ctx,
                 "%" PRIu32 " transmitted, %" PRIu32 " received, %" PRIu32 "%% loss, avg %" PRIu32 " ms",

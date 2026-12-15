@@ -106,6 +106,16 @@ esp_err_t dks_restart_with_hook(dks_restart_reason_t reason,
     return restart_exec_reserved(reason, kind, pre_restart_cb);
 }
 
+void dks_restart_force_now(dks_restart_reason_t reason)
+{
+    /* Last-resort path (e.g. hung teardown): the link is already cut, so skip the
+     * AD-38 wait/refuse policy. Still the single esp_restart() caller. */
+    atomic_store(&s_restart_pending, true);
+    ESP_LOGE(TAG, "Forcing immediate restart (reason=%d)", (int)reason);
+    ws_bridge_flush_rtc_state();
+    esp_restart();
+}
+
 esp_err_t dks_restart(dks_restart_reason_t reason, dks_restart_kind_t kind)
 {
     return dks_restart_with_hook(reason, kind, NULL);

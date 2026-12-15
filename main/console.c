@@ -637,6 +637,7 @@ static void print_ota_usage(void)
         "USAGE\r\n"
         "  ota\r\n"
         "  ota status\r\n"
+        "  ota watch\r\n"
         "  ota update <latest|version>\r\n\r\n"
         "EXAMPLES\r\n"
         "  ota\r\n"
@@ -3881,6 +3882,105 @@ static struct {
     struct arg_end *end;
 } s_ota_args;
 
+static void format_ota_bar(char *bar, size_t bar_cap, uint8_t pct)
+{
+    const size_t width = 28U;
+    if (bar_cap <= width) {
+        if (bar_cap > 0U) {
+            bar[0] = '\0';
+        }
+        return;
+    }
+    size_t filled = ((size_t)(pct > 100U ? 100U : pct) * width) / 100U;
+    for (size_t i = 0; i < width; i++) {
+        bar[i] = (i < filled) ? '#' : '.';
+    }
+    bar[width] = '\0';
+}
+
+static void console_watch_ota_progress(bool wait_for_start)
+{
+    ota_status_t st;
+    ota_mgr_get_status(&st);
+
+    log_ring_set_dialog_active(true);
+    if (wait_for_start && !ota_mgr_is_active()) {
+        int64_t wait_end_us = esp_timer_get_time() + 5000000LL;
+        while (!ota_mgr_is_active() && esp_timer_get_time() < wait_end_us) {
+            (void)esp_task_wdt_reset();
+            uint8_t ch = 0;
+            if (uart_read_bytes(CONSOLE_UART, &ch, 1, pdMS_TO_TICKS(100)) == 1 &&
+                (ch == 0x03U || ch == 'q' || ch == 'Q')) {
+                write_str("\r\nDetached — OTA continues in background.\r\n");
+                log_ring_set_dialog_active(false);
+                return;
+            }
+        }
+    }
+
+    if (!ota_mgr_is_active()) {
+        ota_mgr_get_status(&st);
+        if (st.has_last_result && !st.last_ok) {
+            snprintf(s_out_buf, sizeof(s_out_buf), "OTA failed: %s\r\n", st.last_error);
+            write_str(s_out_buf);
+        } else {
+            write_str("No OTA update in progress.\r\n");
+        }
+        log_ring_set_dialog_active(false);
+        return;
+    }
+
+    write_str("Watching OTA progress (press Ctrl-C or q to detach)...\r\n");
+    char bar[32];
+    bool detached = false;
+    while (true) {
+        (void)esp_task_wdt_reset();
+        ota_mgr_get_status(&st);
+        bool active = ota_mgr_is_active();
+        uint8_t pct = (strcmp(st.state, "rebooting") == 0) ? 100U : st.percent;
+        format_ota_bar(bar, sizeof(bar), pct);
+        uint32_t cur_kb = st.bytes_written / 1024U;
+        uint32_t tot_kb = st.total_bytes / 1024U;
+        if (tot_kb > 0U) {
+            snprintf(s_out_buf, sizeof(s_out_buf),
+                     "\r\x1b[2KOTA v%s [%s] %3u%% (%" PRIu32 "/%" PRIu32 " KB) %s",
+                     st.version[0] ? st.version : "?", bar, (unsigned)pct,
+                     cur_kb, tot_kb, st.state);
+        } else {
+            snprintf(s_out_buf, sizeof(s_out_buf),
+                     "\r\x1b[2KOTA v%s [%s] %3u%% (%" PRIu32 " KB) %s",
+                     st.version[0] ? st.version : "?", bar, (unsigned)pct,
+                     cur_kb, st.state);
+        }
+        write_str(s_out_buf);
+
+        if (strcmp(st.state, "rebooting") == 0) {
+            write_str("\r\nOTA verified — restarting...\r\n");
+            break;
+        }
+        if (!active) {
+            write_str("\r\n");
+            if (st.has_last_result) {
+                snprintf(s_out_buf, sizeof(s_out_buf), "OTA %s%s%s\r\n",
+                         st.last_ok ? "complete" : "failed",
+                         st.last_ok ? "" : ": ", st.last_ok ? "" : st.last_error);
+                write_str(s_out_buf);
+            }
+            break;
+        }
+
+        uint8_t ch = 0;
+        if (uart_read_bytes(CONSOLE_UART, &ch, 1, pdMS_TO_TICKS(120)) == 1 &&
+            (ch == 0x03U || ch == 'q' || ch == 'Q')) {
+            detached = true;
+            write_str("\r\nDetached — OTA continues in background (run \"ota watch\" to reattach).\r\n");
+            break;
+        }
+    }
+    (void)detached;
+    log_ring_set_dialog_active(false);
+}
+
 static void cmd_ota_status(void)
 {
     ota_status_t st;
@@ -3907,8 +4007,11 @@ static void cmd_ota_status(void)
              st.state);
     write_str(s_out_buf);
     if (st.has_release) {
-        snprintf(s_out_buf, sizeof(s_out_buf), " (v%s, %u%%, %" PRIu32 "/%" PRIu32 " B)",
-                 st.version, (unsigned)st.percent, st.bytes_written, st.total_bytes);
+        char bar[32];
+        format_ota_bar(bar, sizeof(bar), st.percent);
+        snprintf(s_out_buf, sizeof(s_out_buf), " v%s [%s] %u%% (%" PRIu32 "/%" PRIu32 " KB)",
+                 st.version, bar, (unsigned)st.percent,
+                 st.bytes_written / 1024U, st.total_bytes / 1024U);
         write_str(s_out_buf);
     }
     write_str("\r\n");
@@ -3936,6 +4039,10 @@ static int cmd_ota_fn(int argc, char **argv)
         return 0;
     }
     const char *sub = s_ota_args.sub->sval[0];
+    if (strcasecmp(sub, "watch") == 0 && s_ota_args.what->count == 0) {
+        console_watch_ota_progress(false);
+        return 0;
+    }
     if (strcasecmp(sub, "update") == 0) {
         if (s_ota_args.what->count != 1) {
             print_ota_usage();
@@ -3950,9 +4057,13 @@ static int cmd_ota_fn(int argc, char **argv)
         esp_err_t err = ws_bridge_request_ota(ver, msg, sizeof(msg));
         snprintf(s_out_buf, sizeof(s_out_buf), "%s%s\r\n", (err == ESP_OK) ? "" : "error: ota_request: ", msg);
         write_str(s_out_buf);
-        return (err == ESP_OK) ? 0 : 1;
+        if (err == ESP_OK) {
+            console_watch_ota_progress(true);
+            return 0;
+        }
+        return 1;
     }
-    static const char *const k_ota_subs[] = { "status", "update" };
+    static const char *const k_ota_subs[] = { "status", "update", "watch" };
     print_unknown_subcmd("ota", sub, k_ota_subs, sizeof(k_ota_subs) / sizeof(k_ota_subs[0]));
     return 1;
 }

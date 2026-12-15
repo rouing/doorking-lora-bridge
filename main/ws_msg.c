@@ -69,26 +69,61 @@ static bool psa_sha256_cb(void *ctx, const uint8_t *data, size_t len, uint8_t di
     return (st == PSA_SUCCESS && out_len == 32U);
 }
 
+/* Guards s_claim_code / s_claim_hash / s_claim_ready (copy/flag only, never held across
+ * blocking calls: hashing and config_store lookups happen outside the spinlock). */
+static portMUX_TYPE s_claim_mux = portMUX_INITIALIZER_UNLOCKED;
+
+/* Publish a freshly computed code+hash (hash == NULL marks the code not ready). Then re-check
+ * linked: zeroize may have run while we were hashing, so wipe again if the device got linked. */
+static void claim_publish(const char code[DKS_CLAIM_CODE_BUF_SIZE],
+                          const char hash[DKS_CLAIM_HASH_BUF_SIZE])
+{
+    portENTER_CRITICAL(&s_claim_mux);
+    memcpy(s_claim_code, code, sizeof(s_claim_code));
+    if (hash != NULL) {
+        memcpy(s_claim_hash, hash, sizeof(s_claim_hash));
+        s_claim_ready = true;
+    } else {
+        s_claim_ready = false;
+        dks_claim_code_zeroize(s_claim_hash, sizeof(s_claim_hash));
+    }
+    portEXIT_CRITICAL(&s_claim_mux);
+
+    if (hash != NULL && config_store_is_linked()) {
+        ws_bridge_zeroize_claim_code();
+        return;
+    }
+    if (hash != NULL) {
+        printf("Claim Code: %s\n", code);
+        fflush(stdout);
+    }
+}
+
 static void generate_new_claim_code(void)
 {
     uint8_t rand5[5];
+    char code[DKS_CLAIM_CODE_BUF_SIZE];
+    char hash[DKS_CLAIM_HASH_BUF_SIZE];
+    dks_claim_rtc_record_t rec;
     esp_fill_random(rand5, sizeof(rand5));
-    (void)dks_claim_code_encode(rand5, s_claim_code);
+    (void)dks_claim_code_encode(rand5, code);
     dks_claim_code_zeroize(rand5, sizeof(rand5));
-    (void)dks_claim_rtc_encode(s_claim_code, &s_claim_rtc);
-    if (!dks_claim_code_hash(device_identity_get_id(),
-                             s_claim_code,
-                             psa_sha256_cb,
-                             NULL,
-                             s_claim_hash)) {
+    (void)dks_claim_rtc_encode(code, &rec);
+    bool hashed = dks_claim_code_hash(device_identity_get_id(), code, psa_sha256_cb, NULL, hash);
+    if (!hashed) {
         ESP_LOGE(TAG, "Failed to compute claim code hash");
-        s_claim_ready = false;
-        dks_claim_code_zeroize(s_claim_hash, sizeof(s_claim_hash));
-        return;
     }
-    s_claim_ready = true;
-    printf("Claim Code: %s\n", s_claim_code);
-    fflush(stdout);
+    if (config_store_is_linked()) {
+        ws_bridge_zeroize_claim_code();
+    } else {
+        portENTER_CRITICAL(&s_claim_mux);
+        s_claim_rtc = rec;
+        portEXIT_CRITICAL(&s_claim_mux);
+        claim_publish(code, hashed ? hash : NULL);
+    }
+    dks_claim_code_zeroize(code, sizeof(code));
+    dks_claim_code_zeroize(hash, sizeof(hash));
+    dks_claim_code_zeroize(&rec, sizeof(rec));
 }
 
 void ws_msg_claim_init(void)
@@ -97,21 +132,17 @@ void ws_msg_claim_init(void)
         ws_bridge_zeroize_claim_code();
         return;
     }
+    char code[DKS_CLAIM_CODE_BUF_SIZE];
     if (esp_reset_reason() != ESP_RST_POWERON &&
-        dks_claim_rtc_decode(&s_claim_rtc, s_claim_code)) {
-        if (!dks_claim_code_hash(device_identity_get_id(),
-                                 s_claim_code,
-                                 psa_sha256_cb,
-                                 NULL,
-                                 s_claim_hash)) {
+        dks_claim_rtc_decode(&s_claim_rtc, code)) {
+        char hash[DKS_CLAIM_HASH_BUF_SIZE];
+        bool hashed = dks_claim_code_hash(device_identity_get_id(), code, psa_sha256_cb, NULL, hash);
+        if (!hashed) {
             ESP_LOGE(TAG, "Failed to compute claim code hash");
-            s_claim_ready = false;
-            dks_claim_code_zeroize(s_claim_hash, sizeof(s_claim_hash));
-            return;
         }
-        s_claim_ready = true;
-        printf("Claim Code: %s\n", s_claim_code);
-        fflush(stdout);
+        claim_publish(code, hashed ? hash : NULL);
+        dks_claim_code_zeroize(code, sizeof(code));
+        dks_claim_code_zeroize(hash, sizeof(hash));
         return;
     }
     generate_new_claim_code();
@@ -122,20 +153,27 @@ bool ws_bridge_get_claim_code(char out[10])
     if (!out) {
         return false;
     }
-    if (!s_claim_ready) {
-        out[0] = '\0';
-        return false;
+    bool ready;
+    portENTER_CRITICAL(&s_claim_mux);
+    ready = s_claim_ready;
+    if (ready) {
+        memcpy(out, s_claim_code, DKS_CLAIM_CODE_BUF_SIZE);
     }
-    memcpy(out, s_claim_code, DKS_CLAIM_CODE_BUF_SIZE);
-    return true;
+    portEXIT_CRITICAL(&s_claim_mux);
+    if (!ready) {
+        out[0] = '\0';
+    }
+    return ready;
 }
 
 void ws_bridge_zeroize_claim_code(void)
 {
+    portENTER_CRITICAL(&s_claim_mux);
     s_claim_ready = false;
     dks_claim_code_zeroize(s_claim_code, sizeof(s_claim_code));
     dks_claim_code_zeroize(s_claim_hash, sizeof(s_claim_hash));
     dks_claim_rtc_clear(&s_claim_rtc);
+    portEXIT_CRITICAL(&s_claim_mux);
 }
 
 void ws_bridge_regenerate_claim_code(void)
@@ -393,6 +431,14 @@ void send_hello_msg(void)
 #endif
 
     bool linked = config_store_is_linked();
+    char claim_hash_copy[DKS_CLAIM_HASH_BUF_SIZE];
+    bool claim_ready;
+    portENTER_CRITICAL(&s_claim_mux);
+    claim_ready = s_claim_ready;
+    if (claim_ready) {
+        memcpy(claim_hash_copy, s_claim_hash, sizeof(claim_hash_copy));
+    }
+    portEXIT_CRITICAL(&s_claim_mux);
     uint32_t local_user_gen = config_store_get_local_user_gen();
 
     const dks_hello_params_t params = {
@@ -405,7 +451,7 @@ void send_hello_msg(void)
         .serial_ready = usb.connected,
         .linked = linked,
         .local_user_gen = local_user_gen,
-        .claim_code_hash = (!linked && s_claim_ready) ? s_claim_hash : NULL,
+        .claim_code_hash = (!linked && claim_ready) ? claim_hash_copy : NULL,
         .wireless_enabled = wireless_enabled,
         .local_auth_enabled = true,
         .console_auth_enabled = true,
@@ -698,6 +744,15 @@ static bool sess_acquire_cb(void *ctx, dks_session_owner_t *owner_out)
 {
     ws_session_open_ctx_t *c = (ws_session_open_ctx_t *)ctx;
     if (usb_serial_host_acquire(USB_SERIAL_OWNER_SESSION, &c->token) == ESP_OK && c->token != 0) {
+        if (ota_mgr_is_active()) {
+            /* OTA started concurrently: fail open rather than hold the port against it. */
+            usb_serial_host_release(c->token);
+            c->token = 0;
+            if (owner_out) {
+                *owner_out = DKS_SESSION_OWNER_NONE;
+            }
+            return false;
+        }
         if (owner_out) {
             *owner_out = DKS_SESSION_OWNER_SESSION;
         }
@@ -723,7 +778,7 @@ static void sess_discard_rx_cb(void *ctx)
         (void)xSemaphoreTake(s_flush_rx_done_sem, 0);
     }
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-    s_flush_rx_pending = true;
+    s_rx_flush_gen++;
     xSemaphoreGive(s_state_mutex);
     if (s_flush_rx_done_sem != NULL) {
         (void)xSemaphoreTake(s_flush_rx_done_sem, pdMS_TO_TICKS(100));
@@ -749,7 +804,17 @@ static bool sess_send_ack_open_cb(void *ctx)
     if (!printed) {
         return false;
     }
-    bool ok = ws_send_text_locked(printed, strlen(printed));
+    /* Runs inside ws_event_handler on websocket_task, which already holds the client's
+     * recursive lock. Taking s_ws_send_mutex here would invert the lock order against
+     * ws_send_*_locked (s_ws_send_mutex -> client->lock), so send directly. */
+    esp_websocket_client_handle_t client = s_client;
+    bool ok = false;
+    if (client != NULL && esp_websocket_client_is_connected(client)) {
+        size_t plen = strlen(printed);
+        int sent = esp_websocket_client_send_text(client, printed, (int)plen,
+                                                  pdMS_TO_TICKS(WS_SEND_TIMEOUT_MS));
+        ok = (sent == (int)plen);
+    }
     cJSON_free(printed);
     if (!ok) {
         return false;
@@ -762,7 +827,8 @@ static bool sess_send_ack_open_cb(void *ctx)
     s_session_written = 0;
     dks_credit_pacer_on_session_open(&s_credit_pacer, c->req_id, now_us);
     dks_close_drain_init(&s_close_drain);
-    s_flush_rx_pending = false;
+    /* Do not clear a pending flush request: s_rx_flush_gen is monotonic so the reader still
+     * drains stale bytes queued before this open. */
     s_at_matcher_reset = true;
     s_session_open = true;
     s_session_closing = false;
@@ -1017,7 +1083,7 @@ void handle_control_json(const char *json_str)
                 xSemaphoreTake(s_state_mutex, portMAX_DELAY);
                 s_session_id = req_id;
                 s_session_closing = true;
-                s_flush_rx_pending = true;
+                s_rx_flush_gen++;
                 dks_close_drain_start(&s_close_drain, now_us);
                 xSemaphoreGive(s_state_mutex);
 

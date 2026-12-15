@@ -8,6 +8,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "lwip/inet.h"
 #include "lwip/netdb.h"
@@ -36,6 +37,11 @@ typedef struct {
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static QueueHandle_t s_queue = NULL;
 static TaskHandle_t s_task = NULL;
+/* Shared enqueue item (516 B) lives in .bss instead of every ESP_LOG caller's
+ * stack; s_item_mutex serialises it. Created before the queue in init. */
+static syslog_queue_item_t s_item;
+static StaticSemaphore_t s_item_mutex_buf;
+static SemaphoreHandle_t s_item_mutex = NULL;
 
 static bool s_enabled = false;
 static char s_host[SYSLOG_SINK_HOST_MAX] = {0};
@@ -222,6 +228,9 @@ void syslog_sink_init(void)
         return;
     }
 
+    if (s_item_mutex == NULL) {
+        s_item_mutex = xSemaphoreCreateMutexStatic(&s_item_mutex_buf);
+    }
     s_queue = xQueueCreate(SYSLOG_QUEUE_DEPTH, sizeof(syslog_queue_item_t));
     if (!s_queue) {
         return;
@@ -272,11 +281,14 @@ void syslog_sink_enqueue(uint8_t severity, const char *line)
         return;
     }
 
-    syslog_queue_item_t item;
-    item.severity = severity;
-    (void)snprintf(item.line, sizeof(item.line), "%s", line);
-
-    if (xQueueSend(s_queue, &item, 0) != pdTRUE) {
+    bool sent = false;
+    if (s_item_mutex != NULL && xSemaphoreTake(s_item_mutex, 0) == pdTRUE) {
+        s_item.severity = severity;
+        (void)snprintf(s_item.line, sizeof(s_item.line), "%s", line);
+        sent = (xQueueSend(s_queue, &s_item, 0) == pdTRUE);
+        xSemaphoreGive(s_item_mutex);
+    }
+    if (!sent) {
         portENTER_CRITICAL(&s_lock);
         s_dropped++;
         portEXIT_CRITICAL(&s_lock);
