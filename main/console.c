@@ -285,6 +285,12 @@ static ssize_t console_linenoise_read(int fd, void *buf, size_t count)
             }
         }
 
+        if (b == '\n' && s_prev_cr) {
+            s_prev_cr = false;
+            continue;
+        }
+        s_prev_cr = (b == '\r');
+
         *(uint8_t *)buf = b;
         return 1;
     }
