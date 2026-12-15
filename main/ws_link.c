@@ -41,11 +41,10 @@ char s_server_url[CONFIG_SERVER_URL_MAX];
 SemaphoreHandle_t s_state_mutex = NULL;
 SemaphoreHandle_t s_ws_send_mutex = NULL;
 SemaphoreHandle_t s_rb_mutex = NULL;
-SemaphoreHandle_t s_rb_sem = NULL;
-SemaphoreHandle_t s_conn_done_sem = NULL;
-SemaphoreHandle_t s_kick_sem = NULL;
+TaskHandle_t s_writer_task = NULL;
+TaskHandle_t s_text_tx_task = NULL;
+TaskHandle_t s_supervisor_task = NULL;
 SemaphoreHandle_t s_text_pacer_mutex = NULL;
-SemaphoreHandle_t s_text_pacer_sem = NULL;
 SemaphoreHandle_t s_flush_rx_done_sem = NULL;
 
 esp_websocket_client_handle_t s_client = NULL;
@@ -153,7 +152,7 @@ static void ws_link_net_wdt_tick(void)
     eth_mgr_get_status(&eth);
     wifi_mgr_get_status(&wifi);
 
-    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    ws_mutex_take(s_state_mutex);
     bool ws_ok = s_connected && s_authenticated;
     xSemaphoreGive(s_state_mutex);
 
@@ -226,7 +225,7 @@ esp_err_t ws_bridge_request_ota(const char *version, char *msg_out, size_t msg_c
     }
 
     esp_err_t ret = ESP_FAIL;
-    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    ws_mutex_take(s_state_mutex);
     bool ready = s_connected && s_authenticated;
     xSemaphoreGive(s_state_mutex);
     if (!ready) {
@@ -317,11 +316,11 @@ static void ws_event_handler(void *handler_args, esp_event_base_t base, int32_t 
         tx_rb_clear();
         ws_msg_on_connected();
 
-        xSemaphoreTake(s_text_pacer_mutex, portMAX_DELAY);
+        ws_mutex_take(s_text_pacer_mutex);
         dks_text_pacer_reset(&s_text_pacer, esp_timer_get_time());
         xSemaphoreGive(s_text_pacer_mutex);
 
-        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        ws_mutex_take(s_state_mutex);
         uint32_t stale_tok = s_session_token;
         s_connected = true;
         s_challenge_received = false;
@@ -362,7 +361,7 @@ static void ws_event_handler(void *handler_args, esp_event_base_t base, int32_t 
         if (!data) {
             break;
         }
-        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        ws_mutex_take(s_state_mutex);
         s_last_rx_us = esp_timer_get_time();
         xSemaphoreGive(s_state_mutex);
 
@@ -372,7 +371,7 @@ static void ws_event_handler(void *handler_args, esp_event_base_t base, int32_t 
             if (data->data_ptr != NULL && data->data_len >= 2) {
                 uint16_t code = ((uint16_t)(uint8_t)data->data_ptr[0] << 8) |
                                 (uint16_t)(uint8_t)data->data_ptr[1];
-                xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+                ws_mutex_take(s_state_mutex);
                 s_last_close_code = code;
                 xSemaphoreGive(s_state_mutex);
                 ESP_LOGW(TAG, "WebSocket close frame received (code=%u)", code);
@@ -435,7 +434,7 @@ static void ws_event_handler(void *handler_args, esp_event_base_t base, int32_t 
     case WEBSOCKET_EVENT_ERROR:
         if (data && data->error_handle.esp_ws_handshake_status_code != 0) {
             int status_code = data->error_handle.esp_ws_handshake_status_code;
-            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+            ws_mutex_take(s_state_mutex);
             s_last_http_status = status_code;
             s_tls_ok = true;
             s_server_reached = true;
@@ -448,7 +447,7 @@ static void ws_event_handler(void *handler_args, esp_event_base_t base, int32_t 
             xSemaphoreGive(s_state_mutex);
             ESP_LOGW(TAG, "WebSocket handshake rejected (HTTP %d)", status_code);
         } else {
-            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+            ws_mutex_take(s_state_mutex);
             if (data && data->error_handle.esp_tls_last_esp_err != 0) {
                 s_tls_ok = false;
                 snprintf(s_last_error, sizeof(s_last_error), "tls_err_0x%x",
@@ -465,7 +464,7 @@ static void ws_event_handler(void *handler_args, esp_event_base_t base, int32_t 
     case WEBSOCKET_EVENT_CLOSED:
     case WEBSOCKET_EVENT_FINISH: {
         tx_rb_clear();
-        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        ws_mutex_take(s_state_mutex);
         uint32_t tok = s_session_token;
         bool was_active = (s_session_open || s_session_closing || tok != 0);
         s_connected = false;
@@ -488,8 +487,8 @@ static void ws_event_handler(void *handler_args, esp_event_base_t base, int32_t 
         clock_trust_on_disconnect();
         /* sec2/prov/console disconnect hooks run from ws_supervisor_task teardown: this handler
          * runs on websocket_task and must stay minimal (state + give sem only). */
-        if (s_conn_done_sem) {
-            xSemaphoreGive(s_conn_done_sem);
+        if (s_supervisor_task != NULL) {
+            (void)xTaskNotify(s_supervisor_task, WS_NOTIFY_BIT_CONN_DONE, eSetBits);
         }
         break;
     }
@@ -636,7 +635,7 @@ static void sleep_backoff(uint32_t delay_s, bool wdt_subscribed)
             break;
         }
         uint32_t rem_s = (uint32_t)((rem_us + 999999LL) / 1000000LL);
-        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        ws_mutex_take(s_state_mutex);
         s_backoff_s = rem_s;
         xSemaphoreGive(s_state_mutex);
 
@@ -652,12 +651,14 @@ static void sleep_backoff(uint32_t delay_s, bool wdt_subscribed)
                 slice_ms = 1U;
             }
         }
-        if (xSemaphoreTake(s_kick_sem, pdMS_TO_TICKS(slice_ms)) == pdTRUE) {
-            ESP_LOGI(TAG, "Reconnect backoff interrupted by kick semaphore");
+        uint32_t nbits = 0;
+        if (xTaskNotifyWait(0, WS_NOTIFY_BIT_KICK, &nbits, pdMS_TO_TICKS(slice_ms)) == pdTRUE &&
+            (nbits & WS_NOTIFY_BIT_KICK) != 0u) {
+            ESP_LOGI(TAG, "Reconnect backoff interrupted by kick notification");
             break;
         }
     }
-    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    ws_mutex_take(s_state_mutex);
     s_backoff_s = 0;
     s_in_mandated_wait = false;
     s_backoff_persistable = false;
@@ -676,7 +677,15 @@ static bool probe_dns_for_url(const char *url)
         .ai_socktype = SOCK_STREAM,
     };
     struct addrinfo *res = NULL;
+    /* Unsubscribe from the TWDT around the blocking resolver so unreachable DNS cannot panic. */
+    bool wdt_sub = (esp_task_wdt_status(NULL) == ESP_OK);
+    if (wdt_sub) {
+        (void)esp_task_wdt_delete(NULL);
+    }
     int err = getaddrinfo(host, NULL, &hints, &res);
+    if (wdt_sub) {
+        (void)esp_task_wdt_add(NULL);
+    }
     if (res != NULL) {
         freeaddrinfo(res);
     }
@@ -686,6 +695,17 @@ static bool probe_dns_for_url(const char *url)
 static uint32_t compute_reconnect_backoff_s(uint16_t close_code, int http_status, uint32_t *exp_backoff_s)
 {
     return dks_backoff_compute(close_code, (int32_t)http_status, exp_backoff_s, esp_rand_u32_cb, NULL);
+}
+
+/* Bounded (5 s) take loop so the TWDT-subscribed supervisor keeps feeding the watchdog while
+ * waiting for a sender that holds s_ws_send_mutex. */
+static void take_send_mutex_wdt(bool wdt_subscribed)
+{
+    while (xSemaphoreTake(s_ws_send_mutex, pdMS_TO_TICKS(5000)) != pdTRUE) {
+        if (wdt_subscribed) {
+            (void)esp_task_wdt_reset();
+        }
+    }
 }
 
 static void ws_supervisor_task(void *arg)
@@ -714,7 +734,7 @@ static void ws_supervisor_task(void *arg)
     if (s_initial_backoff_s > 0U) {
         uint32_t wait_s = s_initial_backoff_s;
         s_initial_backoff_s = 0;
-        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        ws_mutex_take(s_state_mutex);
         s_in_mandated_wait = true;
         s_backoff_persistable = true;
         xSemaphoreGive(s_state_mutex);
@@ -737,10 +757,10 @@ static void ws_supervisor_task(void *arg)
         }
 
         /* Clear stale signals before creating client */
-        (void)xSemaphoreTake(s_conn_done_sem, 0);
-        (void)xSemaphoreTake(s_kick_sem, 0);
+        (void)xTaskNotifyStateClear(NULL);
+        (void)ulTaskNotifyValueClear(NULL, WS_NOTIFY_BIT_CONN_DONE | WS_NOTIFY_BIT_KICK);
 
-        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        ws_mutex_take(s_state_mutex);
         s_last_close_code = 0;
         s_last_http_status = 0;
         s_dns_ok = false;
@@ -755,7 +775,7 @@ static void ws_supervisor_task(void *arg)
 
         if (!probe_dns_for_url(s_server_url)) {
             ESP_LOGW(TAG, "DNS lookup failed for %s", s_server_url);
-            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+            ws_mutex_take(s_state_mutex);
             s_dns_ok = false;
             snprintf(s_last_error, sizeof(s_last_error), "dns_lookup_failed");
             xSemaphoreGive(s_state_mutex);
@@ -763,14 +783,14 @@ static void ws_supervisor_task(void *arg)
             continue;
         }
 
-        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        ws_mutex_take(s_state_mutex);
         s_dns_ok = true;
         xSemaphoreGive(s_state_mutex);
 
         auth_header[0] = '\0';
         if (!dks_proto_build_auth_header(device_identity_get_id(), auth_header, sizeof(auth_header))) {
             ESP_LOGE(TAG, "Failed building DKS-Bridge auth header");
-            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+            ws_mutex_take(s_state_mutex);
             snprintf(s_last_error, sizeof(s_last_error), "auth_header_failed");
             xSemaphoreGive(s_state_mutex);
             sleep_backoff(compute_reconnect_backoff_s(0, 0, &exp_backoff_s), wdt_subscribed);
@@ -802,14 +822,14 @@ static void ws_supervisor_task(void *arg)
 
         esp_websocket_register_events(client, WEBSOCKET_EVENT_ANY, ws_event_handler, NULL);
 
-        xSemaphoreTake(s_ws_send_mutex, portMAX_DELAY);
+        take_send_mutex_wdt(wdt_subscribed);
         s_client = client;
         xSemaphoreGive(s_ws_send_mutex);
 
         esp_err_t err = esp_websocket_client_start(client);
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "esp_websocket_client_start failed: %s", esp_err_to_name(err));
-            xSemaphoreTake(s_ws_send_mutex, portMAX_DELAY);
+            take_send_mutex_wdt(wdt_subscribed);
             s_client = NULL;
             xSemaphoreGive(s_ws_send_mutex);
             watchdog_safe_destroy_client(client, wdt_subscribed);
@@ -829,7 +849,9 @@ static void ws_supervisor_task(void *arg)
                 (void)esp_task_wdt_reset();
             }
 
-            if (xSemaphoreTake(s_conn_done_sem, pdMS_TO_TICKS(100)) == pdTRUE) {
+            uint32_t nbits = 0;
+            if (xTaskNotifyWait(0, WS_NOTIFY_BIT_CONN_DONE, &nbits, pdMS_TO_TICKS(100)) == pdTRUE &&
+                (nbits & WS_NOTIFY_BIT_CONN_DONE) != 0u) {
                 break;
             }
 
@@ -840,7 +862,7 @@ static void ws_supervisor_task(void *arg)
                 break;
             }
 
-            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+            ws_mutex_take(s_state_mutex);
             bool conn = s_connected;
             bool challenge_rx = s_challenge_received;
             bool authed = s_authenticated;
@@ -862,7 +884,7 @@ static void ws_supervisor_task(void *arg)
                 (now_us - conn_at_us) >= (int64_t)BRIDGE_CHALLENGE_TIMEOUT_S * 1000000LL) {
                 ESP_LOGW(TAG, "Challenge timeout (%ds); dropping and reconnecting",
                          BRIDGE_CHALLENGE_TIMEOUT_S);
-                xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+                ws_mutex_take(s_state_mutex);
                 snprintf(s_last_error, sizeof(s_last_error), "challenge_timeout");
                 xSemaphoreGive(s_state_mutex);
                 break;
@@ -910,7 +932,7 @@ static void ws_supervisor_task(void *arg)
             bool state_changed = serial_changed || (cur_is_wifi != last_is_wifi) || radio_changed;
 
             if (usb_just_disconnected) {
-                xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+                ws_mutex_take(s_state_mutex);
                 s_at_matcher_reset = true;
                 xSemaphoreGive(s_state_mutex);
                 report_data_loss(ERR_KIND_USB_DISCONNECTED, 0);
@@ -933,7 +955,7 @@ static void ws_supervisor_task(void *arg)
             }
         }
 
-        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        ws_mutex_take(s_state_mutex);
         uint32_t tok = s_session_token;
         bool was_active = (s_session_open || s_session_closing || tok != 0);
         s_connected = false;
@@ -960,7 +982,7 @@ static void ws_supervisor_task(void *arg)
 
         tx_rb_clear();
 
-        xSemaphoreTake(s_ws_send_mutex, portMAX_DELAY);
+        take_send_mutex_wdt(wdt_subscribed);
         s_client = NULL;
         xSemaphoreGive(s_ws_send_mutex);
 
@@ -973,7 +995,7 @@ static void ws_supervisor_task(void *arg)
         uint32_t delay_s = compute_reconnect_backoff_s(close_code, http_status, &exp_backoff_s);
         bool mandated = is_mandated_wait_code(close_code, http_status);
         bool persistable = dks_backoff_should_persist(delay_s, mandated);
-        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        ws_mutex_take(s_state_mutex);
         s_in_mandated_wait = mandated;
         s_backoff_persistable = persistable;
         xSemaphoreGive(s_state_mutex);
@@ -1002,17 +1024,12 @@ esp_err_t ws_bridge_init(const bridge_config_t *cfg)
     s_state_mutex = xSemaphoreCreateMutex();
     s_ws_send_mutex = xSemaphoreCreateMutex();
     s_rb_mutex = xSemaphoreCreateMutex();
-    s_rb_sem = xSemaphoreCreateBinary();
-    s_conn_done_sem = xSemaphoreCreateBinary();
-    s_kick_sem = xSemaphoreCreateBinary();
     s_text_pacer_mutex = xSemaphoreCreateMutex();
-    s_text_pacer_sem = xSemaphoreCreateBinary();
     s_flush_rx_done_sem = xSemaphoreCreateBinary();
     s_ota_req_mutex = xSemaphoreCreateMutex();
     s_ota_ack_sem = xSemaphoreCreateBinary();
-    if (!s_ota_req_mutex || !s_ota_ack_sem || !s_state_mutex || !s_ws_send_mutex || !s_rb_mutex || !s_rb_sem ||
-        !s_conn_done_sem || !s_kick_sem || !s_text_pacer_mutex || !s_text_pacer_sem ||
-        !s_flush_rx_done_sem) {
+    if (!s_ota_req_mutex || !s_ota_ack_sem || !s_state_mutex || !s_ws_send_mutex || !s_rb_mutex ||
+        !s_text_pacer_mutex || !s_flush_rx_done_sem) {
         return ESP_ERR_NO_MEM;
     }
 
@@ -1053,16 +1070,16 @@ esp_err_t ws_bridge_init(const bridge_config_t *cfg)
         return rb_err;
     }
 
-    if (xTaskCreate(ws_serial_writer_task, "ws_serial_writer", 4096, NULL, 7, NULL) != pdPASS) {
+    if (xTaskCreate(ws_serial_writer_task, "ws_serial_writer", 4096, NULL, 7, &s_writer_task) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
     if (xTaskCreate(ws_serial_reader_task, "ws_serial_reader", 6144, NULL, 7, NULL) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
-    if (xTaskCreate(ws_text_tx_task, "ws_text_tx", 6144, NULL, 6, NULL) != pdPASS) {
+    if (xTaskCreate(ws_text_tx_task, "ws_text_tx", 6144, NULL, 6, &s_text_tx_task) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
-    if (xTaskCreate(ws_supervisor_task, "ws_supervisor", 8192, NULL, 6, NULL) != pdPASS) {
+    if (xTaskCreate(ws_supervisor_task, "ws_supervisor", 8192, NULL, 6, &s_supervisor_task) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
 
@@ -1079,7 +1096,7 @@ void ws_bridge_get_status(ws_bridge_status_t *out)
         return;
     }
 
-    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    ws_mutex_take(s_state_mutex);
     out->connected = s_connected;
     out->session_open = s_session_open;
     out->sntp_synced = s_clock_synced;
@@ -1110,7 +1127,7 @@ bool ws_bridge_is_connected(void)
     if (!s_state_mutex) {
         return false;
     }
-    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    ws_mutex_take(s_state_mutex);
     bool ready = s_connected && s_authenticated;
     xSemaphoreGive(s_state_mutex);
     return ready;
@@ -1121,7 +1138,7 @@ bool ws_bridge_is_session_open(void)
     if (!s_state_mutex) {
         return false;
     }
-    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    ws_mutex_take(s_state_mutex);
     bool open = s_session_open;
     xSemaphoreGive(s_state_mutex);
     return open;
@@ -1132,7 +1149,7 @@ bool ws_bridge_is_session_active(void)
     if (!s_state_mutex) {
         return false;
     }
-    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    ws_mutex_take(s_state_mutex);
     bool active = s_session_open || s_session_closing;
     xSemaphoreGive(s_state_mutex);
     return active;
@@ -1146,7 +1163,7 @@ const char *ws_bridge_get_server_stage(void)
     if (!s_state_mutex) {
         return "dns";
     }
-    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    ws_mutex_take(s_state_mutex);
     bool conn = s_connected;
     bool authed = s_authenticated;
     bool dns_ok = s_dns_ok;
@@ -1173,7 +1190,7 @@ const char *ws_bridge_get_server_state(void)
     if (!s_state_mutex) {
         return "unknown";
     }
-    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    ws_mutex_take(s_state_mutex);
     bridge_server_state_t st = s_server_state;
     xSemaphoreGive(s_state_mutex);
     return ws_bridge_server_state_str(st);
@@ -1184,7 +1201,7 @@ bool ws_bridge_is_mandated_wait(void)
     if (!s_state_mutex) {
         return false;
     }
-    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    ws_mutex_take(s_state_mutex);
     bool m = s_in_mandated_wait;
     xSemaphoreGive(s_state_mutex);
     return m;
@@ -1200,7 +1217,7 @@ void ws_bridge_flush_rtc_state(void)
     }
     uint32_t wait_s = 0U;
     uint32_t btn_s = 0U;
-    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    ws_mutex_take(s_state_mutex);
     wait_s = s_backoff_persistable ? s_backoff_s : 0U;
     btn_s = get_pending_btn_remaining_s();
     xSemaphoreGive(s_state_mutex);
@@ -1216,7 +1233,7 @@ void ws_bridge_flush_rtc_state(void)
 void ws_bridge_clear_rtc_backoff(void)
 {
     if (s_state_mutex) {
-        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        ws_mutex_take(s_state_mutex);
         s_backoff_s = 0U;
         s_in_mandated_wait = false;
         s_backoff_persistable = false;
@@ -1235,14 +1252,14 @@ void ws_bridge_clear_rtc_backoff(void)
 void ws_bridge_note_button_press(void)
 {
     if (s_state_mutex) {
-        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        ws_mutex_take(s_state_mutex);
         s_pending_button_deadline_us =
             esp_timer_get_time() + (int64_t)DKS_BACKOFF_PERSIST_MAX_BTN_S * 1000000LL;
         xSemaphoreGive(s_state_mutex);
     }
     ws_bridge_flush_rtc_state();
-    if (s_kick_sem) {
-        xSemaphoreGive(s_kick_sem);
+    if (s_supervisor_task != NULL) {
+        (void)xTaskNotify(s_supervisor_task, WS_NOTIFY_BIT_KICK, eSetBits);
     }
 }
 #endif

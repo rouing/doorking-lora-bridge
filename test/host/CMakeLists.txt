@@ -3,15 +3,20 @@ project(dks_host_tests C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-if(NOT DEFINED ENV{IDF_PATH} OR "$ENV{IDF_PATH}" STREQUAL "")
-    message(FATAL_ERROR "IDF_PATH must be set (run inside the pinned ESP-IDF Docker image)")
+set(REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../..")
+
+if(NOT DEFINED UNITY_DIR OR "${UNITY_DIR}" STREQUAL "")
+    if(NOT DEFINED ENV{IDF_PATH} OR "$ENV{IDF_PATH}" STREQUAL "")
+        message(FATAL_ERROR "IDF_PATH or -DUNITY_DIR=... must be set (run inside the pinned ESP-IDF Docker image)")
+    endif()
+    set(UNITY_DIR "$ENV{IDF_PATH}/components/unity/unity/src")
 endif()
 
-set(IDF_PATH "$ENV{IDF_PATH}")
-set(REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../..")
-set(UNITY_DIR "${IDF_PATH}/components/unity/unity/src")
-set(CJSON_DIR "${REPO_ROOT}/managed_components/espressif__cjson/cJSON")
+if(NOT DEFINED CJSON_DIR OR "${CJSON_DIR}" STREQUAL "")
+    set(CJSON_DIR "${REPO_ROOT}/managed_components/espressif__cjson/cJSON")
+endif()
 
 if(NOT EXISTS "${UNITY_DIR}/unity.c")
     message(FATAL_ERROR "Unity source not found at ${UNITY_DIR}/unity.c")
@@ -20,8 +25,8 @@ if(NOT EXISTS "${CJSON_DIR}/cJSON.c")
     message(FATAL_ERROR "cJSON source not found at ${CJSON_DIR}/cJSON.c; run tools/build.sh first")
 endif()
 
-set(DKS_SAN_FLAGS -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -g)
-set(DKS_WARN_FLAGS -Wall -Wextra -Werror)
+set(DKS_SAN_FLAGS -O1 -fsanitize=address,undefined -fsanitize-address-use-after-scope -fsanitize=pointer-compare,pointer-subtract -fno-sanitize-recover=all -fno-omit-frame-pointer -g)
+set(DKS_WARN_FLAGS -Wall -Wextra -Werror -Wpedantic -Wshadow -Wundef -Wstrict-prototypes)
 
 add_library(unity STATIC "${UNITY_DIR}/unity.c")
 target_include_directories(unity PUBLIC "${UNITY_DIR}")
@@ -30,7 +35,7 @@ target_compile_options(unity PRIVATE ${DKS_SAN_FLAGS})
 add_library(cjson STATIC "${CJSON_DIR}/cJSON.c")
 target_include_directories(cjson PUBLIC "${CJSON_DIR}")
 target_compile_definitions(cjson PUBLIC CJSON_NESTING_LIMIT=16 CJSON_CIRCULAR_LIMIT=10000)
-target_compile_options(cjson PRIVATE ${DKS_SAN_FLAGS})
+target_compile_options(cjson PRIVATE ${DKS_SAN_FLAGS} -fno-sanitize=pointer-compare)
 
 add_library(dks_core STATIC
     "${REPO_ROOT}/components/dks_core/src/trigger_scan.c"

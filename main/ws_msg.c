@@ -225,14 +225,14 @@ bool ws_send_bin_locked(const uint8_t *data, size_t len)
 
 bool ws_msg_enqueue_text(dks_text_prio_t prio, const char *text, size_t len)
 {
-    if (!text || len == 0 || !s_text_pacer_mutex || !s_text_pacer_sem) {
+    if (!text || len == 0 || !s_text_pacer_mutex) {
         return false;
     }
-    xSemaphoreTake(s_text_pacer_mutex, portMAX_DELAY);
+    ws_mutex_take(s_text_pacer_mutex);
     bool ok = dks_text_pacer_enqueue(&s_text_pacer, prio, text, len);
     xSemaphoreGive(s_text_pacer_mutex);
-    if (ok) {
-        xSemaphoreGive(s_text_pacer_sem);
+    if (ok && s_text_tx_task != NULL) {
+        (void)xTaskNotifyGive(s_text_tx_task);
     }
     return ok;
 }
@@ -265,11 +265,11 @@ void ws_text_tx_task(void *arg)
         int64_t next_token_us = INT64_MAX;
         int64_t now_us = esp_timer_get_time();
 
-        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        ws_mutex_take(s_state_mutex);
         bool allow_app = dks_conn_guard_can_send_app_msg(&s_conn_guard);
         xSemaphoreGive(s_state_mutex);
 
-        xSemaphoreTake(s_text_pacer_mutex, portMAX_DELAY);
+        ws_mutex_take(s_text_pacer_mutex);
         bool have_msg = dks_text_pacer_dequeue_gated(
             &s_text_pacer, now_us, allow_app, tx_buf, sizeof(tx_buf), &len, &next_token_us);
         xSemaphoreGive(s_text_pacer_mutex);
@@ -296,7 +296,7 @@ void ws_text_tx_task(void *arg)
                 wait_ticks = 1;
             }
         }
-        (void)xSemaphoreTake(s_text_pacer_sem, wait_ticks);
+        (void)ulTaskNotifyTake(pdTRUE, wait_ticks);
     }
 }
 
@@ -478,7 +478,7 @@ void send_status_msg(bool serial_ready)
     uint64_t rx_bytes = 0;
     uint64_t tx_bytes = 0;
     uint64_t dropped = 0;
-    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    ws_mutex_take(s_state_mutex);
     rx_bytes = s_rx_bytes;
     tx_bytes = s_tx_bytes;
     dropped = s_dropped;
@@ -527,7 +527,7 @@ void ws_msg_drop_pending_credit(void)
     if (!s_text_pacer_mutex) {
         return;
     }
-    xSemaphoreTake(s_text_pacer_mutex, portMAX_DELAY);
+    ws_mutex_take(s_text_pacer_mutex);
     dks_text_pacer_drop_credit(&s_text_pacer);
     xSemaphoreGive(s_text_pacer_mutex);
 }
@@ -548,7 +548,7 @@ void report_data_loss(bridge_err_kind_t kind, uint64_t lost_bytes)
     bool should_send = false;
     bool force_status = false;
 
-    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    ws_mutex_take(s_state_mutex);
     s_dropped += lost_bytes;
     bool can_send = s_connected && dks_conn_guard_can_send_app_msg(&s_conn_guard);
     if (kind == ERR_KIND_USB_DISCONNECTED) {
@@ -608,7 +608,7 @@ static void apply_server_time(bool is_num, double num_val, const char *str_val)
 
     if (epoch_s >= WS_MIN_VALID_EPOCH) {
         if (clock_trust_on_welcome(epoch_s)) {
-            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+            ws_mutex_take(s_state_mutex);
             s_clock_synced = true;
             xSemaphoreGive(s_state_mutex);
         }
@@ -634,7 +634,7 @@ static bridge_server_state_t parse_server_state_str(const char *state_str)
 
 static void handle_challenge_msg(const cJSON *root)
 {
-    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    ws_mutex_take(s_state_mutex);
     bool first_challenge = dks_conn_guard_on_challenge(&s_conn_guard);
     xSemaphoreGive(s_state_mutex);
 
@@ -670,7 +670,7 @@ static void handle_challenge_msg(const cJSON *root)
         }
     }
 
-    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    ws_mutex_take(s_state_mutex);
     s_challenge_received = true;
     xSemaphoreGive(s_state_mutex);
 
@@ -698,7 +698,7 @@ static void handle_challenge_msg(const cJSON *root)
         (const uint8_t *)signed_text, (size_t)signed_len, der_sig, sizeof(der_sig), &der_len);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "ECDSA DER signing failed: %s", esp_err_to_name(err));
-        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        ws_mutex_take(s_state_mutex);
         snprintf(s_last_error, sizeof(s_last_error), "ecdsa_sign_failed");
         xSemaphoreGive(s_state_mutex);
         return;
@@ -725,7 +725,7 @@ static void handle_challenge_msg(const cJSON *root)
     cJSON_AddStringToObject(auth, "signature", sig_b64);
 
     if (ws_msg_enqueue_cjson(DKS_TEXT_PRIO_1_AUTH_HELLO_ACK, auth)) {
-        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        ws_mutex_take(s_state_mutex);
         dks_conn_guard_on_auth_sent(&s_conn_guard);
         xSemaphoreGive(s_state_mutex);
         ESP_LOGI(TAG, "Queued challenge auth response (host=%s, der=%u B)", host_hdr, (unsigned)der_len);
@@ -777,7 +777,7 @@ static void sess_discard_rx_cb(void *ctx)
     if (s_flush_rx_done_sem != NULL) {
         (void)xSemaphoreTake(s_flush_rx_done_sem, 0);
     }
-    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    ws_mutex_take(s_state_mutex);
     s_rx_flush_gen++;
     xSemaphoreGive(s_state_mutex);
     if (s_flush_rx_done_sem != NULL) {
@@ -821,7 +821,7 @@ static bool sess_send_ack_open_cb(void *ctx)
     }
 
     int64_t now_us = esp_timer_get_time();
-    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    ws_mutex_take(s_state_mutex);
     s_session_id = c->req_id;
     s_session_token = c->token;
     s_session_written = 0;
@@ -839,7 +839,7 @@ static bool sess_send_ack_open_cb(void *ctx)
 static void sess_release_owner_cb(void *ctx)
 {
     ws_session_open_ctx_t *c = (ws_session_open_ctx_t *)ctx;
-    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    ws_mutex_take(s_state_mutex);
     s_session_open = false;
     s_session_closing = false;
     s_session_token = 0;
@@ -894,7 +894,7 @@ void handle_control_json(const char *json_str)
             has_ping_sec = true;
         }
 
-        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        ws_mutex_take(s_state_mutex);
         bool welcome_allowed = dks_conn_guard_on_welcome(&s_conn_guard);
         bool already_auth = s_authenticated;
         bool latched_usb_disc = false;
@@ -967,7 +967,7 @@ void handle_control_json(const char *json_str)
                 report_data_loss(ERR_KIND_USB_DISCONNECTED, 0);
             }
 #if CONFIG_DKS_EXT_BTN_GPIO >= 0
-            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+            ws_mutex_take(s_state_mutex);
             int64_t deadline_us = s_pending_button_deadline_us;
             s_pending_button_deadline_us = 0;
             xSemaphoreGive(s_state_mutex);
@@ -977,14 +977,14 @@ void handle_control_json(const char *json_str)
             }
 #endif
         }
-        if (s_text_pacer_sem) {
-            xSemaphoreGive(s_text_pacer_sem);
+        if (s_text_tx_task != NULL) {
+            (void)xTaskNotifyGive(s_text_tx_task);
         }
         cJSON_Delete(root);
         return;
     }
 
-    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    ws_mutex_take(s_state_mutex);
     bool is_auth = s_authenticated && dks_conn_guard_can_send_app_msg(&s_conn_guard);
     xSemaphoreGive(s_state_mutex);
 
@@ -999,7 +999,7 @@ void handle_control_json(const char *json_str)
         if (cJSON_IsString(state_item) && state_item->valuestring) {
             bridge_server_state_t next_state = parse_server_state_str(state_item->valuestring);
             if (next_state != BRIDGE_SERVER_STATE_UNKNOWN) {
-                xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+                ws_mutex_take(s_state_mutex);
                 s_server_state = next_state;
                 xSemaphoreGive(s_state_mutex);
                 ESP_LOGI(TAG, "Server state updated: %s", state_item->valuestring);
@@ -1024,7 +1024,7 @@ void handle_control_json(const char *json_str)
         uint32_t req_id = 0;
 
         if (!dks_proto_parse_session_id(id_item, &req_id)) {
-            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+            ws_mutex_take(s_state_mutex);
             bool log_once = !s_invalid_id_logged;
             s_invalid_id_logged = true;
             xSemaphoreGive(s_state_mutex);
@@ -1080,14 +1080,16 @@ void handle_control_json(const char *json_str)
                 }
             } else if (strcmp(state_item->valuestring, "closed") == 0) {
                 int64_t now_us = esp_timer_get_time();
-                xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+                ws_mutex_take(s_state_mutex);
                 s_session_id = req_id;
                 s_session_closing = true;
                 s_rx_flush_gen++;
                 dks_close_drain_start(&s_close_drain, now_us);
                 xSemaphoreGive(s_state_mutex);
 
-                xSemaphoreGive(s_rb_sem);
+                if (s_writer_task != NULL) {
+                    (void)xTaskNotifyGive(s_writer_task);
+                }
                 ESP_LOGI(TAG, "Session close requested (draining TX buffer before ack)");
             }
         }
@@ -1100,7 +1102,7 @@ void handle_control_json(const char *json_str)
             (cJSON_IsString(ver_item) && ver_item->valuestring) ? ver_item->valuestring : NULL,
             (cJSON_IsString(err_item) && err_item->valuestring) ? err_item->valuestring : NULL);
     } else if (strcmp(msg_type, "admin") == 0) {
-        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        ws_mutex_take(s_state_mutex);
         bool is_registered = (s_server_state == BRIDGE_SERVER_STATE_UNASSIGNED ||
                               s_server_state == BRIDGE_SERVER_STATE_ASSIGNED);
         xSemaphoreGive(s_state_mutex);

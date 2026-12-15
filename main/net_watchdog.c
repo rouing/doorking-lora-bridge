@@ -20,6 +20,7 @@ typedef struct {
     uint8_t reboots;
     uint8_t reserved[3];
 } net_wdt_rtc_record_t;
+_Static_assert(sizeof(net_wdt_rtc_record_t) == 8U, "net_wdt_rtc_record_t RTC layout changed");
 
 static RTC_NOINIT_ATTR net_wdt_rtc_record_t s_rtc_wdt;
 

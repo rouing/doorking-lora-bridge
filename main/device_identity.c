@@ -49,6 +49,7 @@ static void ensure_mutex(void)
 {
     if (s_id_mutex == NULL) {
         s_id_mutex = xSemaphoreCreateMutex();
+        configASSERT(s_id_mutex != NULL);
     }
 }
 
@@ -330,7 +331,7 @@ void device_identity_get_short_suffix(char out[5])
         return;
     }
     if (!s_initialized || strlen(s_device_id) < 4) {
-        strcpy(out, "0000");
+        memcpy(out, "0000", 5);
         return;
     }
     const char *tail = s_device_id + (DEVICE_ID_HEX_LEN - 4);

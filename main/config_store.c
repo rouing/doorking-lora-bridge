@@ -49,6 +49,7 @@ static void ensure_mutex(void)
 {
     if (s_cfg_mutex == NULL) {
         s_cfg_mutex = xSemaphoreCreateMutex();
+        configASSERT(s_cfg_mutex != NULL);
     }
 }
 
@@ -374,9 +375,9 @@ esp_err_t config_store_load(void)
         memcpy(s_lu_ver, lu_ver, sizeof(s_lu_ver));
         s_lu_gen = lu_gen;
     } else {
-        memset(s_lu_user, 0, sizeof(s_lu_user));
-        memset(s_lu_salt, 0, sizeof(s_lu_salt));
-        memset(s_lu_ver, 0, sizeof(s_lu_ver));
+        mbedtls_platform_zeroize(s_lu_user, sizeof(s_lu_user));
+        mbedtls_platform_zeroize(s_lu_salt, sizeof(s_lu_salt));
+        mbedtls_platform_zeroize(s_lu_ver, sizeof(s_lu_ver));
         s_lu_gen = 0;
     }
     s_trial_state.active = trial_active;
@@ -641,11 +642,12 @@ esp_err_t config_store_reset(void)
     }
 
     xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
+    mbedtls_platform_zeroize(&s_cfg, sizeof(s_cfg));
     config_store_defaults(&s_cfg);
     s_lu_valid = false;
-    memset(s_lu_user, 0, sizeof(s_lu_user));
-    memset(s_lu_salt, 0, sizeof(s_lu_salt));
-    memset(s_lu_ver, 0, sizeof(s_lu_ver));
+    mbedtls_platform_zeroize(s_lu_user, sizeof(s_lu_user));
+    mbedtls_platform_zeroize(s_lu_salt, sizeof(s_lu_salt));
+    mbedtls_platform_zeroize(s_lu_ver, sizeof(s_lu_ver));
     s_lu_gen = 0;
     memset(&s_trial_state, 0, sizeof(s_trial_state));
     s_trial_state.last_change = DKS_TRIAL_CHG_NONE;

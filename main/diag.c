@@ -26,6 +26,7 @@ void diag_init(void)
 {
     if (s_diag_mutex == NULL) {
         s_diag_mutex = xSemaphoreCreateMutex();
+        configASSERT(s_diag_mutex != NULL);
     }
 
 #if CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH
@@ -143,6 +144,7 @@ size_t diag_stack_report(diag_task_hwm_t *out, size_t max_entries)
         "usb_cdc_mgr",
         "usb_host_lib",
         "ext_led",
+        "syslog_sink",
         /* System tasks */
         "sys_evt",
         "esp_timer",

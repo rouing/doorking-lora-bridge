@@ -512,6 +512,7 @@ void ota_mgr_init(void)
 {
     if (s_ota_mutex == NULL) {
         s_ota_mutex = xSemaphoreCreateMutex();
+        configASSERT(s_ota_mutex != NULL);
     }
     bool pending = partition_is_pending_verify();
     dks_rollback_deadline_init(&s_rollback_deadline, pending, now_ms());
@@ -573,7 +574,8 @@ dks_ota_err_t ota_mgr_start(
         }
         return DKS_OTA_ERR_INVALID_FIELD;
     }
-    if (!ota_token || ota_token[0] == '\0') {
+    if (!ota_token || ota_token[0] == '\0' ||
+        strnlen(ota_token, sizeof(s_ota_token)) >= sizeof(s_ota_token)) {
         if (invalid_field_out) {
             *invalid_field_out = "otaToken";
         }

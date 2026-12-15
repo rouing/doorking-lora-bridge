@@ -14,6 +14,7 @@
 #include "protocomm_security2.h"
 #include "prov_mgr.h"
 #include "session.pb-c.h"
+#include "mbedtls/platform_util.h"
 
 static const char *TAG = "sec2_mgr";
 
@@ -75,8 +76,8 @@ static void sync_params_locked(dks_sec2_transport_t t)
         memcpy(s_param_salt[t], cred->salt, DKS_SEC2_SALT_LEN);
         memcpy(s_param_verifier[t], cred->verifier, DKS_SEC2_VERIFIER_LEN);
     } else {
-        memset(s_param_salt[t], 0, DKS_SEC2_SALT_LEN);
-        memset(s_param_verifier[t], 0, DKS_SEC2_VERIFIER_LEN);
+        mbedtls_platform_zeroize(s_param_salt[t], DKS_SEC2_SALT_LEN);
+        mbedtls_platform_zeroize(s_param_verifier[t], DKS_SEC2_VERIFIER_LEN);
     }
     s_sec2_params[t].salt = (const char *)s_param_salt[t];
     s_sec2_params[t].salt_len = DKS_SEC2_SALT_LEN;
@@ -111,17 +112,21 @@ static esp_err_t dks_prov_ep_handler(
 
     char resp_buf[SEC2_RESP_BUF_SIZE];
     esp_err_t err = prov_mgr_handle_json(carrier, req_str, resp_buf, sizeof(resp_buf));
+    mbedtls_platform_zeroize(req_str, (size_t)inlen + 1U);
     free(req_str);
     if (err != ESP_OK) {
+        mbedtls_platform_zeroize(resp_buf, sizeof(resp_buf));
         return err;
     }
 
     size_t rlen = strlen(resp_buf);
     uint8_t *resp_alloc = (uint8_t *)malloc(rlen);
     if (!resp_alloc) {
+        mbedtls_platform_zeroize(resp_buf, sizeof(resp_buf));
         return ESP_ERR_NO_MEM;
     }
     memcpy(resp_alloc, resp_buf, rlen);
+    mbedtls_platform_zeroize(resp_buf, sizeof(resp_buf));
     *outbuf = resp_alloc;
     *outlen = (ssize_t)rlen;
     return ESP_OK;

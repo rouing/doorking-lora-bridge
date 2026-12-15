@@ -15,6 +15,7 @@
 #include "sec2_mgr.h"
 #include "setup_page_csp.h"
 #include "wifi_mgr.h"
+#include "mbedtls/platform_util.h"
 
 static const char *TAG = "prov_http";
 
@@ -224,6 +225,7 @@ static esp_err_t handle_post_cmd(httpd_req_t *req)
 
     char resp_buf[PROV_HTTP_RESP_BUF_SIZE];
     esp_err_t err = prov_mgr_handle_json(PROV_CARRIER_LAN, body, resp_buf, sizeof(resp_buf));
+    mbedtls_platform_zeroize(body, sizeof(body));
     if (err != ESP_OK) {
         return send_json_error(req, "500 Internal Server Error", "internal_error");
     }

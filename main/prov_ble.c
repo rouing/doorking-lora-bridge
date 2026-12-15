@@ -1,5 +1,6 @@
 #include "prov_ble.h"
 
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -20,6 +21,7 @@
 #include "sec2_mgr.h"
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
+#include "mbedtls/platform_util.h"
 
 static const char *TAG = "prov_ble";
 
@@ -42,13 +44,13 @@ static const ble_uuid128_t k_chr_ctrl_uuid = BLE_UUID128_INIT(
     0x2e, 0x4f, 0x3c, 0x7b, 0x02, 0x00, 0xa4, 0xd9);
 
 static bool s_ble_inited = false;
-static bool s_ble_synced = false;
-static bool s_ble_running = false;
+static atomic_bool s_ble_synced = false;
+static atomic_bool s_ble_running = false;
 static uint8_t s_own_addr_type = 0;
 static uint16_t s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
 static uint16_t s_ctrl_val_handle = 0;
 static uint16_t s_conn_mtu = 23;
-static bool s_notify_enabled = false;
+static atomic_bool s_notify_enabled = false;
 static char s_ble_name[24];
 
 static char s_rx_buf[BLE_RX_BUF_SIZE];
@@ -160,7 +162,7 @@ static bool is_complete_json_object(const char *buf, size_t len)
 static void send_notify_chunked(const char *data, size_t len)
 {
     const uint16_t conn = get_conn_handle();
-    if (conn == BLE_HS_CONN_HANDLE_NONE || !s_notify_enabled || !data || len == 0) {
+    if (conn == BLE_HS_CONN_HANDLE_NONE || !atomic_load_explicit(&s_notify_enabled, memory_order_acquire) || !data || len == 0) {
         return;
     }
 
@@ -335,6 +337,7 @@ static int gatt_ctrl_access_cb(uint16_t conn_handle, uint16_t attr_handle,
             if (mtype == DKS_SEC2_MSG_INVALID) {
                 sec2_mgr_reply_t err_rep = { .http_status = 400, .error_code = "sec2_invalid_payload" };
                 send_sec2_channel_reply(0x01U, &err_rep);
+                mbedtls_platform_zeroize(s_ble_sec2_rx_buf, payload_len);
                 return 0;
             }
             uint32_t cur_cookie = sec2_mgr_get_session_cookie(DKS_SEC2_TRANSPORT_BLE);
@@ -346,6 +349,7 @@ static int gatt_ctrl_access_cb(uint16_t conn_handle, uint16_t attr_handle,
                                     s_ble_sec2_rx_buf,
                                     payload_len,
                                     &rep);
+            mbedtls_platform_zeroize(s_ble_sec2_rx_buf, payload_len);
             send_sec2_channel_reply(0x01U, &rep);
             free(rep.outbuf);
             return 0;
@@ -360,6 +364,7 @@ static int gatt_ctrl_access_cb(uint16_t conn_handle, uint16_t attr_handle,
                                 s_ble_sec2_rx_buf,
                                 payload_len,
                                 &rep);
+        mbedtls_platform_zeroize(s_ble_sec2_rx_buf, payload_len);
         send_sec2_channel_reply(0x02U, &rep);
         free(rep.outbuf);
         return 0;
@@ -396,17 +401,20 @@ static int gatt_ctrl_access_cb(uint16_t conn_handle, uint16_t attr_handle,
             process_rx_command(s_rx_buf);
         }
         size_t consumed = line_len + 1;
-        size_t rem = s_rx_len - consumed;
+        size_t old_len = s_rx_len;
+        size_t rem = old_len - consumed;
         if (rem > 0) {
             memmove(s_rx_buf, s_rx_buf + consumed, rem);
         }
         s_rx_len = rem;
-        s_rx_buf[s_rx_len] = '\0';
+        /* Wipe the dispatched command (and stale tail left by memmove). */
+        mbedtls_platform_zeroize(s_rx_buf + rem, old_len + 1U - rem);
     }
 
     /* Also accept a single-write complete JSON object without trailing newline */
     if (s_rx_len > 0 && is_complete_json_object(s_rx_buf, s_rx_len)) {
         process_rx_command(s_rx_buf);
+        mbedtls_platform_zeroize(s_rx_buf, s_rx_len);
         s_rx_len = 0;
         s_rx_buf[0] = '\0';
     }
@@ -449,13 +457,13 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
         if (event->connect.status == 0) {
             set_conn_handle(event->connect.conn_handle);
             s_conn_mtu = ble_att_mtu(event->connect.conn_handle);
-            s_notify_enabled = false;
+            atomic_store_explicit(&s_notify_enabled, false, memory_order_release);
             reset_all_rx();
             clear_cached_info();
             ESP_LOGI(TAG, "BLE client connected (handle=%u, mtu=%u)", event->connect.conn_handle, s_conn_mtu);
         } else {
             ESP_LOGW(TAG, "BLE connect failed (status=%d); resuming advertising", event->connect.status);
-            if (s_ble_running) {
+            if (atomic_load_explicit(&s_ble_running, memory_order_acquire)) {
                 start_advertising();
             }
         }
@@ -465,11 +473,11 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
         ESP_LOGI(TAG, "BLE client disconnected (reason=%d)", event->disconnect.reason);
         set_conn_handle(BLE_HS_CONN_HANDLE_NONE);
         s_conn_mtu = 23;
-        s_notify_enabled = false;
+        atomic_store_explicit(&s_notify_enabled, false, memory_order_release);
         reset_all_rx();
         clear_cached_info();
         sec2_mgr_close_transport_session(DKS_SEC2_TRANSPORT_BLE);
-        if (s_ble_running) {
+        if (atomic_load_explicit(&s_ble_running, memory_order_acquire)) {
             start_advertising();
         }
         break;
@@ -481,13 +489,13 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
 
     case BLE_GAP_EVENT_SUBSCRIBE:
         if (event->subscribe.attr_handle == s_ctrl_val_handle) {
-            s_notify_enabled = (event->subscribe.cur_notify != 0);
-            ESP_LOGI(TAG, "BLE control notifications %s", s_notify_enabled ? "enabled" : "disabled");
+            atomic_store_explicit(&s_notify_enabled, (event->subscribe.cur_notify != 0), memory_order_release);
+            ESP_LOGI(TAG, "BLE control notifications %s", atomic_load_explicit(&s_notify_enabled, memory_order_acquire) ? "enabled" : "disabled");
         }
         break;
 
     case BLE_GAP_EVENT_ADV_COMPLETE:
-        if (s_ble_running && get_conn_handle() == BLE_HS_CONN_HANDLE_NONE) {
+        if (atomic_load_explicit(&s_ble_running, memory_order_acquire) && get_conn_handle() == BLE_HS_CONN_HANDLE_NONE) {
             start_advertising();
         }
         break;
@@ -531,6 +539,8 @@ static void start_advertising(void)
     memset(&adv_params, 0, sizeof(adv_params));
     adv_params.conn_mode = BLE_GAP_CONN_MODE_UND;
     adv_params.disc_mode = BLE_GAP_DISC_MODE_GEN;
+    adv_params.itvl_min = 0x0140; /* 200 ms (0.625 ms units) */
+    adv_params.itvl_max = 0x0320; /* 500 ms */
 
     rc = ble_gap_adv_start(s_own_addr_type, NULL, BLE_HS_FOREVER, &adv_params, ble_gap_event_cb, NULL);
     if (rc != 0 && rc != BLE_HS_EALREADY) {
@@ -545,7 +555,7 @@ static void ble_on_reset(int reason)
     ESP_LOGW(TAG, "NimBLE host reset (reason=%d)", reason);
     set_conn_handle(BLE_HS_CONN_HANDLE_NONE);
     s_conn_mtu = 23;
-    s_notify_enabled = false;
+    atomic_store_explicit(&s_notify_enabled, false, memory_order_release);
     reset_all_rx();
     clear_cached_info();
     sec2_mgr_close_transport_session(DKS_SEC2_TRANSPORT_BLE);
@@ -565,8 +575,8 @@ static void ble_on_sync(void)
         return;
     }
 
-    s_ble_synced = true;
-    if (s_ble_running) {
+    atomic_store_explicit(&s_ble_synced, true, memory_order_release);
+    if (atomic_load_explicit(&s_ble_running, memory_order_acquire)) {
         start_advertising();
     }
 }
@@ -636,18 +646,18 @@ esp_err_t prov_ble_start(void)
             return err;
         }
     }
-    if (s_ble_running) {
+    if (atomic_load_explicit(&s_ble_running, memory_order_acquire)) {
         return ESP_OK;
     }
 
     set_conn_handle(BLE_HS_CONN_HANDLE_NONE);
     s_conn_mtu = 23;
-    s_notify_enabled = false;
+    atomic_store_explicit(&s_notify_enabled, false, memory_order_release);
     reset_all_rx();
     clear_cached_info();
 
-    s_ble_running = true;
-    if (s_ble_synced) {
+    atomic_store_explicit(&s_ble_running, true, memory_order_release);
+    if (atomic_load_explicit(&s_ble_synced, memory_order_acquire)) {
         start_advertising();
     }
     ESP_LOGI(TAG, "BLE advertising enabled (%s)", s_ble_name);
@@ -656,11 +666,11 @@ esp_err_t prov_ble_start(void)
 
 void prov_ble_stop(void)
 {
-    if (!s_ble_running) {
+    if (!atomic_load_explicit(&s_ble_running, memory_order_acquire)) {
         return;
     }
 
-    s_ble_running = false;
+    atomic_store_explicit(&s_ble_running, false, memory_order_release);
     (void)ble_gap_adv_stop();
     const uint16_t stop_conn = get_conn_handle();
     if (stop_conn != BLE_HS_CONN_HANDLE_NONE) {
@@ -669,7 +679,7 @@ void prov_ble_stop(void)
     sec2_mgr_close_transport_session(DKS_SEC2_TRANSPORT_BLE);
 
     set_conn_handle(BLE_HS_CONN_HANDLE_NONE);
-    s_notify_enabled = false;
+    atomic_store_explicit(&s_notify_enabled, false, memory_order_release);
     reset_all_rx();
     clear_cached_info();
     ESP_LOGI(TAG, "BLE advertising stopped (persistent NimBLE host retained)");
@@ -677,5 +687,5 @@ void prov_ble_stop(void)
 
 bool prov_ble_is_running(void)
 {
-    return s_ble_running;
+    return atomic_load_explicit(&s_ble_running, memory_order_acquire);
 }

@@ -26,7 +26,8 @@ run_in_image() {
     docker run --rm \
         -u "$(id -u):$(id -g)" \
         -e HOME=/tmp \
-        -e ASAN_OPTIONS=detect_leaks=1:abort_on_error=0 \
+        -e ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=1:detect_invalid_pointer_pairs=2:check_initialization_order=1:symbolize=1:abort_on_error=0 \
+        -e LSAN_OPTIONS=report_objects=1 \
         -e UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
         -v "$ROOT_DIR:/project" \
         -w /project \

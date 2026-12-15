@@ -28,7 +28,12 @@ static const dks_usb_allow_entry_t s_usb_allowlist[] = {
 };
 
 static SemaphoreHandle_t s_dev_mutex = NULL;
-static SemaphoreHandle_t s_disconn_sem = NULL;
+/* Direct-to-task notification bits for usb_device_task (replaces two binary semaphores).
+ * BIT_ATTACH: signaled by new_dev_cb on an allowlisted attach so the manager sleeps instead of polling.
+ * BIT_DISCONN: signaled by handle_event when the open CDC-ACM device goes away. */
+#define USB_NOTIFY_BIT_DISCONN (1u << 0)
+#define USB_NOTIFY_BIT_ATTACH  (1u << 1)
+static TaskHandle_t s_usb_dev_task = NULL;
 static StreamBufferHandle_t s_rx_stream = NULL;
 static StreamBufferHandle_t s_rct_stream = NULL;
 static portMUX_TYPE s_stats_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -70,6 +75,9 @@ static void new_dev_cb(usb_device_handle_t usb_dev)
         if (match != NULL) {
             ESP_LOGI(TAG, "USB device attached (%s): VID=0x%04X PID=0x%04X",
                      match->name, dev_desc->idVendor, dev_desc->idProduct);
+            if (s_usb_dev_task != NULL) {
+                (void)xTaskNotify(s_usb_dev_task, USB_NOTIFY_BIT_ATTACH, eSetBits);
+            }
         } else {
             ESP_LOGW(TAG, "Ignoring non-allowlisted USB device: VID=0x%04X PID=0x%04X",
                      dev_desc->idVendor, dev_desc->idProduct);
@@ -165,7 +173,9 @@ static void handle_event(const cdc_acm_host_dev_event_data_t *event, void *user_
         break;
     case CDC_ACM_HOST_DEVICE_DISCONNECTED:
         ESP_LOGW(TAG, "USB CDC-ACM device disconnected");
-        xSemaphoreGive(s_disconn_sem);
+        if (s_usb_dev_task != NULL) {
+            (void)xTaskNotify(s_usb_dev_task, USB_NOTIFY_BIT_DISCONN, eSetBits);
+        }
         break;
     case CDC_ACM_HOST_SERIAL_STATE:
         ESP_LOGD(TAG, "Serial state: 0x%04X", event->data.serial_state.val);
@@ -195,6 +205,14 @@ static void usb_host_lib_task(void *arg)
     }
 }
 
+/* Bounded (2.5 s) take, retried until acquired, so a stuck holder is visible rather than silent. */
+static void take_dev_mutex_bounded(void)
+{
+    while (xSemaphoreTake(s_dev_mutex, pdMS_TO_TICKS(2500)) != pdTRUE) {
+        ESP_LOGW(TAG, "s_dev_mutex contended >2.5 s; retrying");
+    }
+}
+
 static void usb_device_task(void *arg)
 {
     (void)arg;
@@ -210,7 +228,8 @@ static void usb_device_task(void *arg)
 
     while (true) {
         /* Clear any stale disconnect signal BEFORE open so a disconnect during/right after open is never lost */
-        (void)xSemaphoreTake(s_disconn_sem, 0);
+        uint32_t notify_bits = 0;
+        (void)xTaskNotifyWait(0, UINT32_MAX, &notify_bits, 0);
 
         cdc_acm_dev_hdl_t dev = NULL;
         const dks_usb_allow_entry_t *matched = NULL;
@@ -228,11 +247,12 @@ static void usb_device_task(void *arg)
             }
         }
         if (matched == NULL) {
-            vTaskDelay(pdMS_TO_TICKS(500));
+            /* No stick attached: sleep until new_dev_cb signals an attach (5 s safety re-poll). */
+            (void)xTaskNotifyWait(0, UINT32_MAX, &notify_bits, pdMS_TO_TICKS(5000));
             continue;
         }
 
-        xSemaphoreTake(s_dev_mutex, portMAX_DELAY);
+        take_dev_mutex_bounded();
         s_cdc_dev = dev;
 
         portENTER_CRITICAL(&s_stats_lock);
@@ -277,9 +297,12 @@ static void usb_device_task(void *arg)
                  s_stop_bits == 2 ? 2 : 1);
 
         /* Wait until disconnect event */
-        xSemaphoreTake(s_disconn_sem, portMAX_DELAY);
+        notify_bits = 0;
+        while ((notify_bits & USB_NOTIFY_BIT_DISCONN) == 0u) {
+            (void)xTaskNotifyWait(0, UINT32_MAX, &notify_bits, portMAX_DELAY);
+        }
 
-        xSemaphoreTake(s_dev_mutex, portMAX_DELAY);
+        take_dev_mutex_bounded();
         if (s_cdc_dev != NULL) {
             (void)cdc_acm_host_close(s_cdc_dev);
             s_cdc_dev = NULL;
@@ -307,10 +330,9 @@ esp_err_t usb_serial_host_init(const bridge_config_t *cfg)
     }
 
     s_dev_mutex = xSemaphoreCreateMutex();
-    s_disconn_sem = xSemaphoreCreateBinary();
     s_rx_stream = xStreamBufferCreate(USB_RX_STREAM_SIZE, 1);
     s_rct_stream = xStreamBufferCreate(USB_RCT_STREAM_SIZE, 1);
-    if (!s_dev_mutex || !s_disconn_sem || !s_rx_stream || !s_rct_stream) {
+    if (!s_dev_mutex || !s_rx_stream || !s_rct_stream) {
         return ESP_ERR_NO_MEM;
     }
 
@@ -339,7 +361,7 @@ esp_err_t usb_serial_host_init(const bridge_config_t *cfg)
 
     (void)cdc_acm_host_register_new_dev_callback(new_dev_cb);
 
-    ok = xTaskCreate(usb_device_task, "usb_cdc_mgr", 4096, NULL, 8, NULL);
+    ok = xTaskCreate(usb_device_task, "usb_cdc_mgr", 4096, NULL, 8, &s_usb_dev_task);
     if (ok != pdPASS) {
         return ESP_ERR_NO_MEM;
     }

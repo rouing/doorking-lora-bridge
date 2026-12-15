@@ -6,12 +6,15 @@
 
 #include <stdbool.h>
 #include "driver/gpio.h"
+#include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "ota_mgr.h"
 #include "prov_mgr.h"
 #include "radio_txn.h"
 #include "ws_bridge.h"
+
+static const char *TAG = "ext_led";
 
 static TaskHandle_t s_led_task = NULL;
 
@@ -75,7 +78,10 @@ static void ext_led_status_task(void *arg)
 void ext_led_start(void)
 {
     if (s_led_task == NULL) {
-        xTaskCreate(ext_led_status_task, "ext_led", 2048, NULL, 3, &s_led_task);
+        if (xTaskCreate(ext_led_status_task, "ext_led", 3072, NULL, 3, &s_led_task) != pdPASS) {
+            s_led_task = NULL;
+            ESP_LOGW(TAG, "failed to create ext_led task");
+        }
     }
 }
 

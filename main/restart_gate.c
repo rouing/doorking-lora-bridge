@@ -12,7 +12,7 @@
 
 static const char *TAG = "restart_gate";
 
-static atomic_bool s_restart_pending = ATOMIC_VAR_INIT(false);
+static atomic_bool s_restart_pending = false;
 
 static dks_port_state_t current_port_state(void)
 {

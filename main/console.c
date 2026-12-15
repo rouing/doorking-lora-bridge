@@ -32,6 +32,7 @@
 #include "esp_app_desc.h"
 #include "esp_chip_info.h"
 #include "esp_console.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_ota_ops.h"
@@ -49,6 +50,7 @@
 #include "mbedtls/platform_util.h"
 #include "net_diag.h"
 #include "net_watchdog.h"
+#include "nvs.h"
 #include "ota_mgr.h"
 #include "prov_mgr.h"
 #include "radio_txn.h"
@@ -234,7 +236,7 @@ static ssize_t console_linenoise_read(int fd, void *buf, size_t count)
     while (true) {
         (void)esp_task_wdt_reset();
         uint8_t b = 0;
-        if (!select_read_byte(fd, &b, 50U)) {
+        if (!select_read_byte(fd, &b, 5000U)) {
             continue;
         }
 
@@ -545,16 +547,9 @@ static void print_unknown_subcmd(const char *cmd,
     write_str(s_out_buf);
 }
 
-static const char *const k_top_commands[] = {
-    "status", "uptime", "net", "ntp", "rtc",
-#ifdef CONFIG_DKS_ENABLE_WIRELESS
-    "wifi", "ble",
-#endif
-    "server", "ota", "radio", "login", "claim-code",
-    "save", "discard",
-    "logs", "diag", "restart", "reset-settings", "factory-reset",
-    "id", "log", "help",
-};
+static void print_help_all(void);
+static int print_help_for(const char *cmd);
+static const char *suggest_closest_cmd(const char *input);
 
 static void print_net_usage(void)
 {
@@ -694,254 +689,220 @@ static void print_ble_usage(void)
 }
 #endif
 
-static void print_help_all(void)
+static void print_status_usage(void)
 {
-    snprintf(s_out_buf, sizeof(s_out_buf),
-             "dks-bridge v%s (%s)\r\n"
-             "DoorKing RS-232 serial bridge console.\r\n\r\n",
-             esp_app_get_description()->version,
-             CONFIG_DKS_BOARD_VARIANT);
-    write_str(s_out_buf);
     write_str(
+        "status - Show system, network, serial, and radio summary\r\n\r\n"
         "USAGE\r\n"
-        "  <command> [subcommand] [args...]\r\n\r\n"
-        "COMMANDS\r\n"
-        "  status          System, network, and radio summary\r\n"
-        "  uptime          Uptime, clock, and free memory\r\n"
-        "  net             Ethernet, DNS, mDNS, and diagnostics\r\n"
-        "  ntp             SNTP time sync and timezone\r\n"
-        "  rtc             Hardware clock and manual time\r\n"
-#ifdef CONFIG_DKS_ENABLE_WIRELESS
-        "  wifi            Wi-Fi setup and 802.1X EAP\r\n"
-        "  ble             Offline BLE provisioning control\r\n"
-#endif
-        "  server          Cloud WebSocket server URL\r\n"
-        "  ota             Firmware version and OTA updates\r\n"
-        "  radio           USB radio status and AT commands\r\n"
-        "  login           Sign in and assign a gate\r\n"
-        "  claim-code      Show device claim code\r\n"
-        "  save            Commit staged configuration changes to NVS\r\n"
-        "  discard         Discard staged configuration changes\r\n"
-        "  logs            Print buffered console and system logs\r\n"
-        "  diag            Heap, stack, and crash diagnostics\r\n"
-        "  restart         Reboot the bridge\r\n"
-        "  reset-settings  Wipe NVS settings (keeps identity)\r\n"
-        "  factory-reset   Wipe all NVS data\r\n"
-        "\r\n"
+        "  status\r\n\r\n"
         "EXAMPLES\r\n"
-        "  net info\r\n"
-#ifdef CONFIG_DKS_ENABLE_WIRELESS
-        "  wifi setup\r\n"
-#endif
-        "  ntp tz America/Chicago\r\n"
-        "  ota update latest\r\n"
-        "\r\n"
-        "Run \"<command> --help\" or \"help <command>\" for subcommands and examples.\r\n");
+        "  status\r\n"
+        "  net info\r\n");
 }
 
-static int print_help_for(const char *cmd)
+static void print_uptime_usage(void)
 {
-    if (cmd == NULL || cmd[0] == '\0') {
-        print_help_all();
-        return 0;
-    }
-    if (strcasecmp(cmd, "net") == 0) {
-        print_net_usage();
-        return 0;
-    }
-    if (strcasecmp(cmd, "ntp") == 0) {
-        print_ntp_usage();
-        return 0;
-    }
-    if (strcasecmp(cmd, "rtc") == 0) {
-        print_rtc_usage();
-        return 0;
-    }
-    if (strcasecmp(cmd, "server") == 0) {
-        print_server_usage();
-        return 0;
-    }
-    if (strcasecmp(cmd, "ota") == 0) {
-        print_ota_usage();
-        return 0;
-    }
-    if (strcasecmp(cmd, "radio") == 0) {
-        print_radio_usage();
-        return 0;
-    }
-#ifdef CONFIG_DKS_ENABLE_WIRELESS
-    if (strcasecmp(cmd, "wifi") == 0) {
-        print_wifi_usage();
-        return 0;
-    }
-    if (strcasecmp(cmd, "ble") == 0) {
-        print_ble_usage();
-        return 0;
-    }
-#endif
-    static const struct { const char *name; const char *text; } k_single[] = {
-        {
-            "status",
-            "status - Show system, network, serial, and radio summary\r\n\r\n"
-            "USAGE\r\n"
-            "  status\r\n\r\n"
-            "EXAMPLES\r\n"
-            "  status\r\n"
-            "  net info\r\n"
-        },
-        {
-            "uptime",
-            "uptime - Show uptime, local/UTC time, reset reason, and free memory\r\n\r\n"
-            "USAGE\r\n"
-            "  uptime\r\n\r\n"
-            "EXAMPLES\r\n"
-            "  uptime\r\n"
-            "  rtc\r\n"
-        },
-        {
-            "id",
-            "id - Show bridge ID, variant, key source, and claim code\r\n\r\n"
-            "USAGE\r\n"
-            "  id\r\n\r\n"
-            "EXAMPLES\r\n"
-            "  id\r\n"
-            "  claim-code\r\n"
-        },
-        {
-            "diag",
-            "diag - Show heap, task stacks, security, and crash diagnostics\r\n\r\n"
-            "USAGE\r\n"
-            "  diag\r\n\r\n"
-            "EXAMPLES\r\n"
-            "  diag\r\n"
-            "  logs\r\n"
-        },
-        {
-            "claim-code",
-            "claim-code - Show RAM claim code for linking this bridge\r\n\r\n"
-            "USAGE\r\n"
-            "  claim-code\r\n\r\n"
-            "EXAMPLES\r\n"
-            "  claim-code\r\n"
-            "  login\r\n"
-        },
-        {
-            "logs",
-            "logs - Print buffered console and system log lines\r\n\r\n"
-            "USAGE\r\n"
-            "  logs\r\n\r\n"
-            "EXAMPLES\r\n"
-            "  logs\r\n"
-            "  log on\r\n"
-        },
-        {
-            "log",
-            "log - Enable or disable live log output on UART0\r\n\r\n"
-            "USAGE\r\n"
-            "  log <on|off>\r\n\r\n"
-            "EXAMPLES\r\n"
-            "  log on\r\n"
-            "  log off\r\n"
-        },
-        {
-            "login",
-            "login - Sign in via device code and assign bridge to a gate\r\n\r\n"
-            "USAGE\r\n"
-            "  login\r\n\r\n"
-            "EXAMPLES\r\n"
-            "  login\r\n"
-            "  server\r\n"
-        },
-        {
-            "restart",
-            "restart - Reboot the bridge (gated by active session/radio)\r\n\r\n"
-            "USAGE\r\n"
-            "  restart\r\n\r\n"
-            "EXAMPLES\r\n"
-            "  restart\r\n"
-            "  status\r\n"
-        },
-        {
-            "save",
-            "save - Commit staged configuration changes to NVS\r\n\r\n"
-            "USAGE\r\n"
-            "  save [--no-restart]\r\n\r\n"
-            "EXAMPLES\r\n"
-            "  save\r\n"
-            "  save --no-restart\r\n"
-        },
-        {
-            "discard",
-            "discard - Discard staged configuration changes and restore persisted settings\r\n\r\n"
-            "USAGE\r\n"
-            "  discard\r\n\r\n"
-            "EXAMPLES\r\n"
-            "  discard\r\n"
-        },
-        {
-            "reset-settings",
-            "reset-settings - Wipe NVS settings while keeping device identity\r\n\r\n"
-            "USAGE\r\n"
-            "  reset-settings [-y|--yes]\r\n\r\n"
-            "EXAMPLES\r\n"
-            "  reset-settings\r\n"
-            "  reset-settings -y\r\n"
-        },
-        {
-            "factory-reset",
-            "factory-reset - Wipe all NVS data (preserves hardware eFuse key)\r\n\r\n"
-            "USAGE\r\n"
-            "  factory-reset [-y|--yes]\r\n\r\n"
-            "EXAMPLES\r\n"
-            "  factory-reset\r\n"
-            "  factory-reset -y\r\n"
-        },
-        {
-            "help",
-            "help - Show console commands or help for a specific command\r\n\r\n"
-            "USAGE\r\n"
-            "  help [command]\r\n"
-            "  ? [command]\r\n\r\n"
-            "EXAMPLES\r\n"
-            "  help\r\n"
-            "  help net\r\n"
-            "  ? ota\r\n"
-        },
-        {
-            "?",
-            "? - Show console commands or help for a specific command\r\n\r\n"
-            "USAGE\r\n"
-            "  ? [command]\r\n"
-            "  help [command]\r\n\r\n"
-            "EXAMPLES\r\n"
-            "  ?\r\n"
-            "  ? net\r\n"
-        },
-    };
-    for (size_t i = 0; i < sizeof(k_single) / sizeof(k_single[0]); i++) {
-        if (strcasecmp(cmd, k_single[i].name) == 0) {
-            write_str(k_single[i].text);
-            return 0;
-        }
-    }
-    char safe_cmd[32];
-    (void)dks_display_sanitize(cmd, safe_cmd, sizeof(safe_cmd));
-    const char *best = suggest_closest(cmd, k_top_commands,
-                                       sizeof(k_top_commands) / sizeof(k_top_commands[0]));
-    if (best != NULL) {
-        snprintf(s_out_buf, sizeof(s_out_buf),
-                 "Unknown command: \"%s\"\r\n"
-                 "Did you mean: \"%s\"?\r\n"
-                 "Run \"help\" to list commands.\r\n",
-                 safe_cmd, best);
-    } else {
-        snprintf(s_out_buf, sizeof(s_out_buf),
-                 "Unknown command: \"%s\"\r\n"
-                 "Run \"help\" to list commands.\r\n",
-                 safe_cmd);
-    }
-    write_str(s_out_buf);
-    return 1;
+    write_str(
+        "uptime - Show uptime, local/UTC time, reset reason, and free memory\r\n\r\n"
+        "USAGE\r\n"
+        "  uptime\r\n\r\n"
+        "EXAMPLES\r\n"
+        "  uptime\r\n"
+        "  rtc\r\n");
+}
+
+static void print_id_usage(void)
+{
+    write_str(
+        "id - Show bridge ID, variant, key source, and claim code\r\n\r\n"
+        "USAGE\r\n"
+        "  id\r\n\r\n"
+        "EXAMPLES\r\n"
+        "  id\r\n"
+        "  claim-code\r\n");
+}
+
+static void print_diag_usage(void)
+{
+    write_str(
+        "diag - Show heap, task stacks, security, and crash diagnostics\r\n\r\n"
+        "USAGE\r\n"
+        "  diag\r\n\r\n"
+        "EXAMPLES\r\n"
+        "  diag\r\n"
+        "  tasks\r\n"
+        "  heap\r\n");
+}
+
+static void print_tasks_usage(void)
+{
+    write_str(
+        "tasks - Show FreeRTOS task states, priorities, and stack high-water marks\r\n\r\n"
+        "USAGE\r\n"
+        "  tasks\r\n\r\n"
+        "EXAMPLES\r\n"
+        "  tasks\r\n"
+        "  diag\r\n");
+}
+
+static void print_heap_usage(void)
+{
+    write_str(
+        "heap - Show capability-specific heap free, min-free, largest block, and fragmentation\r\n\r\n"
+        "USAGE\r\n"
+        "  heap\r\n\r\n"
+        "EXAMPLES\r\n"
+        "  heap\r\n"
+        "  diag\r\n");
+}
+
+static void print_nvs_usage(void)
+{
+    write_str(
+        "nvs - Inspect NVS keys and non-secret values (secrets always redacted)\r\n\r\n"
+        "USAGE\r\n"
+        "  nvs dump [namespace]\r\n"
+        "  nvs get <namespace> <key>\r\n\r\n"
+        "EXAMPLES\r\n"
+        "  nvs dump\r\n"
+        "  nvs dump bridge_cfg\r\n"
+        "  nvs get bridge_cfg server_url\r\n");
+}
+
+static void print_loglevel_usage(void)
+{
+    write_str(
+        "loglevel - Set runtime ESP_LOG verbosity for a tag or all tags (*)\r\n\r\n"
+        "USAGE\r\n"
+        "  loglevel <tag> <none|error|warn|info|debug|verbose>\r\n"
+        "  loglevel <none|error|warn|info|debug|verbose>\r\n\r\n"
+        "EXAMPLES\r\n"
+        "  loglevel eh_host_feat_rpc error\r\n"
+        "  loglevel ws_link debug\r\n"
+        "  loglevel * warn\r\n");
+}
+
+static void print_claim_code_usage(void)
+{
+    write_str(
+        "claim-code - Show RAM claim code for linking this bridge\r\n\r\n"
+        "USAGE\r\n"
+        "  claim-code\r\n\r\n"
+        "EXAMPLES\r\n"
+        "  claim-code\r\n"
+        "  login\r\n");
+}
+
+static void print_logs_usage(void)
+{
+    write_str(
+        "logs - Print buffered console and system log lines\r\n\r\n"
+        "USAGE\r\n"
+        "  logs\r\n\r\n"
+        "EXAMPLES\r\n"
+        "  logs\r\n"
+        "  log on\r\n");
+}
+
+static void print_log_usage(void)
+{
+    write_str(
+        "log - Enable or disable live log output on UART0\r\n\r\n"
+        "USAGE\r\n"
+        "  log <on|off>\r\n\r\n"
+        "EXAMPLES\r\n"
+        "  log on\r\n"
+        "  log off\r\n");
+}
+
+static void print_login_usage(void)
+{
+    write_str(
+        "login - Sign in via device code and assign bridge to a gate\r\n\r\n"
+        "USAGE\r\n"
+        "  login\r\n\r\n"
+        "EXAMPLES\r\n"
+        "  login\r\n"
+        "  server\r\n");
+}
+
+static void print_restart_usage(void)
+{
+    write_str(
+        "restart - Reboot the bridge (gated by active session/radio)\r\n\r\n"
+        "USAGE\r\n"
+        "  restart\r\n\r\n"
+        "EXAMPLES\r\n"
+        "  restart\r\n"
+        "  status\r\n");
+}
+
+static void print_save_usage(void)
+{
+    write_str(
+        "save - Commit staged configuration changes to NVS\r\n\r\n"
+        "USAGE\r\n"
+        "  save [--no-restart]\r\n\r\n"
+        "EXAMPLES\r\n"
+        "  save\r\n"
+        "  save --no-restart\r\n");
+}
+
+static void print_discard_usage(void)
+{
+    write_str(
+        "discard - Discard staged configuration changes and restore persisted settings\r\n\r\n"
+        "USAGE\r\n"
+        "  discard\r\n\r\n"
+        "EXAMPLES\r\n"
+        "  discard\r\n");
+}
+
+static void print_reset_settings_usage(void)
+{
+    write_str(
+        "reset-settings - Wipe NVS settings while keeping device identity\r\n\r\n"
+        "USAGE\r\n"
+        "  reset-settings [-y|--yes]\r\n\r\n"
+        "EXAMPLES\r\n"
+        "  reset-settings\r\n"
+        "  reset-settings -y\r\n");
+}
+
+static void print_factory_reset_usage(void)
+{
+    write_str(
+        "factory-reset - Wipe all NVS data (preserves hardware eFuse key)\r\n\r\n"
+        "USAGE\r\n"
+        "  factory-reset [-y|--yes]\r\n\r\n"
+        "EXAMPLES\r\n"
+        "  factory-reset\r\n"
+        "  factory-reset -y\r\n");
+}
+
+static void print_help_usage(void)
+{
+    write_str(
+        "help - Show console commands or help for a specific command\r\n\r\n"
+        "USAGE\r\n"
+        "  help [command]\r\n"
+        "  ? [command]\r\n\r\n"
+        "EXAMPLES\r\n"
+        "  help\r\n"
+        "  help net\r\n"
+        "  ? ota\r\n");
+}
+
+static void print_qmark_usage(void)
+{
+    write_str(
+        "? - Show console commands or help for a specific command\r\n\r\n"
+        "USAGE\r\n"
+        "  ? [command]\r\n"
+        "  help [command]\r\n\r\n"
+        "EXAMPLES\r\n"
+        "  ?\r\n"
+        "  ? net\r\n");
 }
 
 static struct {
@@ -1026,6 +987,7 @@ static int cmd_id_fn(int argc, char **argv)
              device_identity_get_key_source(),
              claim_line);
     write_str(s_out_buf);
+    mbedtls_platform_zeroize(&cfg, sizeof(cfg));
     return 0;
 }
 
@@ -1048,10 +1010,12 @@ static int cmd_claim_code_fn(int argc, char **argv)
     config_store_get(&cfg);
 
     if (cfg.linked) {
+        mbedtls_platform_zeroize(&cfg, sizeof(cfg));
         write_str("Device is already linked.\r\n");
         return 0;
     }
 
+    mbedtls_platform_zeroize(&cfg, sizeof(cfg));
     char code[10];
     if (!ws_bridge_get_claim_code(code)) {
         write_str("Claim Code: (unavailable)\r\n");
@@ -1169,6 +1133,7 @@ static int cmd_status_fn(int argc, char **argv)
     }
 
     write_str(s_out_buf);
+    mbedtls_platform_zeroize(&cfg, sizeof(cfg));
     return 0;
 }
 
@@ -1299,6 +1264,515 @@ static int cmd_log_fn(int argc, char **argv)
     }
     write_str("error: invalid_args: usage: log on|off\r\n");
     return 1;
+}
+
+static struct {
+    struct arg_end *end;
+} s_tasks_args;
+
+#ifdef CONFIG_FREERTOS_USE_TRACE_FACILITY
+static const char *task_state_str(eTaskState st)
+{
+    switch (st) {
+    case eRunning:
+        return "Run";
+    case eReady:
+        return "Rdy";
+    case eBlocked:
+        return "Blk";
+    case eSuspended:
+        return "Sus";
+    case eDeleted:
+        return "Del";
+    default:
+        return "?";
+    }
+}
+#endif
+
+static int cmd_tasks_fn(int argc, char **argv)
+{
+    if (has_help_flag(argc, argv)) {
+        return print_help_for("tasks");
+    }
+    int nerrors = arg_parse(argc, argv, (void **)&s_tasks_args);
+    if (nerrors != 0) {
+        arg_print_errors(stderr, s_tasks_args.end, argv[0]);
+        return 1;
+    }
+
+#ifdef CONFIG_FREERTOS_USE_TRACE_FACILITY
+    UBaseType_t n = uxTaskGetNumberOfTasks();
+    size_t cap = (size_t)n + 4U;
+    TaskStatus_t *arr = (TaskStatus_t *)heap_caps_malloc(
+        cap * sizeof(TaskStatus_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!arr) {
+        arr = (TaskStatus_t *)malloc(cap * sizeof(TaskStatus_t));
+    }
+    if (!arr) {
+        write_str("error: no_mem: unable to allocate task snapshot\r\n");
+        return 1;
+    }
+    UBaseType_t got = uxTaskGetSystemState(arr, (UBaseType_t)cap, NULL);
+    for (UBaseType_t i = 1; i < got; i++) {
+        TaskStatus_t key = arr[i];
+        UBaseType_t j = i;
+        while (j > 0 && arr[j - 1].uxCurrentPriority < key.uxCurrentPriority) {
+            arr[j] = arr[j - 1];
+            j--;
+        }
+        arr[j] = key;
+    }
+
+#if (configTASKLIST_INCLUDE_COREID == 1)
+    write_str("Name             State  Prio  Core  StackFree(B)\r\n");
+    write_str("---------------  -----  ----  ----  ------------\r\n");
+    for (UBaseType_t i = 0; i < got; i++) {
+        char core_buf[8];
+        if (arr[i].xCoreID == tskNO_AFFINITY) {
+            snprintf(core_buf, sizeof(core_buf), "any");
+        } else {
+            snprintf(core_buf, sizeof(core_buf), "%d", (int)arr[i].xCoreID);
+        }
+        unsigned long stack_free_b = (unsigned long)arr[i].usStackHighWaterMark * sizeof(StackType_t);
+        snprintf(s_out_buf, sizeof(s_out_buf), "%-15s  %-5s  %4u  %-4s  %lu\r\n",
+                 arr[i].pcTaskName ? arr[i].pcTaskName : "?",
+                 task_state_str(arr[i].eCurrentState),
+                 (unsigned)arr[i].uxCurrentPriority,
+                 core_buf,
+                 stack_free_b);
+        write_str(s_out_buf);
+    }
+#else
+    write_str("Name             State  Prio  StackFree(B)\r\n");
+    write_str("---------------  -----  ----  ------------\r\n");
+    for (UBaseType_t i = 0; i < got; i++) {
+        unsigned long stack_free_b = (unsigned long)arr[i].usStackHighWaterMark * sizeof(StackType_t);
+        snprintf(s_out_buf, sizeof(s_out_buf), "%-15s  %-5s  %4u  %lu\r\n",
+                 arr[i].pcTaskName ? arr[i].pcTaskName : "?",
+                 task_state_str(arr[i].eCurrentState),
+                 (unsigned)arr[i].uxCurrentPriority,
+                 stack_free_b);
+        write_str(s_out_buf);
+    }
+#endif
+    free(arr);
+    return 0;
+#else
+    diag_task_hwm_t hwms[16];
+    size_t hwm_cnt = diag_stack_report(hwms, 16);
+    write_str("Task Stacks (min free B, trace facility disabled):\r\n");
+    for (size_t i = 0; i < hwm_cnt; i++) {
+        snprintf(s_out_buf, sizeof(s_out_buf), "  %-16s %" PRIu32 "\r\n",
+                 hwms[i].name, hwms[i].high_water_mark_bytes);
+        write_str(s_out_buf);
+    }
+    return 0;
+#endif
+}
+
+static struct {
+    struct arg_end *end;
+} s_heap_args;
+
+static int cmd_heap_fn(int argc, char **argv)
+{
+    if (has_help_flag(argc, argv)) {
+        return print_help_for("heap");
+    }
+    int nerrors = arg_parse(argc, argv, (void **)&s_heap_args);
+    if (nerrors != 0) {
+        arg_print_errors(stderr, s_heap_args.end, argv[0]);
+        return 1;
+    }
+
+    static const struct {
+        const char *label;
+        uint32_t caps;
+    } k_regions[] = {
+        { "Internal SRAM", MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT },
+        { "DMA SRAM",      MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL },
+        { "PSRAM",         MALLOC_CAP_SPIRAM },
+    };
+
+    write_str("Region         Free(B)    MinFree(B)  Largest(B)  Frag%\r\n");
+    write_str("-------------  ---------  ----------  ----------  -----\r\n");
+    for (size_t i = 0; i < sizeof(k_regions) / sizeof(k_regions[0]); i++) {
+        multi_heap_info_t info;
+        heap_caps_get_info(&info, k_regions[i].caps);
+        size_t free_b = info.total_free_bytes;
+        size_t min_b = info.minimum_free_bytes;
+        size_t largest = info.largest_free_block;
+        unsigned frag = (free_b > 0U && largest <= free_b)
+            ? (unsigned)(100U - (unsigned)((uint64_t)largest * 100ULL / (uint64_t)free_b))
+            : 0U;
+        snprintf(s_out_buf, sizeof(s_out_buf), "%-13s  %9u  %10u  %10u  %4u%%\r\n",
+                 k_regions[i].label,
+                 (unsigned)free_b,
+                 (unsigned)min_b,
+                 (unsigned)largest,
+                 frag);
+        write_str(s_out_buf);
+    }
+    return 0;
+}
+
+static struct {
+    struct arg_str *sub;
+    struct arg_str *a1;
+    struct arg_str *a2;
+    struct arg_end *end;
+} s_nvs_args;
+
+static bool contains_ci(const char *haystack, const char *needle)
+{
+    if (!haystack || !needle || !needle[0]) {
+        return false;
+    }
+    size_t nlen = strlen(needle);
+    for (const char *p = haystack; *p != '\0'; p++) {
+        if (strncasecmp(p, needle, nlen) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool is_secret_nvs_key(const char *ns, const char *key)
+{
+    if (!key) {
+        return true;
+    }
+    if (ns != NULL) {
+        if (strcasecmp(ns, "nvs_keys") == 0) {
+            return true;
+        }
+        if (strcasecmp(ns, "bridge_id") == 0 && contains_ci(key, "priv")) {
+            return true;
+        }
+        if (strcasecmp(ns, "bridge_eap") == 0 &&
+            (contains_ci(key, "pass") || contains_ci(key, "key") || contains_ci(key, "cert"))) {
+            return true;
+        }
+    }
+    static const char *const k_secret_substrings[] = {
+        "pass", "priv", "secret", "key", "ver", "salt", "tok", "lu_user", "prev_net", "claim"
+    };
+    for (size_t i = 0; i < sizeof(k_secret_substrings) / sizeof(k_secret_substrings[0]); i++) {
+        if (contains_ci(key, k_secret_substrings[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static const char *nvs_type_name(nvs_type_t type)
+{
+    switch (type) {
+    case NVS_TYPE_U8:     return "u8";
+    case NVS_TYPE_I8:     return "i8";
+    case NVS_TYPE_U16:    return "u16";
+    case NVS_TYPE_I16:    return "i16";
+    case NVS_TYPE_U32:    return "u32";
+    case NVS_TYPE_I32:    return "i32";
+    case NVS_TYPE_U64:    return "u64";
+    case NVS_TYPE_I64:    return "i64";
+    case NVS_TYPE_STR:    return "str";
+    case NVS_TYPE_BLOB:   return "blob";
+    case NVS_TYPE_FLOAT:  return "float";
+    case NVS_TYPE_DOUBLE: return "double";
+    default:              return "?";
+    }
+}
+
+static void print_nvs_entry_value(const char *ns, const char *key, nvs_type_t type)
+{
+    if (is_secret_nvs_key(ns, key)) {
+        snprintf(s_out_buf, sizeof(s_out_buf), "%s.%s (%s) = <redacted>\r\n",
+                 ns, key, nvs_type_name(type));
+        write_str(s_out_buf);
+        return;
+    }
+
+    nvs_handle_t h = 0;
+    esp_err_t err = nvs_open(ns, NVS_READONLY, &h);
+    if (err != ESP_OK) {
+        snprintf(s_out_buf, sizeof(s_out_buf), "%s.%s (%s) = <open err: %s>\r\n",
+                 ns, key, nvs_type_name(type), esp_err_to_name(err));
+        write_str(s_out_buf);
+        return;
+    }
+
+    switch (type) {
+    case NVS_TYPE_U8: {
+        uint8_t v = 0;
+        err = nvs_get_u8(h, key, &v);
+        if (err == ESP_OK) {
+            snprintf(s_out_buf, sizeof(s_out_buf), "%s.%s (u8) = %u\r\n", ns, key, (unsigned)v);
+        }
+        break;
+    }
+    case NVS_TYPE_I8: {
+        int8_t v = 0;
+        err = nvs_get_i8(h, key, &v);
+        if (err == ESP_OK) {
+            snprintf(s_out_buf, sizeof(s_out_buf), "%s.%s (i8) = %d\r\n", ns, key, (int)v);
+        }
+        break;
+    }
+    case NVS_TYPE_U16: {
+        uint16_t v = 0;
+        err = nvs_get_u16(h, key, &v);
+        if (err == ESP_OK) {
+            snprintf(s_out_buf, sizeof(s_out_buf), "%s.%s (u16) = %u\r\n", ns, key, (unsigned)v);
+        }
+        break;
+    }
+    case NVS_TYPE_I16: {
+        int16_t v = 0;
+        err = nvs_get_i16(h, key, &v);
+        if (err == ESP_OK) {
+            snprintf(s_out_buf, sizeof(s_out_buf), "%s.%s (i16) = %d\r\n", ns, key, (int)v);
+        }
+        break;
+    }
+    case NVS_TYPE_U32: {
+        uint32_t v = 0;
+        err = nvs_get_u32(h, key, &v);
+        if (err == ESP_OK) {
+            snprintf(s_out_buf, sizeof(s_out_buf), "%s.%s (u32) = %" PRIu32 "\r\n", ns, key, v);
+        }
+        break;
+    }
+    case NVS_TYPE_I32: {
+        int32_t v = 0;
+        err = nvs_get_i32(h, key, &v);
+        if (err == ESP_OK) {
+            snprintf(s_out_buf, sizeof(s_out_buf), "%s.%s (i32) = %" PRId32 "\r\n", ns, key, v);
+        }
+        break;
+    }
+    case NVS_TYPE_U64: {
+        uint64_t v = 0;
+        err = nvs_get_u64(h, key, &v);
+        if (err == ESP_OK) {
+            snprintf(s_out_buf, sizeof(s_out_buf), "%s.%s (u64) = %" PRIu64 "\r\n", ns, key, v);
+        }
+        break;
+    }
+    case NVS_TYPE_I64: {
+        int64_t v = 0;
+        err = nvs_get_i64(h, key, &v);
+        if (err == ESP_OK) {
+            snprintf(s_out_buf, sizeof(s_out_buf), "%s.%s (i64) = %" PRId64 "\r\n", ns, key, v);
+        }
+        break;
+    }
+    case NVS_TYPE_STR: {
+        size_t len = 0;
+        err = nvs_get_str(h, key, NULL, &len);
+        if (err == ESP_OK) {
+            char val[256];
+            char safe[256];
+            if (len <= sizeof(val)) {
+                err = nvs_get_str(h, key, val, &len);
+                if (err == ESP_OK) {
+                    (void)dks_display_sanitize(val, safe, sizeof(safe));
+                    snprintf(s_out_buf, sizeof(s_out_buf), "%s.%s (str) = \"%s\"\r\n", ns, key, safe);
+                }
+            } else {
+                snprintf(s_out_buf, sizeof(s_out_buf), "%s.%s (str) = <%u bytes>\r\n",
+                         ns, key, (unsigned)(len - 1U));
+            }
+        }
+        break;
+    }
+    case NVS_TYPE_BLOB: {
+        size_t len = 0;
+        err = nvs_get_blob(h, key, NULL, &len);
+        if (err == ESP_OK) {
+            snprintf(s_out_buf, sizeof(s_out_buf), "%s.%s (blob) = <blob %u bytes>\r\n",
+                     ns, key, (unsigned)len);
+        }
+        break;
+    }
+    default:
+        snprintf(s_out_buf, sizeof(s_out_buf), "%s.%s (%s) = <unsupported>\r\n",
+                 ns, key, nvs_type_name(type));
+        err = ESP_OK;
+        break;
+    }
+    nvs_close(h);
+
+    if (err != ESP_OK) {
+        snprintf(s_out_buf, sizeof(s_out_buf), "%s.%s (%s) = <err: %s>\r\n",
+                 ns, key, nvs_type_name(type), esp_err_to_name(err));
+    }
+    write_str(s_out_buf);
+}
+
+static int cmd_nvs_fn(int argc, char **argv)
+{
+    if (has_help_flag(argc, argv)) {
+        return print_help_for("nvs");
+    }
+    int nerrors = arg_parse(argc, argv, (void **)&s_nvs_args);
+    if (nerrors != 0 || s_nvs_args.sub->count == 0) {
+        print_nvs_usage();
+        return (nerrors != 0) ? 1 : 0;
+    }
+
+    const char *sub = s_nvs_args.sub->sval[0];
+    if (strcasecmp(sub, "dump") == 0) {
+        if (s_nvs_args.a2->count > 0) {
+            print_nvs_usage();
+            return 1;
+        }
+        const char *ns_filter = (s_nvs_args.a1->count > 0) ? s_nvs_args.a1->sval[0] : NULL;
+        nvs_iterator_t it = NULL;
+        esp_err_t err = nvs_entry_find(NVS_DEFAULT_PART_NAME, ns_filter, NVS_TYPE_ANY, &it);
+        if (err == ESP_ERR_NVS_NOT_FOUND) {
+            write_str("(no NVS entries found)\r\n");
+            return 0;
+        }
+        if (err != ESP_OK) {
+            snprintf(s_out_buf, sizeof(s_out_buf), "error: %s\r\n", esp_err_to_name(err));
+            write_str(s_out_buf);
+            return 1;
+        }
+        size_t count = 0;
+        while (err == ESP_OK) {
+            nvs_entry_info_t info;
+            if (nvs_entry_info(it, &info) == ESP_OK) {
+                print_nvs_entry_value(info.namespace_name, info.key, info.type);
+                count++;
+            }
+            err = nvs_entry_next(&it);
+        }
+        nvs_release_iterator(it);
+        if (count == 0U) {
+            write_str("(no NVS entries found)\r\n");
+        }
+        return 0;
+    }
+
+    if (strcasecmp(sub, "get") == 0) {
+        if (s_nvs_args.a1->count == 0 || s_nvs_args.a2->count == 0) {
+            print_nvs_usage();
+            return 1;
+        }
+        const char *ns = s_nvs_args.a1->sval[0];
+        const char *key = s_nvs_args.a2->sval[0];
+        if (is_secret_nvs_key(ns, key)) {
+            snprintf(s_out_buf, sizeof(s_out_buf), "%s.%s = <redacted>\r\n", ns, key);
+            write_str(s_out_buf);
+            return 0;
+        }
+        nvs_iterator_t it = NULL;
+        esp_err_t err = nvs_entry_find(NVS_DEFAULT_PART_NAME, ns, NVS_TYPE_ANY, &it);
+        if (err == ESP_ERR_NVS_NOT_FOUND) {
+            snprintf(s_out_buf, sizeof(s_out_buf), "error: not_found: %s.%s\r\n", ns, key);
+            write_str(s_out_buf);
+            return 1;
+        }
+        if (err != ESP_OK) {
+            snprintf(s_out_buf, sizeof(s_out_buf), "error: %s\r\n", esp_err_to_name(err));
+            write_str(s_out_buf);
+            return 1;
+        }
+        bool found = false;
+        nvs_entry_info_t matched = {0};
+        while (err == ESP_OK) {
+            nvs_entry_info_t info;
+            if (nvs_entry_info(it, &info) == ESP_OK && strcmp(info.key, key) == 0) {
+                matched = info;
+                found = true;
+                break;
+            }
+            err = nvs_entry_next(&it);
+        }
+        nvs_release_iterator(it);
+        if (!found) {
+            snprintf(s_out_buf, sizeof(s_out_buf), "error: not_found: %s.%s\r\n", ns, key);
+            write_str(s_out_buf);
+            return 1;
+        }
+        print_nvs_entry_value(matched.namespace_name, matched.key, matched.type);
+        return 0;
+    }
+
+    static const char *const k_nvs_subs[] = { "dump", "get" };
+    print_unknown_subcmd("nvs", sub, k_nvs_subs, sizeof(k_nvs_subs) / sizeof(k_nvs_subs[0]));
+    return 1;
+}
+
+static struct {
+    struct arg_str *a1;
+    struct arg_str *a2;
+    struct arg_end *end;
+} s_loglevel_args;
+
+static bool parse_log_level(const char *s, esp_log_level_t *out_lvl, const char **out_name)
+{
+    if (!s || !out_lvl || !out_name) {
+        return false;
+    }
+    static const struct {
+        const char *name;
+        esp_log_level_t lvl;
+    } k_levels[] = {
+        { "none",    ESP_LOG_NONE },
+        { "error",   ESP_LOG_ERROR },
+        { "warn",    ESP_LOG_WARN },
+        { "info",    ESP_LOG_INFO },
+        { "debug",   ESP_LOG_DEBUG },
+        { "verbose", ESP_LOG_VERBOSE },
+    };
+    for (size_t i = 0; i < sizeof(k_levels) / sizeof(k_levels[0]); i++) {
+        if (strcasecmp(s, k_levels[i].name) == 0) {
+            *out_lvl = k_levels[i].lvl;
+            *out_name = k_levels[i].name;
+            return true;
+        }
+    }
+    return false;
+}
+
+static int cmd_loglevel_fn(int argc, char **argv)
+{
+    if (has_help_flag(argc, argv)) {
+        return print_help_for("loglevel");
+    }
+    int nerrors = arg_parse(argc, argv, (void **)&s_loglevel_args);
+    if (nerrors != 0) {
+        print_loglevel_usage();
+        return 1;
+    }
+    if (s_loglevel_args.a1->count == 0) {
+        print_loglevel_usage();
+        return 0;
+    }
+
+    const char *tag = "*";
+    const char *lvl_str = NULL;
+    if (s_loglevel_args.a2->count == 0) {
+        lvl_str = s_loglevel_args.a1->sval[0];
+    } else {
+        tag = s_loglevel_args.a1->sval[0];
+        lvl_str = s_loglevel_args.a2->sval[0];
+    }
+
+    esp_log_level_t lvl = ESP_LOG_INFO;
+    const char *norm_name = NULL;
+    if (!parse_log_level(lvl_str, &lvl, &norm_name)) {
+        print_loglevel_usage();
+        return 1;
+    }
+
+    esp_log_level_set(tag, lvl);
+    snprintf(s_out_buf, sizeof(s_out_buf), "Log level for \"%s\" set to %s.\r\n", tag, norm_name);
+    write_str(s_out_buf);
+    return 0;
 }
 
 /* ---------------- net (incl. net dns) ---------------- */
@@ -1464,6 +1938,7 @@ static void cmd_net_dns_show(void)
 #endif
 
     write_str(s_out_buf);
+    mbedtls_platform_zeroize(&cfg, sizeof(cfg));
 }
 
 /* ---------------- net diagnostics / eth / syslog / watchdog ---------------- */
@@ -1498,6 +1973,7 @@ static void cmd_net_eth_status(void)
              (unsigned)eth.speed_mbps,
              eth.full_duplex ? "full" : "half");
     write_str(s_out_buf);
+    mbedtls_platform_zeroize(&cfg, sizeof(cfg));
 }
 
 static int cmd_net_eth(const char *arg)
@@ -1577,6 +2053,7 @@ static void cmd_net_syslog_status(void)
              (unsigned)cfg.syslog_port,
              st.sent, st.dropped, st.errors);
     write_str(s_out_buf);
+    mbedtls_platform_zeroize(&cfg, sizeof(cfg));
 }
 
 static int net_syslog_apply(const net_syslog_ctx_t *ctx)
@@ -1588,6 +2065,7 @@ static int net_syslog_apply(const net_syslog_ctx_t *ctx)
     bridge_config_t cfg;
     console_get_effective_cfg(&cfg);
     syslog_sink_configure(cfg.syslog_enabled, cfg.syslog_host, cfg.syslog_port, cfg.hostname);
+    mbedtls_platform_zeroize(&cfg, sizeof(cfg));
     cmd_net_syslog_status();
     console_print_save_reminder();
     return 0;
@@ -1681,6 +2159,8 @@ static int cmd_net_watchdog(const char *a1, const char *a2)
     bridge_config_t cfg;
     console_get_effective_cfg(&cfg);
     uint32_t cur_s = (cfg.net_wdt_timeout_s != 0U) ? cfg.net_wdt_timeout_s : NET_WDT_DEFAULT_TIMEOUT_S;
+    bool cur_en = cfg.net_wdt_enabled;
+    mbedtls_platform_zeroize(&cfg, sizeof(cfg));
     if ((strcasecmp(a1, "enable") == 0 || strcasecmp(a1, "disable") == 0) && a2 == NULL) {
         return net_wdt_apply(strcasecmp(a1, "enable") == 0, cur_s);
     }
@@ -1695,7 +2175,7 @@ static int cmd_net_watchdog(const char *a1, const char *a2)
             write_str(s_out_buf);
             return 1;
         }
-        return net_wdt_apply(cfg.net_wdt_enabled, (uint32_t)v);
+        return net_wdt_apply(cur_en, (uint32_t)v);
     }
     if (strcasecmp(a1, "reset") == 0 && a2 == NULL) {
         net_watchdog_reset_counter();
@@ -1708,6 +2188,9 @@ static int cmd_net_watchdog(const char *a1, const char *a2)
 
 static const char *net_test_cert_flag_str(int flags, char *buf, size_t cap)
 {
+    if (!buf || cap == 0U) {
+        return "";
+    }
     /* mbedTLS X509 verify flag bit values (stable across mbedTLS 2.x-4.x). */
     static const struct { int bit; const char *name; } k_flags[] = {
         { 0x01, "expired" }, { 0x02, "revoked" }, { 0x04, "hostname_mismatch" },
@@ -1718,6 +2201,9 @@ static const char *net_test_cert_flag_str(int flags, char *buf, size_t cap)
     for (size_t i = 0; i < sizeof(k_flags) / sizeof(k_flags[0]); i++) {
         if ((flags & k_flags[i].bit) != 0) {
             size_t used = strlen(buf);
+            if (used + 1U >= cap) {
+                break;
+            }
             snprintf(buf + used, cap - used, "%s%s", used ? "," : "", k_flags[i].name);
         }
     }
@@ -1732,7 +2218,9 @@ static int cmd_net_test(void)
     bridge_config_t cfg;
     console_get_effective_cfg(&cfg);
     dks_wss_url_t url;
-    if (cfg.server_url[0] == '\0' || !dks_url_parse_wss(cfg.server_url, &url)) {
+    bool valid_url = (cfg.server_url[0] != '\0' && dks_url_parse_wss(cfg.server_url, &url));
+    mbedtls_platform_zeroize(&cfg, sizeof(cfg));
+    if (!valid_url) {
         write_str("error: no_server: configure a valid server first (server set wss://...)\r\n");
         return 1;
     }
@@ -2038,6 +2526,7 @@ static int cmd_net_fn(int argc, char **argv)
             console_get_effective_cfg(&cfg);
             eth_mgr_apply_dns(&cfg);
             wifi_mgr_apply_dns(&cfg);
+            mbedtls_platform_zeroize(&cfg, sizeof(cfg));
             snprintf(s_out_buf, sizeof(s_out_buf),
                      "DNS override applied (staged): primary=%s%s%s\r\n",
                      p, b[0] ? ", backup=" : "", b);
@@ -2058,6 +2547,7 @@ static int cmd_net_fn(int argc, char **argv)
             console_get_effective_cfg(&cfg);
             eth_mgr_apply_dns(&cfg);
             wifi_mgr_apply_dns(&cfg);
+            mbedtls_platform_zeroize(&cfg, sizeof(cfg));
             write_str("DNS override cleared (staged).\r\n");
             console_print_save_reminder();
             return 0;
@@ -2167,6 +2657,7 @@ static int cmd_server_fn(int argc, char **argv)
                  ws_bridge_get_server_stage(),
                  ws_bridge_get_server_state());
         write_str(s_out_buf);
+        mbedtls_platform_zeroize(&cfg, sizeof(cfg));
         return 0;
     }
 
@@ -2290,6 +2781,7 @@ static void cmd_ntp_status(void)
              st.now_epoch,
              st.floor_epoch);
     write_str(s_out_buf);
+    mbedtls_platform_zeroize(&cfg, sizeof(cfg));
 }
 
 static struct {
@@ -2329,6 +2821,7 @@ static int cmd_ntp_fn(int argc, char **argv)
                      "NTP Server: %s\r\n",
                      cfg.ntp_server[0] ? cfg.ntp_server : "pool.ntp.org (default)");
             write_str(s_out_buf);
+            mbedtls_platform_zeroize(&cfg, sizeof(cfg));
             return 0;
         }
         const char *host = (strcasecmp(s_ntp_args.arg->sval[0], "default") == 0)
@@ -2345,6 +2838,7 @@ static int cmd_ntp_fn(int argc, char **argv)
         snprintf(s_out_buf, sizeof(s_out_buf),
                  "NTP server set to %s (staged).\r\n",
                  cfg.ntp_server[0] ? cfg.ntp_server : "pool.ntp.org");
+        mbedtls_platform_zeroize(&cfg, sizeof(cfg));
         write_str(s_out_buf);
         console_print_save_reminder();
         return 0;
@@ -2358,6 +2852,7 @@ static int cmd_ntp_fn(int argc, char **argv)
         bridge_config_t cfg;
         console_get_effective_cfg(&cfg);
         clock_trust_reconfigure_sntp(cfg.ntp_enabled, cfg.ntp_server);
+        mbedtls_platform_zeroize(&cfg, sizeof(cfg));
         write_str("NTP server set to pool.ntp.org (staged).\r\n");
         console_print_save_reminder();
         return 0;
@@ -2371,6 +2866,7 @@ static int cmd_ntp_fn(int argc, char **argv)
         bridge_config_t cfg;
         console_get_effective_cfg(&cfg);
         clock_trust_reconfigure_sntp(true, cfg.ntp_server);
+        mbedtls_platform_zeroize(&cfg, sizeof(cfg));
         write_str("NTP enabled (staged).\r\n");
         console_print_save_reminder();
         return 0;
@@ -2384,6 +2880,7 @@ static int cmd_ntp_fn(int argc, char **argv)
         bridge_config_t cfg;
         console_get_effective_cfg(&cfg);
         clock_trust_reconfigure_sntp(false, cfg.ntp_server);
+        mbedtls_platform_zeroize(&cfg, sizeof(cfg));
         write_str("NTP disabled (staged).\r\n");
         console_print_save_reminder();
         return 0;
@@ -2422,6 +2919,7 @@ static int cmd_ntp_fn(int argc, char **argv)
                      local_buf,
                      utc_buf);
             write_str(s_out_buf);
+            mbedtls_platform_zeroize(&cfg, sizeof(cfg));
             return 0;
         }
         char posix_tz[65];
@@ -2498,6 +2996,7 @@ static void cmd_wifi_show(void)
              wifi.ip_str[0] ? wifi.ip_str : "-",
              (int)wifi.rssi);
     write_str(s_out_buf);
+    mbedtls_platform_zeroize(&cfg, sizeof(cfg));
 }
 
 static bool is_valid_wifi_pass(const char *pass)
@@ -3808,6 +4307,7 @@ static void cmd_rtc_status(void)
              local_buf, utc_buf, st.now_epoch, clock_trust_get_source(),
              st.floor_epoch, floor_buf, cfg.timezone[0] ? cfg.timezone : "UTC0");
     write_str(s_out_buf);
+    mbedtls_platform_zeroize(&cfg, sizeof(cfg));
 }
 
 static int cmd_rtc_fn(int argc, char **argv)
@@ -4068,90 +4568,207 @@ static int cmd_ota_fn(int argc, char **argv)
     return 1;
 }
 
+typedef struct {
+    const char *name;
+    const char *group;
+    const char *summary;
+    void (*usage_fn)(void);
+    esp_console_cmd_func_t func;
+    void *argtable;
+    bool wireless_only;
+} dks_cmd_desc_t;
+
+static const dks_cmd_desc_t k_cmd_registry[] = {
+    { "help",           "System",        "Show console commands or help for a command",           print_help_usage,           cmd_help_fn,           &s_help_args,           false },
+    { "?",              "System",        "Alias for help",                                        print_qmark_usage,          cmd_qmark_fn,          &s_qmark_args,          false },
+    { "id",             "System",        "Show bridge ID, variant, key source, and claim code",   print_id_usage,             cmd_id_fn,             &s_id_args,             false },
+    { "claim-code",     "System",        "Show device claim code",                                print_claim_code_usage,     cmd_claim_code_fn,     &s_claim_args,          false },
+    { "status",         "System",        "System, network, serial, and radio summary",            print_status_usage,         cmd_status_fn,         &s_status_args,         false },
+    { "uptime",         "System",        "Uptime, clock, reset reason, and free memory",          print_uptime_usage,         cmd_uptime_fn,         &s_uptime_args,         false },
+    { "diag",           "Diagnostics",   "Heap, stack, security, and crash diagnostics",          print_diag_usage,           cmd_diag_fn,           &s_diag_args,           false },
+    { "tasks",          "Diagnostics",   "FreeRTOS task states, priorities, and stack free",      print_tasks_usage,          cmd_tasks_fn,          &s_tasks_args,          false },
+    { "heap",           "Diagnostics",   "Internal, DMA, and PSRAM heap breakdown",               print_heap_usage,           cmd_heap_fn,           &s_heap_args,           false },
+    { "nvs",            "Diagnostics",   "Dump or get NVS entries (secrets redacted)",            print_nvs_usage,            cmd_nvs_fn,            &s_nvs_args,            false },
+    { "loglevel",       "Diagnostics",   "Set runtime ESP_LOG level per tag or *",                print_loglevel_usage,       cmd_loglevel_fn,       &s_loglevel_args,       false },
+    { "logs",           "Diagnostics",   "Print buffered console and system logs",                print_logs_usage,           cmd_logs_fn,           &s_logs_args,           false },
+    { "log",            "Diagnostics",   "Enable or disable live log output on UART0",            print_log_usage,            cmd_log_fn,            &s_log_args,            false },
+    { "save",           "Configuration", "Commit staged configuration changes to NVS",              print_save_usage,           cmd_save_fn,           &s_save_args,           false },
+    { "discard",        "Configuration", "Discard staged configuration changes",                  print_discard_usage,        cmd_discard_fn,        &s_discard_args,        false },
+    { "net",            "Network",       "Ethernet, DNS, mDNS, syslog, watchdog, and tests",      print_net_usage,            cmd_net_fn,            &s_net_args,            false },
+    { "ntp",            "Network",       "SNTP time sync and timezone",                           print_ntp_usage,            cmd_ntp_fn,            &s_ntp_args,            false },
+    { "rtc",            "Network",       "Hardware clock and manual time",                        print_rtc_usage,            cmd_rtc_fn,            &s_rtc_args,            false },
+    { "server",         "Network",       "Cloud WebSocket server URL",                            print_server_usage,         cmd_server_fn,         &s_server_args,         false },
+    { "ota",            "Maintenance",   "Firmware version and OTA updates",                      print_ota_usage,            cmd_ota_fn,            &s_ota_args,            false },
+#ifdef CONFIG_DKS_ENABLE_WIRELESS
+    { "wifi",           "Network",       "Wi-Fi setup and 802.1X EAP",                            print_wifi_usage,           cmd_wifi_fn,           &s_wifi_args,           true  },
+    { "ble",            "Network",       "Offline BLE provisioning control",                      print_ble_usage,            cmd_ble_fn,            &s_ble_args,            true  },
+#endif
+    { "radio",          "Radio & Cloud", "USB radio status and AT commands",                      print_radio_usage,          cmd_radio_fn,          &s_radio_args,          false },
+    { "login",          "Radio & Cloud", "Sign in and assign a gate",                             print_login_usage,          cmd_login_fn,          &s_login_args,          false },
+    { "restart",        "Maintenance",   "Reboot the bridge",                                     print_restart_usage,        cmd_restart_fn,        &s_restart_args,        false },
+    { "reset-settings", "Maintenance",   "Wipe NVS settings (keeps identity)",                    print_reset_settings_usage, cmd_reset_settings_fn, &s_reset_settings_args, false },
+    { "factory-reset",  "Maintenance",   "Wipe all NVS data",                                     print_factory_reset_usage,  cmd_factory_reset_fn,  &s_factory_reset_args,  false },
+};
+
+static const char *suggest_closest_cmd(const char *input)
+{
+    if (input == NULL || input[0] == '\0') {
+        return NULL;
+    }
+    size_t in_len = strlen(input);
+    const char *best = NULL;
+    size_t best_dist = 3U;
+    const char *prefix_match = NULL;
+
+    for (size_t i = 0; i < sizeof(k_cmd_registry) / sizeof(k_cmd_registry[0]); i++) {
+#ifndef CONFIG_DKS_ENABLE_WIRELESS
+        if (k_cmd_registry[i].wireless_only) {
+            continue;
+        }
+#endif
+        const char *cand = k_cmd_registry[i].name;
+        if (cand == NULL) {
+            continue;
+        }
+        size_t d = console_edit_distance(input, cand);
+        if (d < best_dist) {
+            best_dist = d;
+            best = cand;
+        }
+        if (prefix_match == NULL && in_len >= 2U &&
+            strncasecmp(cand, input, in_len) == 0) {
+            prefix_match = cand;
+        }
+    }
+    if (best != NULL && best_dist <= 1U) {
+        return best;
+    }
+    if (prefix_match != NULL) {
+        return prefix_match;
+    }
+    return best;
+}
+
+static void print_help_all(void)
+{
+    snprintf(s_out_buf, sizeof(s_out_buf),
+             "dks-bridge v%s (%s)\r\n"
+             "DoorKing RS-232 serial bridge console.\r\n\r\n"
+             "USAGE\r\n"
+             "  <command> [subcommand] [args...]\r\n\r\n",
+             esp_app_get_description()->version,
+             CONFIG_DKS_BOARD_VARIANT);
+    write_str(s_out_buf);
+
+    static const char *const k_groups[] = {
+        "System",
+        "Diagnostics",
+        "Configuration",
+        "Network",
+        "Radio & Cloud",
+        "Maintenance",
+    };
+
+    for (size_t g = 0; g < sizeof(k_groups) / sizeof(k_groups[0]); g++) {
+        bool printed_hdr = false;
+        for (size_t i = 0; i < sizeof(k_cmd_registry) / sizeof(k_cmd_registry[0]); i++) {
+            const dks_cmd_desc_t *desc = &k_cmd_registry[i];
+#ifndef CONFIG_DKS_ENABLE_WIRELESS
+            if (desc->wireless_only) {
+                continue;
+            }
+#endif
+            if (strcmp(desc->group, k_groups[g]) != 0) {
+                continue;
+            }
+            if (!printed_hdr) {
+                snprintf(s_out_buf, sizeof(s_out_buf), "%s\r\n", k_groups[g]);
+                write_str(s_out_buf);
+                printed_hdr = true;
+            }
+            snprintf(s_out_buf, sizeof(s_out_buf), "  %-16s%s\r\n",
+                     desc->name, desc->summary ? desc->summary : "");
+            write_str(s_out_buf);
+        }
+        if (printed_hdr) {
+            write_str("\r\n");
+        }
+    }
+
+    write_str(
+        "EXAMPLES\r\n"
+        "  net info\r\n"
+#ifdef CONFIG_DKS_ENABLE_WIRELESS
+        "  wifi setup\r\n"
+#endif
+        "  ntp tz America/Chicago\r\n"
+        "  ota update latest\r\n"
+        "\r\n"
+        "Run \"<command> --help\" or \"help <command>\" for subcommands and examples.\r\n");
+}
+
+static int print_help_for(const char *cmd)
+{
+    if (cmd == NULL || cmd[0] == '\0') {
+        print_help_all();
+        return 0;
+    }
+    for (size_t i = 0; i < sizeof(k_cmd_registry) / sizeof(k_cmd_registry[0]); i++) {
+        if (strcasecmp(cmd, k_cmd_registry[i].name) == 0) {
+            if (k_cmd_registry[i].usage_fn != NULL) {
+                k_cmd_registry[i].usage_fn();
+            }
+            return 0;
+        }
+    }
+
+    char safe_cmd[32];
+    (void)dks_display_sanitize(cmd, safe_cmd, sizeof(safe_cmd));
+    const char *best = suggest_closest_cmd(cmd);
+    if (best != NULL) {
+        snprintf(s_out_buf, sizeof(s_out_buf),
+                 "Unknown command: \"%s\"\r\n"
+                 "Did you mean: \"%s\"?\r\n"
+                 "Run \"help\" to list commands.\r\n",
+                 safe_cmd, best);
+    } else {
+        snprintf(s_out_buf, sizeof(s_out_buf),
+                 "Unknown command: \"%s\"\r\n"
+                 "Run \"help\" to list commands.\r\n",
+                 safe_cmd);
+    }
+    write_str(s_out_buf);
+    return 1;
+}
+
 static void register_console_commands(void)
 {
     s_help_args.cmd = arg_str0(NULL, NULL, "[cmd]", "Optional command name");
     s_help_args.end = arg_end(1);
-    const esp_console_cmd_t cmd_help = {
-        .command = "help",
-        .help = NULL,
-        .hint = NULL,
-        .func = &cmd_help_fn,
-        .argtable = &s_help_args,
-    };
-    (void)esp_console_cmd_register(&cmd_help);
 
     s_qmark_args.cmd = arg_str0(NULL, NULL, "[cmd]", "Optional command name");
     s_qmark_args.end = arg_end(1);
-    const esp_console_cmd_t cmd_qmark = {
-        .command = "?",
-        .help = NULL,
-        .hint = NULL,
-        .func = &cmd_qmark_fn,
-        .argtable = &s_qmark_args,
-    };
-    (void)esp_console_cmd_register(&cmd_qmark);
 
     s_id_args.end = arg_end(1);
-    const esp_console_cmd_t cmd_id = {
-        .command = "id",
-        .help = "Show bridge ID, key source, and claim code",
-        .hint = NULL,
-        .func = &cmd_id_fn,
-        .argtable = &s_id_args,
-    };
-    (void)esp_console_cmd_register(&cmd_id);
-
     s_claim_args.end = arg_end(1);
-    const esp_console_cmd_t cmd_claim = {
-        .command = "claim-code",
-        .help = "Show RAM claim code (if unlinked)",
-        .hint = NULL,
-        .func = &cmd_claim_code_fn,
-        .argtable = &s_claim_args,
-    };
-    (void)esp_console_cmd_register(&cmd_claim);
-
     s_status_args.end = arg_end(1);
-    const esp_console_cmd_t cmd_status = {
-        .command = "status",
-        .help = "Show system, network, serial, and radio status",
-        .hint = NULL,
-        .func = &cmd_status_fn,
-        .argtable = &s_status_args,
-    };
-    (void)esp_console_cmd_register(&cmd_status);
-
     s_diag_args.end = arg_end(1);
-    const esp_console_cmd_t cmd_diag = {
-        .command = "diag",
-        .help = "Show heap, task stacks, security, and crash diagnostics",
-        .hint = NULL,
-        .func = &cmd_diag_fn,
-        .argtable = &s_diag_args,
-    };
-    (void)esp_console_cmd_register(&cmd_diag);
+    s_tasks_args.end = arg_end(1);
+    s_heap_args.end = arg_end(1);
+
+    s_nvs_args.sub = arg_str0(NULL, NULL, "<dump|get>", "Subcommand");
+    s_nvs_args.a1 = arg_str0(NULL, NULL, "[namespace]", "NVS namespace");
+    s_nvs_args.a2 = arg_str0(NULL, NULL, "[key]", "NVS key");
+    s_nvs_args.end = arg_end(2);
+
+    s_loglevel_args.a1 = arg_str0(NULL, NULL, "[tag|level]", "Log tag or level");
+    s_loglevel_args.a2 = arg_str0(NULL, NULL, "[level]", "Log level");
+    s_loglevel_args.end = arg_end(2);
 
     s_logs_args.end = arg_end(1);
-    const esp_console_cmd_t cmd_logs = {
-        .command = "logs",
-        .help = "Print buffered log lines",
-        .hint = NULL,
-        .func = &cmd_logs_fn,
-        .argtable = &s_logs_args,
-    };
-    (void)esp_console_cmd_register(&cmd_logs);
 
     s_log_args.mode = arg_str1(NULL, NULL, "<on|off>", "Enable or disable UART0 live log output");
     s_log_args.end = arg_end(1);
-    const esp_console_cmd_t cmd_log = {
-        .command = "log",
-        .help = "Enable or disable live log output on UART0",
-        .hint = NULL,
-        .func = &cmd_log_fn,
-        .argtable = &s_log_args,
-    };
-    (void)esp_console_cmd_register(&cmd_log);
 
     s_net_args.sub = arg_str0(NULL, NULL, "<dhcp|static|hostname|mdns|dns|info|ping|lookup|test|eth|syslog|watchdog>", "Subcommand");
     s_net_args.a1 = arg_str0(NULL, NULL, "[arg1]", "Argument 1");
@@ -4159,73 +4776,25 @@ static void register_console_commands(void)
     s_net_args.a3 = arg_str0(NULL, NULL, "[arg3]", "Argument 3");
     s_net_args.a4 = arg_str0(NULL, NULL, "[arg4]", "Argument 4");
     s_net_args.end = arg_end(2);
-    const esp_console_cmd_t cmd_net = {
-        .command = "net",
-        .help = "Network config: net [dhcp | static <ip> <mask> [gw] [dns] | hostname [name] | mdns <hostname [name]|enable|disable> | dns [status|set <ip> [ip2]|dhcp] | info | ping <host> [count] | lookup <host> | test | eth [status|auto|100full|100half|10full|10half] | syslog [status|set <host> [port]|enable|disable] | watchdog [status|enable|disable|timeout <sec>|reset]]",
-        .hint = NULL,
-        .func = &cmd_net_fn,
-        .argtable = &s_net_args,
-    };
-    (void)esp_console_cmd_register(&cmd_net);
 
     s_uptime_args.end = arg_end(1);
-    const esp_console_cmd_t cmd_uptime = {
-        .command = "uptime",
-        .help = "Show uptime, local/UTC time, reset reason, and free heap/PSRAM",
-        .hint = NULL,
-        .func = &cmd_uptime_fn,
-        .argtable = &s_uptime_args,
-    };
-    (void)esp_console_cmd_register(&cmd_uptime);
 
     s_rtc_args.sub = arg_str0(NULL, NULL, "<status|set|sync>", "Subcommand");
     s_rtc_args.date = arg_str0(NULL, NULL, "[YYYY-MM-DD]", "UTC date (set)");
     s_rtc_args.time = arg_str0(NULL, NULL, "[HH:MM:SS]", "UTC time (set)");
     s_rtc_args.end = arg_end(2);
-    const esp_console_cmd_t cmd_rtc = {
-        .command = "rtc",
-        .help = "RTC clock: rtc [status | set <YYYY-MM-DD> <HH:MM:SS> (UTC) | sync]",
-        .hint = NULL,
-        .func = &cmd_rtc_fn,
-        .argtable = &s_rtc_args,
-    };
-    (void)esp_console_cmd_register(&cmd_rtc);
 
     s_ota_args.sub = arg_str0(NULL, NULL, "<status|update>", "Subcommand");
     s_ota_args.what = arg_str0(NULL, NULL, "[latest|version]", "Release to install");
     s_ota_args.end = arg_end(2);
-    const esp_console_cmd_t cmd_ota = {
-        .command = "ota",
-        .help = "Firmware OTA: ota [status | update latest | update <version>]",
-        .hint = NULL,
-        .func = &cmd_ota_fn,
-        .argtable = &s_ota_args,
-    };
-    (void)esp_console_cmd_register(&cmd_ota);
 
     s_server_args.sub = arg_str0(NULL, NULL, "<set|clear>", "Subcommand");
     s_server_args.url = arg_str0(NULL, NULL, "[wss://...]", "Server WebSocket URL");
     s_server_args.end = arg_end(2);
-    const esp_console_cmd_t cmd_server = {
-        .command = "server",
-        .help = "Show or configure server URL (set <wss://...> | clear)",
-        .hint = NULL,
-        .func = &cmd_server_fn,
-        .argtable = &s_server_args,
-    };
-    (void)esp_console_cmd_register(&cmd_server);
 
     s_ntp_args.sub = arg_str0(NULL, NULL, "<status|server|set|clear|enable|disable|sync|tz>", "Subcommand");
     s_ntp_args.arg = arg_str0(NULL, NULL, "[host|tz]", "NTP server host or timezone");
     s_ntp_args.end = arg_end(2);
-    const esp_console_cmd_t cmd_ntp = {
-        .command = "ntp",
-        .help = "Show or configure NTP/SNTP and timezone",
-        .hint = NULL,
-        .func = &cmd_ntp_fn,
-        .argtable = &s_ntp_args,
-    };
-    (void)esp_console_cmd_register(&cmd_ntp);
 
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
     s_wifi_args.sub = arg_str0(NULL, NULL, "<setup|off|eap>", "Subcommand");
@@ -4235,101 +4804,46 @@ static void register_console_commands(void)
     s_wifi_args.a4 = arg_str0(NULL, NULL, "[arg4]", "Argument 4");
     s_wifi_args.a5 = arg_str0(NULL, NULL, "[arg5]", "Argument 5");
     s_wifi_args.end = arg_end(2);
-    const esp_console_cmd_t cmd_wifi = {
-        .command = "wifi",
-        .help = "Show Wi-Fi status, run interactive setup, clear saved Wi-Fi (off), or manage 802.1X: eap [status|set <peap|ttls> <ssid> <user> [identity]|clear]",
-        .hint = NULL,
-        .func = &cmd_wifi_fn,
-        .argtable = &s_wifi_args,
-    };
-    (void)esp_console_cmd_register(&cmd_wifi);
 
     s_ble_args.sub = arg_str0(NULL, NULL, "<start|stop>", "Subcommand");
     s_ble_args.end = arg_end(1);
-    const esp_console_cmd_t cmd_ble = {
-        .command = "ble",
-        .help = "Start or stop offline BLE provisioning",
-        .hint = NULL,
-        .func = &cmd_ble_fn,
-        .argtable = &s_ble_args,
-    };
-    (void)esp_console_cmd_register(&cmd_ble);
 #endif
 
     s_radio_args.sub = arg_str0(NULL, NULL, "<at|recover>", "Subcommand");
     s_radio_args.cmds = arg_strn(NULL, NULL, "<cmd>", 0, DKS_AT_MAX_CMDS, "AT command(s)");
     s_radio_args.end = arg_end(2);
-    const esp_console_cmd_t cmd_radio = {
-        .command = "radio",
-        .help = "Show radio status, run AT transaction (at <cmd...>), or recover AT mode",
-        .hint = NULL,
-        .func = &cmd_radio_fn,
-        .argtable = &s_radio_args,
-    };
-    (void)esp_console_cmd_register(&cmd_radio);
 
     s_login_args.end = arg_end(1);
-    const esp_console_cmd_t cmd_login = {
-        .command = "login",
-        .help = "Sign in via device code and assign bridge to a gate",
-        .hint = NULL,
-        .func = &cmd_login_fn,
-        .argtable = &s_login_args,
-    };
-    (void)esp_console_cmd_register(&cmd_login);
-
     s_restart_args.end = arg_end(1);
-    const esp_console_cmd_t cmd_restart = {
-        .command = "restart",
-        .help = "Restart bridge (gated by active session/RCT)",
-        .hint = NULL,
-        .func = &cmd_restart_fn,
-        .argtable = &s_restart_args,
-    };
-    (void)esp_console_cmd_register(&cmd_restart);
 
     s_save_args.no_restart = arg_lit0(NULL, "no-restart", "Commit to NVS without rebooting");
     s_save_args.end = arg_end(1);
-    const esp_console_cmd_t cmd_save = {
-        .command = "save",
-        .help = "Commit staged configuration changes to NVS [--no-restart]",
-        .hint = NULL,
-        .func = &cmd_save_fn,
-        .argtable = &s_save_args,
-    };
-    (void)esp_console_cmd_register(&cmd_save);
 
     s_discard_args.end = arg_end(1);
-    const esp_console_cmd_t cmd_discard = {
-        .command = "discard",
-        .help = "Discard staged configuration changes",
-        .hint = NULL,
-        .func = &cmd_discard_fn,
-        .argtable = &s_discard_args,
-    };
-    (void)esp_console_cmd_register(&cmd_discard);
 
     s_reset_settings_args.yes = arg_lit0("y", "yes", "Skip confirmation prompt");
     s_reset_settings_args.end = arg_end(1);
-    const esp_console_cmd_t cmd_reset_settings = {
-        .command = "reset-settings",
-        .help = "Wipe NVS settings (keeps identity key)",
-        .hint = NULL,
-        .func = &cmd_reset_settings_fn,
-        .argtable = &s_reset_settings_args,
-    };
-    (void)esp_console_cmd_register(&cmd_reset_settings);
 
     s_factory_reset_args.yes = arg_lit0("y", "yes", "Skip confirmation prompt");
     s_factory_reset_args.end = arg_end(1);
-    const esp_console_cmd_t cmd_factory_reset = {
-        .command = "factory-reset",
-        .help = "Wipe all NVS data (preserves eFuse key)",
-        .hint = NULL,
-        .func = &cmd_factory_reset_fn,
-        .argtable = &s_factory_reset_args,
-    };
-    (void)esp_console_cmd_register(&cmd_factory_reset);
+
+    for (size_t i = 0; i < sizeof(k_cmd_registry) / sizeof(k_cmd_registry[0]); i++) {
+        const dks_cmd_desc_t *desc = &k_cmd_registry[i];
+#ifndef CONFIG_DKS_ENABLE_WIRELESS
+        if (desc->wireless_only) {
+            continue;
+        }
+#endif
+        bool hide_esp_help = (strcmp(desc->name, "help") == 0 || strcmp(desc->name, "?") == 0);
+        const esp_console_cmd_t cmd = {
+            .command = desc->name,
+            .help = hide_esp_help ? NULL : desc->summary,
+            .hint = NULL,
+            .func = desc->func,
+            .argtable = desc->argtable,
+        };
+        (void)esp_console_cmd_register(&cmd);
+    }
 }
 
 static void handle_ndjson_line(int in_fd)
@@ -4342,7 +4856,7 @@ static void handle_ndjson_line(int in_fd)
     while (esp_timer_get_time() < deadline_us) {
         (void)esp_task_wdt_reset();
         uint8_t c = 0;
-        if (!select_read_byte(in_fd, &c, 50U)) {
+        if (!select_read_byte(in_fd, &c, 5000U)) {
             continue;
         }
         if (c == '\r' || c == '\n') {
@@ -4357,6 +4871,7 @@ static void handle_ndjson_line(int in_fd)
     }
 
     if (overflow) {
+        mbedtls_platform_zeroize(s_line_buf, sizeof(s_line_buf));
         write_str("{\"ok\":false,\"error\":\"request_too_large\"}\r\n");
         return;
     }
@@ -4365,6 +4880,7 @@ static void handle_ndjson_line(int in_fd)
     if (prov_mgr_handle_json(PROV_CARRIER_UART, s_line_buf, s_resp_buf, sizeof(s_resp_buf) - 2U) != ESP_OK) {
         snprintf(s_resp_buf, sizeof(s_resp_buf) - 2U, "{\"ok\":false,\"error\":\"internal_error\"}");
     }
+    mbedtls_platform_zeroize(s_line_buf, sizeof(s_line_buf));
     size_t rlen = strlen(s_resp_buf);
     s_resp_buf[rlen++] = '\n';
     s_resp_buf[rlen] = '\0';
@@ -4384,7 +4900,7 @@ static void console_task(void *arg)
         (void)esp_task_wdt_reset();
 
         uint8_t ch = 0;
-        if (!select_read_byte(in_fd, &ch, 50U)) {
+        if (!select_read_byte(in_fd, &ch, 5000U)) {
             continue;
         }
 
@@ -4442,8 +4958,7 @@ static void console_task(void *arg)
 
                     char safe_tok[32];
                     (void)dks_display_sanitize(tok, safe_tok, sizeof(safe_tok));
-                    const char *best = suggest_closest(
-                        tok, k_top_commands, sizeof(k_top_commands) / sizeof(k_top_commands[0]));
+                    const char *best = suggest_closest_cmd(tok);
                     if (best != NULL) {
                         snprintf(s_out_buf, sizeof(s_out_buf),
                                  "Unknown command: \"%s\"\r\n"

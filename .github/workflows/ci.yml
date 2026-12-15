@@ -108,3 +108,57 @@ jobs:
             build/p4-wifi6/dks-bridge-p4-wifi6.bin
             build/p4-nano/dks-bridge-p4-nano.bin
           if-no-files-found: error
+
+  clang-fuzz:
+    needs: check
+    if: needs.check.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Clang, CMake, Ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang cmake ninja-build
+
+      - name: Fetch Unity and cJSON for standalone host build
+        run: |
+          mkdir -p /tmp/deps
+          git clone --depth 1 --branch v2.6.0 https://github.com/ThrowTheSwitch/Unity.git /tmp/deps/unity
+          git clone --depth 1 --branch v1.7.19 https://github.com/DaveGamble/cJSON.git /tmp/deps/cjson
+
+      - name: Run host unit tests with Clang + ASan + UBSan
+        env:
+          CC: clang
+          ASAN_OPTIONS: detect_leaks=1:detect_stack_use_after_return=1:detect_invalid_pointer_pairs=2:check_initialization_order=1:symbolize=1:abort_on_error=0
+          LSAN_OPTIONS: report_objects=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: |
+          cmake -S test/host -B build-host-clang -G Ninja \
+            -DUNITY_DIR=/tmp/deps/unity/src \
+            -DCJSON_DIR=/tmp/deps/cjson
+          cmake --build build-host-clang --target dks_host_tests
+          ctest --test-dir build-host-clang --output-on-failure
+
+      - name: Build and run libFuzzer smoke test (15s)
+        env:
+          ASAN_OPTIONS: detect_leaks=1:symbolize=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: |
+          mkdir -p build-fuzz
+          clang -std=c11 -O1 -g \
+            -fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=all \
+            -DCJSON_NESTING_LIMIT=16 -DCJSON_CIRCULAR_LIMIT=10000 \
+            -I/tmp/deps/cjson \
+            -c /tmp/deps/cjson/cJSON.c -o build-fuzz/cjson.o
+          clang -std=c11 -O1 -g \
+            -Wall -Wextra -Werror -Wpedantic -Wshadow -Wundef -Wstrict-prototypes \
+            -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all \
+            -DCJSON_NESTING_LIMIT=16 -DCJSON_CIRCULAR_LIMIT=10000 \
+            -Icomponents/dks_core/include -I/tmp/deps/cjson \
+            test/fuzz/fuzz_parsers.c \
+            components/dks_core/src/*.c \
+            build-fuzz/cjson.o \
+            -o build-fuzz/fuzz_parsers
+          ./build-fuzz/fuzz_parsers -max_total_time=15 -rss_limit_mb=512

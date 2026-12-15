@@ -60,7 +60,9 @@ static void c6_ota_nvs_sha_save(const uint8_t sha[32])
 typedef struct {
     uint32_t magic;
     uint8_t attempts;
+    uint8_t reserved[3];
 } c6_ota_rtc_guard_t;
+_Static_assert(sizeof(c6_ota_rtc_guard_t) == 8U, "c6_ota_rtc_guard_t RTC layout changed");
 
 static RTC_NOINIT_ATTR c6_ota_rtc_guard_t s_rtc_guard;
 
@@ -72,6 +74,7 @@ esp_err_t c6_ota_ensure_updated(void)
     if (s_rtc_guard.magic != C6_OTA_RTC_MAGIC) {
         s_rtc_guard.magic = C6_OTA_RTC_MAGIC;
         s_rtc_guard.attempts = 0;
+        memset(s_rtc_guard.reserved, 0, sizeof(s_rtc_guard.reserved));
     }
 
     int rc = eh_host_init(NULL);

@@ -44,7 +44,15 @@ static const char *TAG = "admin";
 #define ADMIN_TASK_PRIO        5
 
 static SemaphoreHandle_t s_admin_mutex = NULL;
-static SemaphoreHandle_t s_admin_sem = NULL;
+static TaskHandle_t s_admin_task = NULL;
+
+/* Bounded take loop: keeps the TWDT fed even under heavy contention. */
+static inline void admin_mutex_take(SemaphoreHandle_t m)
+{
+    while (xSemaphoreTake(m, pdMS_TO_TICKS(5000)) != pdTRUE) {
+        (void)esp_task_wdt_reset();
+    }
+}
 static bool s_in_flight = false;
 static bool s_req_registered = false;
 static char s_req_buf[DKS_ADMIN_MAX_BYTES + 1U];
@@ -726,7 +734,7 @@ static void admin_task(void *arg)
             (void)esp_task_wdt_reset();
         }
 
-        if (xSemaphoreTake(s_admin_sem, pdMS_TO_TICKS(5000)) != pdTRUE) {
+        if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(5000)) == 0U) {
             continue;
         }
 
@@ -805,7 +813,7 @@ static void admin_task(void *arg)
         }
 
         /* AD-28: clear s_in_flight ONLY AFTER admin_result has been handed to the sender */
-        xSemaphoreTake(s_admin_mutex, portMAX_DELAY);
+        admin_mutex_take(s_admin_mutex);
         s_in_flight = false;
         xSemaphoreGive(s_admin_mutex);
 
@@ -824,27 +832,17 @@ esp_err_t admin_init(void)
     }
 
     s_admin_mutex = xSemaphoreCreateMutex();
-    s_admin_sem = xSemaphoreCreateBinary();
-    if (!s_admin_mutex || !s_admin_sem) {
-        if (s_admin_mutex) {
-            vSemaphoreDelete(s_admin_mutex);
-            s_admin_mutex = NULL;
-        }
-        if (s_admin_sem) {
-            vSemaphoreDelete(s_admin_sem);
-            s_admin_sem = NULL;
-        }
+    if (!s_admin_mutex) {
         return ESP_ERR_NO_MEM;
     }
 
     s_in_flight = false;
     s_last_radio_result[0] = '\0';
 
-    if (xTaskCreate(admin_task, "dks_admin", ADMIN_TASK_STACK_BYTES, NULL, ADMIN_TASK_PRIO, NULL) != pdPASS) {
+    if (xTaskCreate(admin_task, "dks_admin", ADMIN_TASK_STACK_BYTES, NULL, ADMIN_TASK_PRIO, &s_admin_task) != pdPASS) {
         vSemaphoreDelete(s_admin_mutex);
-        vSemaphoreDelete(s_admin_sem);
         s_admin_mutex = NULL;
-        s_admin_sem = NULL;
+        s_admin_task = NULL;
         return ESP_ERR_NO_MEM;
     }
 
@@ -853,7 +851,7 @@ esp_err_t admin_init(void)
 
 bool admin_submit(const char *json, size_t len, bool is_registered)
 {
-    if (!json || !s_admin_mutex || !s_admin_sem) {
+    if (!json || !s_admin_mutex || !s_admin_task) {
         return false;
     }
 
@@ -862,7 +860,7 @@ bool admin_submit(const char *json, size_t len, bool is_registered)
         return false;
     }
 
-    xSemaphoreTake(s_admin_mutex, portMAX_DELAY);
+    admin_mutex_take(s_admin_mutex);
     if (s_in_flight) {
         xSemaphoreGive(s_admin_mutex);
         send_fast_error(extract_id_best_effort(json, len), "busy");
@@ -881,6 +879,6 @@ bool admin_submit(const char *json, size_t len, bool is_registered)
     s_in_flight = true;
     xSemaphoreGive(s_admin_mutex);
 
-    xSemaphoreGive(s_admin_sem);
+    (void)xTaskNotifyGive(s_admin_task);
     return true;
 }

@@ -18,6 +18,9 @@ typedef struct {
     uint32_t pending_btn_remaining_s;
     uint32_t crc32;
 } dks_backoff_rtc_record_t;
+#ifndef __cplusplus
+_Static_assert(sizeof(dks_backoff_rtc_record_t) == 20U, "dks_backoff_rtc_record_t RTC layout changed");
+#endif
 
 /**
  * 32-bit FNV-1a hash of serverUrl (0 if url is NULL).

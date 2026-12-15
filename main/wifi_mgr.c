@@ -1,5 +1,6 @@
 #include "wifi_mgr.h"
 
+#include <stdatomic.h>
 #include <string.h>
 #include "esp_event.h"
 #include "esp_log.h"
@@ -31,13 +32,13 @@ static esp_timer_handle_t s_reconnect_timer = NULL;
 static esp_netif_t *s_sta_netif = NULL;
 
 static wifi_status_t s_status;
-static bool s_has_sta_creds = false;
-static bool s_initial_phase = false;
+static atomic_bool s_has_sta_creds = false;
+static atomic_bool s_initial_phase = false;
 static bool s_wifi_started = false;
 static uint8_t s_last_disc_reason = 0;
 /* Set from the esp_timer / sys_evt tasks; consumed by wifi_mgr_tick() on the
  * ws_supervisor task so NVS reads + esp_wifi_connect never run on shared tasks. */
-static volatile bool s_reconnect_requested = false;
+static atomic_bool s_reconnect_requested = false;
 
 static void copy_str_field(uint8_t *dst, size_t dst_size, const char *src)
 {
@@ -71,9 +72,9 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
     if (event_base == WIFI_EVENT) {
         switch (event_id) {
         case WIFI_EVENT_STA_START:
-            if (s_has_sta_creds) {
+            if (atomic_load_explicit(&s_has_sta_creds, memory_order_acquire)) {
                 ESP_LOGI(TAG, "STA started, connecting...");
-                s_reconnect_requested = true;
+                atomic_store_explicit(&s_reconnect_requested, true, memory_order_release);
             }
             break;
 
@@ -89,17 +90,20 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
         case WIFI_EVENT_STA_DISCONNECTED: {
             wifi_event_sta_disconnected_t *disc = (wifi_event_sta_disconnected_t *)event_data;
             uint8_t reason = disc ? disc->reason : 0;
-            xSemaphoreTake(s_status_mutex, portMAX_DELAY);
-            s_status.connected = false;
-            s_status.ip_str[0] = '\0';
-            s_status.rssi = 0;
-            s_last_disc_reason = reason;
-            xSemaphoreGive(s_status_mutex);
+            if (xSemaphoreTake(s_status_mutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
+                s_status.connected = false;
+                s_status.ip_str[0] = '\0';
+                s_status.rssi = 0;
+                s_last_disc_reason = reason;
+                xSemaphoreGive(s_status_mutex);
+            } else {
+                ESP_LOGW(TAG, "s_status_mutex timeout on STA disconnect; status update skipped");
+            }
 
             xEventGroupSetBits(s_wifi_events, BIT_STA_DISCONNECTED);
             ESP_LOGW(TAG, "STA disconnected (reason=%u)", reason);
-            if (s_has_sta_creds && s_initial_phase) {
-                s_reconnect_requested = true;
+            if (atomic_load_explicit(&s_has_sta_creds, memory_order_acquire) && atomic_load_explicit(&s_initial_phase, memory_order_acquire)) {
+                atomic_store_explicit(&s_reconnect_requested, true, memory_order_release);
             }
             break;
         }
@@ -113,10 +117,13 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
         }
     } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *event = (ip_event_got_ip_t *)event_data;
-        xSemaphoreTake(s_status_mutex, portMAX_DELAY);
-        s_status.connected = true;
-        esp_ip4addr_ntoa(&event->ip_info.ip, s_status.ip_str, sizeof(s_status.ip_str));
-        xSemaphoreGive(s_status_mutex);
+        if (xSemaphoreTake(s_status_mutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
+            s_status.connected = true;
+            esp_ip4addr_ntoa(&event->ip_info.ip, s_status.ip_str, sizeof(s_status.ip_str));
+            xSemaphoreGive(s_status_mutex);
+        } else {
+            ESP_LOGW(TAG, "s_status_mutex timeout on GOT_IP; status update skipped");
+        }
 
         bridge_config_t cfg;
         config_store_get(&cfg);
@@ -134,7 +141,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
 static void reconnect_timer_cb(void *arg)
 {
     (void)arg;
-    if (!s_has_sta_creds || s_initial_phase) {
+    if (!atomic_load_explicit(&s_has_sta_creds, memory_order_acquire) || atomic_load_explicit(&s_initial_phase, memory_order_acquire)) {
         return;
     }
 
@@ -144,13 +151,13 @@ static void reconnect_timer_cb(void *arg)
 
     if (!connected) {
         ESP_LOGI(TAG, "Background STA reconnect attempt...");
-        s_reconnect_requested = true;
+        atomic_store_explicit(&s_reconnect_requested, true, memory_order_release);
     }
 }
 
 void wifi_mgr_tick(void)
 {
-    if (__atomic_exchange_n(&s_reconnect_requested, false, __ATOMIC_ACQ_REL)) {
+    if (atomic_exchange_explicit(&s_reconnect_requested, false, memory_order_acq_rel)) {
         (void)wifi_connect_sta();
     }
 }
@@ -163,6 +170,17 @@ esp_err_t wifi_mgr_init(const bridge_config_t *cfg)
 
     s_wifi_events = xEventGroupCreate();
     s_status_mutex = xSemaphoreCreateMutex();
+    if (s_wifi_events == NULL || s_status_mutex == NULL) {
+        if (s_wifi_events != NULL) {
+            vEventGroupDelete(s_wifi_events);
+            s_wifi_events = NULL;
+        }
+        if (s_status_mutex != NULL) {
+            vSemaphoreDelete(s_status_mutex);
+            s_status_mutex = NULL;
+        }
+        return ESP_ERR_NO_MEM;
+    }
     memset(&s_status, 0, sizeof(s_status));
     s_status.mode = WIFI_MGR_MODE_OFF;
 
@@ -204,18 +222,19 @@ esp_err_t wifi_mgr_init(const bridge_config_t *cfg)
     }
 
     wifi_config_t sta_cfg = {0};
-    s_has_sta_creds = (cfg->wifi_ssid[0] != '\0');
-    if (s_has_sta_creds) {
+    atomic_store_explicit(&s_has_sta_creds, (cfg->wifi_ssid[0] != '\0'), memory_order_release);
+    if (atomic_load_explicit(&s_has_sta_creds, memory_order_acquire)) {
         copy_str_field(sta_cfg.sta.ssid, sizeof(sta_cfg.sta.ssid), cfg->wifi_ssid);
         copy_str_field(sta_cfg.sta.password, sizeof(sta_cfg.sta.password), cfg->wifi_pass);
         sta_cfg.sta.threshold.authmode = (cfg->wifi_pass[0] != '\0') ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
         sta_cfg.sta.pmf_cfg.capable = true;
         sta_cfg.sta.pmf_cfg.required = false;
+        sta_cfg.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
         strncpy(s_status.sta_ssid, cfg->wifi_ssid, sizeof(s_status.sta_ssid) - 1);
     }
 
-    if (s_has_sta_creds) {
-        s_initial_phase = true;
+    if (atomic_load_explicit(&s_has_sta_creds, memory_order_acquire)) {
+        atomic_store_explicit(&s_initial_phase, true, memory_order_release);
         s_status.mode = WIFI_MGR_MODE_STA;
         ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
         esp_err_t cfg_err = esp_wifi_set_config(WIFI_IF_STA, &sta_cfg);
@@ -232,7 +251,7 @@ esp_err_t wifi_mgr_init(const bridge_config_t *cfg)
             pdFALSE,
             WIFI_FALLBACK_TIMEOUT
         );
-        s_initial_phase = false;
+        atomic_store_explicit(&s_initial_phase, false, memory_order_release);
 
         if ((bits & (BIT_STA_GOT_IP | BIT_ETH_GOT_IP)) == 0) {
             ESP_LOGW(TAG, "No Ethernet or Wi-Fi address within 15 s; continuing in station mode");
@@ -254,7 +273,7 @@ esp_err_t wifi_mgr_init(const bridge_config_t *cfg)
         }
     }
 
-    if (s_has_sta_creds) {
+    if (atomic_load_explicit(&s_has_sta_creds, memory_order_acquire)) {
         const esp_timer_create_args_t timer_args = {
             .callback = &reconnect_timer_cb,
             .name = "wifi_reconn",
@@ -400,7 +419,7 @@ static void restore_prev_sta(const wifi_config_t *prev_cfg,
         (void)esp_wifi_set_config(WIFI_IF_STA, (wifi_config_t *)prev_cfg);
     }
     xSemaphoreTake(s_status_mutex, portMAX_DELAY);
-    s_has_sta_creds = prev_has_creds;
+    atomic_store_explicit(&s_has_sta_creds, prev_has_creds, memory_order_release);
     s_status.mode = prev_mode;
     s_status.connected = false;
     s_status.ip_str[0] = '\0';
@@ -429,12 +448,13 @@ void wifi_mgr_restore_from_config(const bridge_config_t *cfg)
             (cfg->wifi_pass[0] != '\0') ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
         sta_cfg.sta.pmf_cfg.capable = true;
         sta_cfg.sta.pmf_cfg.required = false;
+        sta_cfg.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
     }
     (void)esp_wifi_set_config(WIFI_IF_STA, &sta_cfg);
     mbedtls_platform_zeroize(&sta_cfg, sizeof(sta_cfg));
 
     xSemaphoreTake(s_status_mutex, portMAX_DELAY);
-    s_has_sta_creds = has_creds;
+    atomic_store_explicit(&s_has_sta_creds, has_creds, memory_order_release);
     s_status.mode = has_creds ? WIFI_MGR_MODE_STA : WIFI_MGR_MODE_OFF;
     s_status.connected = false;
     s_status.ip_str[0] = '\0';
@@ -488,7 +508,7 @@ static esp_err_t try_join_impl(const char *ssid, const char *pass, uint32_t time
 
     bool have_prev_cfg = (esp_wifi_get_config(WIFI_IF_STA, prev_cfg) == ESP_OK);
     xSemaphoreTake(s_status_mutex, portMAX_DELAY);
-    bool prev_has_creds = s_has_sta_creds;
+    bool prev_has_creds = atomic_load_explicit(&s_has_sta_creds, memory_order_acquire);
     wifi_mgr_mode_t prev_mode = s_status.mode;
     char prev_ssid[33];
     memcpy(prev_ssid, s_status.sta_ssid, sizeof(prev_ssid));
@@ -503,6 +523,7 @@ static esp_err_t try_join_impl(const char *ssid, const char *pass, uint32_t time
         sta_cfg.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
         sta_cfg.sta.pmf_cfg.capable = true;
         sta_cfg.sta.pmf_cfg.required = false;
+        sta_cfg.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
     } else {
         sta_cfg.sta.threshold.authmode = WIFI_AUTH_OPEN;
     }
@@ -526,7 +547,7 @@ static esp_err_t try_join_impl(const char *ssid, const char *pass, uint32_t time
     }
 
     xSemaphoreTake(s_status_mutex, portMAX_DELAY);
-    s_has_sta_creds = true;
+    atomic_store_explicit(&s_has_sta_creds, true, memory_order_release);
     s_status.mode = WIFI_MGR_MODE_STA;
     s_status.connected = false;
     s_status.ip_str[0] = '\0';

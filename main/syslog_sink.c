@@ -104,7 +104,7 @@ static void syslog_sender_task(void *arg)
     int sock = -1;
     uint32_t cached_gen = 0U;
     bool has_cached_ip = false;
-    struct in_addr cached_ip;
+    struct in_addr cached_ip = {0};
     int64_t last_resolve_us = 0LL;
     int64_t last_fail_us = 0LL;
 

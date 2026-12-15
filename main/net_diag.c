@@ -48,11 +48,14 @@ static void diag_printf(net_diag_print_fn cb, void *ctx, const char *fmt, ...)
 
 static void diag_printf(net_diag_print_fn cb, void *ctx, const char *fmt, ...)
 {
-    char buf[NET_DIAG_LINE_BUF_SZ];
+    char buf[NET_DIAG_LINE_BUF_SZ] = {0};
     va_list ap;
     va_start(ap, fmt);
-    (void)vsnprintf(buf, sizeof(buf), fmt, ap);
+    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
+    if (n <= 0) {
+        return;
+    }
 
     if (cb) {
         cb(buf, ctx);
@@ -186,7 +189,14 @@ esp_err_t net_diag_ping(const char *host, uint32_t count, net_diag_print_fn prin
     hints.ai_socktype = SOCK_STREAM;
 
     struct addrinfo *res = NULL;
+    bool wdt_sub = (esp_task_wdt_status(NULL) == ESP_OK);
+    if (wdt_sub) {
+        (void)esp_task_wdt_delete(NULL);
+    }
     int gai_err = getaddrinfo(host, NULL, &hints, &res);
+    if (wdt_sub) {
+        (void)esp_task_wdt_add(NULL);
+    }
     if (gai_err != 0 || !res) {
         if (res) {
             freeaddrinfo(res);
@@ -344,7 +354,14 @@ esp_err_t net_diag_lookup(const char *host, net_diag_print_fn print_cb, void *ct
     hints.ai_socktype = SOCK_STREAM;
 
     struct addrinfo *res = NULL;
+    bool wdt_sub = (esp_task_wdt_status(NULL) == ESP_OK);
+    if (wdt_sub) {
+        (void)esp_task_wdt_delete(NULL);
+    }
     int gai_err = getaddrinfo(host, NULL, &hints, &res);
+    if (wdt_sub) {
+        (void)esp_task_wdt_add(NULL);
+    }
     if (gai_err != 0 || !res) {
         if (res) {
             freeaddrinfo(res);

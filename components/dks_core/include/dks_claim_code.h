@@ -22,6 +22,9 @@ typedef struct {
     uint8_t reserved[2];
     uint32_t crc32;
 } dks_claim_rtc_record_t;
+#ifndef __cplusplus
+_Static_assert(sizeof(dks_claim_rtc_record_t) == 20U, "dks_claim_rtc_record_t RTC layout changed");
+#endif
 
 /* Encode 5 CSPRNG bytes (40 bits) into canonical uppercase "XXXX-XXXX" Crockford Base32. */
 bool dks_claim_code_encode(const uint8_t rand5[5], char out[DKS_CLAIM_CODE_BUF_SIZE]);

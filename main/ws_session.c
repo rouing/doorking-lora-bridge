@@ -40,7 +40,7 @@ void tx_rb_clear(void)
     if (!s_rb_mutex) {
         return;
     }
-    xSemaphoreTake(s_rb_mutex, portMAX_DELAY);
+    ws_mutex_take(s_rb_mutex);
     s_tx_rb_head = 0;
     s_tx_rb_tail = 0;
     s_tx_rb_count = 0;
@@ -52,7 +52,7 @@ size_t tx_rb_used(void)
     if (!s_rb_mutex) {
         return 0;
     }
-    xSemaphoreTake(s_rb_mutex, portMAX_DELAY);
+    ws_mutex_take(s_rb_mutex);
     size_t used = s_tx_rb_count;
     xSemaphoreGive(s_rb_mutex);
     return used;
@@ -64,7 +64,7 @@ size_t tx_rb_push(const uint8_t *data, size_t len)
         return 0;
     }
 
-    xSemaphoreTake(s_rb_mutex, portMAX_DELAY);
+    ws_mutex_take(s_rb_mutex);
     size_t free_space = s_tx_rb_cap - s_tx_rb_count;
     size_t to_write = len < free_space ? len : free_space;
 
@@ -83,8 +83,8 @@ size_t tx_rb_push(const uint8_t *data, size_t len)
     }
     xSemaphoreGive(s_rb_mutex);
 
-    if (to_write > 0) {
-        xSemaphoreGive(s_rb_sem);
+    if (to_write > 0 && s_writer_task != NULL) {
+        (void)xTaskNotifyGive(s_writer_task);
     }
     return to_write;
 }
@@ -95,7 +95,7 @@ size_t tx_rb_pop(uint8_t *dst, size_t max_len)
         return 0;
     }
 
-    xSemaphoreTake(s_rb_mutex, portMAX_DELAY);
+    ws_mutex_take(s_rb_mutex);
     size_t to_read = s_tx_rb_count < max_len ? s_tx_rb_count : max_len;
     if (to_read > 0) {
         size_t first = s_tx_rb_cap - s_tx_rb_tail;
@@ -121,7 +121,7 @@ void handle_binary_chunk(const uint8_t *data, size_t len)
         return;
     }
 
-    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    ws_mutex_take(s_state_mutex);
     bool allow_rx = s_authenticated && s_session_open && !s_session_closing;
     xSemaphoreGive(s_state_mutex);
 
@@ -144,7 +144,7 @@ void handle_binary_chunk(const uint8_t *data, size_t len)
 
     size_t pushed = tx_rb_push(data, len);
     if (pushed > 0) {
-        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        ws_mutex_take(s_state_mutex);
         s_rx_bytes += pushed;
         xSemaphoreGive(s_state_mutex);
     }
@@ -170,7 +170,7 @@ void ws_serial_writer_task(void *arg)
         usb_host_status_t usb_st;
         usb_serial_host_get_status(&usb_st);
         bool reset_matcher = false;
-        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        ws_mutex_take(s_state_mutex);
         if (s_at_matcher_reset) {
             s_at_matcher_reset = false;
             reset_matcher = true;
@@ -191,7 +191,7 @@ void ws_serial_writer_task(void *arg)
             uint32_t credit_written = 0;
             int64_t next_due_us = INT64_MAX;
 
-            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+            ws_mutex_take(s_state_mutex);
             if (s_session_closing && rem_used == 0) {
                 s_session_open = false;
                 s_session_closing = false;
@@ -240,7 +240,7 @@ void ws_serial_writer_task(void *arg)
                     wait_ticks = pdMS_TO_TICKS(wait_ms > 0U ? wait_ms : 1U);
                 }
             }
-            (void)xSemaphoreTake(s_rb_sem, wait_ticks);
+            (void)ulTaskNotifyTake(pdTRUE, wait_ticks);
             continue;
         }
 
@@ -251,7 +251,7 @@ void ws_serial_writer_task(void *arg)
         }
 
         int64_t now_us = esp_timer_get_time();
-        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        ws_mutex_take(s_state_mutex);
         bool drop_before = dks_close_drain_should_drop(&s_close_drain, now_us, false);
         xSemaphoreGive(s_state_mutex);
 
@@ -260,7 +260,7 @@ void ws_serial_writer_task(void *arg)
             tx_rb_clear();
             report_data_loss(ERR_KIND_SERIAL_WRITE_TIMEOUT, (uint64_t)n + (uint64_t)rest);
 
-            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+            ws_mutex_take(s_state_mutex);
             s_session_open = false;
             s_session_closing = false;
             uint32_t close_id = s_session_id;
@@ -292,7 +292,7 @@ void ws_serial_writer_task(void *arg)
             report_data_loss(ERR_KIND_RADIO_COMMAND_MODE, 0);
         }
 
-        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        ws_mutex_take(s_state_mutex);
         uint32_t write_tok = s_session_token;
         xSemaphoreGive(s_state_mutex);
 
@@ -301,14 +301,14 @@ void ws_serial_writer_task(void *arg)
 
         if (err == ESP_ERR_TIMEOUT) {
             ESP_LOGW(TAG, "Serial write timeout (%u bytes dropped)", (unsigned)n);
-            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+            ws_mutex_take(s_state_mutex);
             bool drop_rest = dks_close_drain_should_drop(&s_close_drain, now_us, true);
             xSemaphoreGive(s_state_mutex);
             if (drop_rest) {
                 size_t rest = tx_rb_used();
                 tx_rb_clear();
                 report_data_loss(ERR_KIND_SERIAL_WRITE_TIMEOUT, (uint64_t)n + (uint64_t)rest);
-                xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+                ws_mutex_take(s_state_mutex);
                 s_session_open = false;
                 s_session_closing = false;
                 uint32_t close_id = s_session_id;
@@ -340,7 +340,7 @@ void ws_serial_writer_task(void *arg)
             uint32_t credit_id = 0;
             uint32_t written = 0;
 
-            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+            ws_mutex_take(s_state_mutex);
             s_session_written += (uint32_t)n;
             if (s_connected && s_authenticated && (s_session_open || s_session_closing)) {
                 dks_credit_pacer_on_write(&s_credit_pacer, s_session_id, s_session_written, remaining, now_us);
@@ -381,12 +381,11 @@ void ws_serial_reader_task(void *arg)
             continue;
         }
 
-        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        ws_mutex_take(s_state_mutex);
         bool flush_req = (s_rx_flush_gen != seen_flush_gen);
         if (flush_req) {
             seen_flush_gen = s_rx_flush_gen;
         }
-        bool active = s_connected && s_authenticated && s_session_open && !s_session_closing;
         xSemaphoreGive(s_state_mutex);
 
         if (flush_req) {
@@ -397,22 +396,20 @@ void ws_serial_reader_task(void *arg)
             continue;
         }
 
-        if (!active) {
-            (void)xStreamBufferReceive(stream, buf, sizeof(buf), pdMS_TO_TICKS(20));
-            continue;
-        }
-
-        size_t total = xStreamBufferReceive(stream, buf, sizeof(buf), pdMS_TO_TICKS(20));
+        /* Block until RX data arrives (wakes immediately) or the idle timeout elapses. Idle and
+         * active paths share this receive: when no session is active the bytes are discarded by the
+         * post-receive state re-check below, which also keeps data that raced a session open. */
+        size_t total = xStreamBufferReceive(stream, buf, sizeof(buf), pdMS_TO_TICKS(5000));
         if (total == 0) {
             continue;
         }
 
-        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        ws_mutex_take(s_state_mutex);
         bool flushed_mid_read = (s_rx_flush_gen != seen_flush_gen);
         if (flushed_mid_read) {
             seen_flush_gen = s_rx_flush_gen;
         }
-        active = s_connected && s_authenticated && s_session_open && !s_session_closing;
+        bool active = s_connected && s_authenticated && s_session_open && !s_session_closing;
         xSemaphoreGive(s_state_mutex);
 
         if (flushed_mid_read) {
@@ -442,7 +439,7 @@ void ws_serial_reader_task(void *arg)
         }
 
         if (ws_send_bin_locked(buf, total)) {
-            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+            ws_mutex_take(s_state_mutex);
             s_tx_bytes += total;
             xSemaphoreGive(s_state_mutex);
         } else {

@@ -91,8 +91,13 @@
 
 static const char *TAG = "main";
 
-#define SUPERVISOR_TICK_MS        100
-#define WDT_FEED_TICKS            5   /* 5 * 100 ms = 500 ms */
+#if CONFIG_DKS_EXT_BTN_GPIO >= 0
+#define SUPERVISOR_TICK_MS        100  /* button sampling needs 100 ms resolution */
+#else
+#define SUPERVISOR_TICK_MS        1000 /* no button: fewer idle wakeups */
+#endif
+#define WDT_FEED_TICKS            (500 / SUPERVISOR_TICK_MS > 0 ? 500 / SUPERVISOR_TICK_MS : 1) /* ~500 ms (1 tick at 1 s) */
+#define RECOVERY_CHECK_TICKS      (1000 / SUPERVISOR_TICK_MS) /* once per second */
 #if CONFIG_DKS_EXT_BTN_GPIO >= 0
 #define PROV_SHORT_MIN_TICKS      1   /* 1 * 100 ms = 100 ms */
 #define PROV_SHORT_MAX_TICKS      20  /* 20 * 100 ms = 2000 ms */
@@ -298,8 +303,9 @@ static void supervisor_task(void *arg)
     uint32_t recovery_check_ticks = 0;
     int64_t disconn_start_us = 0;
 
+    TickType_t last_wake = xTaskGetTickCount();
     while (true) {
-        vTaskDelay(pdMS_TO_TICKS(SUPERVISOR_TICK_MS));
+        xTaskDelayUntil(&last_wake, pdMS_TO_TICKS(SUPERVISOR_TICK_MS));
 
         if (++wdt_ticks >= WDT_FEED_TICKS) {
             wdt_ticks = 0;
@@ -335,7 +341,7 @@ static void supervisor_task(void *arg)
 #endif
 
         /* Auto-recovery check once per second (never armed during a mandated wait) */
-        if (++recovery_check_ticks >= 10) {
+        if (++recovery_check_ticks >= RECOVERY_CHECK_TICKS) {
             recovery_check_ticks = 0;
 
             uint64_t up_s = (uint64_t)(esp_timer_get_time() / 1000000LL);
@@ -492,7 +498,9 @@ void app_main(void)
     ESP_ERROR_CHECK(prov_http_start());
 
     ext_led_start();
-    xTaskCreate(supervisor_task, "supervisor", 4096, NULL, 4, NULL);
+    if (xTaskCreate(supervisor_task, "supervisor", 4096, NULL, 4, NULL) != pdPASS) {
+        ESP_ERROR_CHECK(ESP_ERR_NO_MEM);
+    }
 
     ESP_LOGI(TAG, "DKS RS-232 USB-to-WSS Bridge initialized (%s / %s)",
              BRIDGE_BOARD_NAME, CONFIG_DKS_BOARD_VARIANT);

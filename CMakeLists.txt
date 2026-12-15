@@ -63,4 +63,7 @@ else()
 endif()
 add_compile_definitions(DKS_BUILD_EPOCH=${DKS_BUILD_EPOCH}LL)
 
+set(CMAKE_C_STANDARD 23)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+
 project(dks-bridge-${DKS_VARIANT})

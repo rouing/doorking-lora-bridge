@@ -248,6 +248,9 @@ esp_err_t eth_mgr_init(const bridge_config_t *cfg)
 
     if (!s_status_mutex) {
         s_status_mutex = xSemaphoreCreateMutex();
+        if (!s_status_mutex) {
+            return ESP_ERR_NO_MEM;
+        }
     }
     memset(&s_status, 0, sizeof(s_status));
 

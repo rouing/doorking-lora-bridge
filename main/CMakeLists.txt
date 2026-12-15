@@ -74,3 +74,5 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     )
     add_dependencies(${COMPONENT_LIB} setup_page_csp_gen)
 endif()
+
+target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Wsign-compare -Wenum-conversion -Werror)

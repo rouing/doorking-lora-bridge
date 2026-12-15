@@ -86,13 +86,24 @@ static void apply_bt_action_locked(const dks_bt_action_t *act, bool was_active)
     }
 }
 
+/* Bounded (5 s) take of s_bt_apply_mutex: warns when contended, then keeps waiting so the
+ * state transition is never dropped. */
+static void take_bt_apply_bounded(void)
+{
+    while (xSemaphoreTake(s_bt_apply_mutex, pdMS_TO_TICKS(5000)) != pdTRUE) {
+        ESP_LOGW(TAG, "s_bt_apply_mutex contended >5 s; retrying");
+    }
+}
+
 void prov_mgr_bt_tick(uint64_t now_s)
 {
     if (!s_mutex) {
         return;
     }
     bool sess_active = sec2_mgr_is_session_active(DKS_SEC2_TRANSPORT_BLE);
-    xSemaphoreTake(s_bt_apply_mutex, portMAX_DELAY);
+    if (xSemaphoreTake(s_bt_apply_mutex, pdMS_TO_TICKS(500)) != pdTRUE) {
+        return; /* retry next tick; never block the TWDT-subscribed supervisor */
+    }
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     dks_bt_action_t act = dks_bt_policy_tick(&s_bt_policy, sess_active, now_s);
     bool was_active = s_ble_active;
@@ -108,7 +119,7 @@ void prov_mgr_on_ws_welcome(void)
     }
     uint64_t now_s = (uint64_t)(esp_timer_get_time() / 1000000ULL);
     bool sess_active = sec2_mgr_is_session_active(DKS_SEC2_TRANSPORT_BLE);
-    xSemaphoreTake(s_bt_apply_mutex, portMAX_DELAY);
+    take_bt_apply_bounded();
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     dks_bt_action_t act = dks_bt_policy_set_ws_connected(&s_bt_policy, true, sess_active, now_s);
     bool was_active = s_ble_active;
@@ -124,7 +135,7 @@ void prov_mgr_on_ws_disconnect(void)
     }
     uint64_t now_s = (uint64_t)(esp_timer_get_time() / 1000000ULL);
     bool sess_active = sec2_mgr_is_session_active(DKS_SEC2_TRANSPORT_BLE);
-    xSemaphoreTake(s_bt_apply_mutex, portMAX_DELAY);
+    take_bt_apply_bounded();
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     dks_bt_action_t act = dks_bt_policy_set_ws_connected(&s_bt_policy, false, sess_active, now_s);
     bool was_active = s_ble_active;
@@ -140,7 +151,7 @@ void prov_mgr_on_linked_changed(bool linked)
     }
     uint64_t now_s = (uint64_t)(esp_timer_get_time() / 1000000ULL);
     bool sess_active = sec2_mgr_is_session_active(DKS_SEC2_TRANSPORT_BLE);
-    xSemaphoreTake(s_bt_apply_mutex, portMAX_DELAY);
+    take_bt_apply_bounded();
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     dks_bt_action_t act = dks_bt_policy_set_linked(&s_bt_policy, linked, sess_active, now_s);
     bool was_active = s_ble_active;

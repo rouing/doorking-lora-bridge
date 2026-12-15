@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "dks_claim_code.h"
+
 static int b64_val(unsigned char c)
 {
     if (c >= 'A' && c <= 'Z') {
@@ -168,11 +170,11 @@ bool dks_sec2_decode_verifier_b64(const char *b64, uint8_t out_verifier[DKS_SEC2
     }
     if (prefix_zero && (out_verifier[DKS_SEC2_VERIFIER_LEN - 1U] == 0U ||
                         out_verifier[DKS_SEC2_VERIFIER_LEN - 1U] == 1U)) {
-        memset(out_verifier, 0, DKS_SEC2_VERIFIER_LEN);
+        dks_claim_code_zeroize(out_verifier, DKS_SEC2_VERIFIER_LEN);
         return false;
     }
     if (memcmp(out_verifier, k_srp_n3072, DKS_SEC2_VERIFIER_LEN) >= 0) {
-        memset(out_verifier, 0, DKS_SEC2_VERIFIER_LEN);
+        dks_claim_code_zeroize(out_verifier, DKS_SEC2_VERIFIER_LEN);
         return false;
     }
     return true;
@@ -206,7 +208,7 @@ static void apply_pending_if_present(dks_sec2_instance_t *inst)
 {
     if (inst->has_pending_cred) {
         inst->active_cred = inst->pending_cred;
-        memset(&inst->pending_cred, 0, sizeof(inst->pending_cred));
+        dks_claim_code_zeroize(&inst->pending_cred, sizeof(inst->pending_cred));
         inst->has_pending_cred = false;
     }
 }
@@ -218,7 +220,7 @@ static void sync_instance_cred(const dks_sec2_mgr_t *mgr, dks_sec2_instance_t *i
 
     if (inst->state == DKS_SEC2_STATE_NONE || inst->state == DKS_SEC2_STATE_EXPIRED) {
         inst->active_cred = eff;
-        memset(&inst->pending_cred, 0, sizeof(inst->pending_cred));
+        dks_claim_code_zeroize(&inst->pending_cred, sizeof(inst->pending_cred));
         inst->has_pending_cred = false;
     } else {
         inst->pending_cred = eff;
@@ -235,7 +237,7 @@ static void sync_all_instances_cred(dks_sec2_mgr_t *mgr)
 
 static void clear_grant(dks_sec2_mgr_t *mgr)
 {
-    memset(&mgr->grant, 0, sizeof(mgr->grant));
+    dks_claim_code_zeroize(&mgr->grant, sizeof(mgr->grant));
     mgr->grant.active = false;
 }
 

@@ -11,7 +11,9 @@
 #include "dks_text_pacer.h"
 #include "esp_websocket_client.h"
 #include "freertos/FreeRTOS.h"
+#include "esp_task_wdt.h"
 #include "freertos/semphr.h"
+#include "freertos/task.h"
 #include "ws_bridge.h"
 
 #ifdef __cplusplus
@@ -45,13 +47,24 @@ extern char s_server_url[CONFIG_SERVER_URL_MAX];
 extern SemaphoreHandle_t s_state_mutex;
 extern SemaphoreHandle_t s_ws_send_mutex;
 extern SemaphoreHandle_t s_rb_mutex;
-extern SemaphoreHandle_t s_rb_sem;
-extern SemaphoreHandle_t s_conn_done_sem;
-extern SemaphoreHandle_t s_kick_sem;
 extern SemaphoreHandle_t s_text_pacer_mutex;
-extern SemaphoreHandle_t s_text_pacer_sem;
 extern SemaphoreHandle_t s_flush_rx_done_sem;
 extern esp_websocket_client_handle_t s_client;
+
+/* Task handles targeted by direct-to-task notifications (replace single-consumer binary semaphores). */
+extern TaskHandle_t s_writer_task;      /* ws_serial_writer: ulTaskNotifyTake wake (TX ring has data) */
+extern TaskHandle_t s_text_tx_task;     /* ws_text_tx: ulTaskNotifyTake wake (text pacer has work) */
+extern TaskHandle_t s_supervisor_task;  /* ws_supervisor: bit-mask notifications below */
+#define WS_NOTIFY_BIT_CONN_DONE (1u << 0)
+#define WS_NOTIFY_BIT_KICK      (1u << 1)
+
+/* Bounded take loop: keeps the TWDT fed even under heavy mutex contention. */
+static inline void ws_mutex_take(SemaphoreHandle_t m)
+{
+    while (xSemaphoreTake(m, pdMS_TO_TICKS(5000)) != pdTRUE) {
+        (void)esp_task_wdt_reset();
+    }
+}
 
 /* Shared connection / session / metrics state (protected by s_state_mutex) */
 extern bool s_connected;
