@@ -170,6 +170,72 @@ static bool parse_logs_get(const cJSON *root, dks_admin_req_t *out, dks_admin_pa
     return true;
 }
 
+static bool parse_e220_u(const cJSON *root, const char *name, uint32_t max, uint32_t *dst,
+                         dks_admin_parse_err_t *err)
+{
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(root, name);
+    uint32_t v = 0U;
+    if (!item || !dks_proto_parse_u32(item, &v) || v > max) {
+        set_err(err, "invalid_field", name, -1);
+        return false;
+    }
+    *dst = v;
+    return true;
+}
+
+static bool parse_e220_b(const cJSON *root, const char *name, bool *dst, dks_admin_parse_err_t *err)
+{
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(root, name);
+    if (!item || !cJSON_IsBool(item)) {
+        set_err(err, "invalid_field", name, -1);
+        return false;
+    }
+    *dst = cJSON_IsTrue(item);
+    return true;
+}
+
+static bool parse_e220_write(const cJSON *root, dks_admin_req_t *out, dks_admin_parse_err_t *err)
+{
+    dks_e220_cfg_t *c = &out->e220;
+    memset(c, 0, sizeof(*c));
+    uint32_t v = 0U;
+
+    if (!parse_e220_u(root, "address", 65535U, &v, err)) { return false; }
+    c->address = (uint16_t)v;
+    if (!parse_e220_u(root, "baudIdx", 7U, &v, err)) { return false; }
+    c->baud_idx = (uint8_t)v;
+    if (!parse_e220_u(root, "parityIdx", 3U, &v, err)) { return false; }
+    c->parity_idx = (uint8_t)v;
+    if (!parse_e220_u(root, "airRateIdx", 7U, &v, err)) { return false; }
+    c->air_rate_idx = (uint8_t)v;
+    if (!parse_e220_u(root, "packetSizeIdx", 3U, &v, err)) { return false; }
+    c->packet_size_idx = (uint8_t)v;
+    if (!parse_e220_u(root, "powerIdx", 3U, &v, err)) { return false; }
+    c->power_idx = (uint8_t)v;
+    if (!parse_e220_u(root, "channel", 255U, &v, err)) { return false; }
+    c->channel = (uint8_t)v;
+    if (!parse_e220_u(root, "worCycleIdx", 7U, &v, err)) { return false; }
+    c->wor_cycle_idx = (uint8_t)v;
+    if (!parse_e220_b(root, "channelRssi", &c->channel_rssi, err) ||
+        !parse_e220_b(root, "rssiByte", &c->rssi_byte, err) ||
+        !parse_e220_b(root, "fixedMode", &c->fixed_mode, err) ||
+        !parse_e220_b(root, "lbt", &c->lbt, err) ||
+        !parse_e220_b(root, "worTx", &c->wor_tx, err)) {
+        return false;
+    }
+
+    const cJSON *key = cJSON_GetObjectItemCaseSensitive(root, "key");
+    out->e220_preserve_key = (key == NULL);
+    if (key) {
+        if (!dks_proto_parse_u32(key, &v) || v > 65535U) {
+            set_err(err, "invalid_field", "key", -1);
+            return false;
+        }
+        c->key = (uint16_t)v;
+    }
+    return true;
+}
+
 static bool is_printable_ascii_str(const char *s, size_t min_len, size_t max_len)
 {
     if (!s) {
@@ -457,6 +523,10 @@ bool dks_admin_parse_request_with_profile(
         out->op = DKS_ADMIN_OP_OTA_STATUS;
     } else if (strcmp(op_str, "ota_abort") == 0) {
         out->op = DKS_ADMIN_OP_OTA_ABORT;
+    } else if (strcmp(op_str, "e220_read") == 0) {
+        out->op = DKS_ADMIN_OP_E220_READ;
+    } else if (strcmp(op_str, "e220_write") == 0) {
+        out->op = DKS_ADMIN_OP_E220_WRITE;
     } else {
         cJSON_Delete(root);
         set_err(err, "unknown_op", "", -1);
@@ -486,9 +556,13 @@ bool dks_admin_parse_request_with_profile(
     case DKS_ADMIN_OP_OTA_ABORT:
         ok = parse_ota_abort(root, out, err);
         break;
+    case DKS_ADMIN_OP_E220_WRITE:
+        ok = parse_e220_write(root, out, err);
+        break;
     case DKS_ADMIN_OP_STATUS_GET:
     case DKS_ADMIN_OP_CONFIG_GET:
     case DKS_ADMIN_OP_RADIO_RECOVER:
+    case DKS_ADMIN_OP_E220_READ:
     case DKS_ADMIN_OP_RESTART:
     case DKS_ADMIN_OP_OTA_STATUS:
     default:
@@ -506,6 +580,8 @@ bool dks_admin_op_requires_no_session(dks_admin_op_t op)
     case DKS_ADMIN_OP_CONFIG_SET:
     case DKS_ADMIN_OP_RADIO_AT:
     case DKS_ADMIN_OP_RADIO_RECOVER:
+    case DKS_ADMIN_OP_E220_READ:
+    case DKS_ADMIN_OP_E220_WRITE:
     case DKS_ADMIN_OP_RESTART:
     case DKS_ADMIN_OP_OTA_START:
         return true;

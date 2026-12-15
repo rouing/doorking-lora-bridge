@@ -317,6 +317,7 @@ void ws_bridge_append_features(cJSON *features)
     if (dks_at_profile_validate(dks_at_profile_default())) {
         cJSON_AddItemToArray(features, cJSON_CreateString("radio_at"));
     }
+    cJSON_AddItemToArray(features, cJSON_CreateString("e220_config"));
     cJSON_AddItemToArray(features, cJSON_CreateString("admin"));
 }
 

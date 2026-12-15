@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include "cJSON.h"
 #include "dks_at_profile.h"
+#include "dks_e220.h"
 #include "dks_ota_policy.h"
 #include "dks_sec2_session.h"
 
@@ -35,6 +36,8 @@ typedef enum {
     DKS_ADMIN_OP_OTA_START,
     DKS_ADMIN_OP_OTA_STATUS,
     DKS_ADMIN_OP_OTA_ABORT,
+    DKS_ADMIN_OP_E220_READ,
+    DKS_ADMIN_OP_E220_WRITE,
 } dks_admin_op_t;
 
 typedef struct {
@@ -72,6 +75,10 @@ typedef struct {
     uint8_t sec2_verifier[DKS_SEC2_VERIFIER_LEN];
     uint32_t ttl_s;
     uint32_t generation;
+
+    /* e220_write fields (key is a secret: never log or echo) */
+    dks_e220_cfg_t e220;
+    bool e220_preserve_key;
 
     /* ota_start / ota_abort fields */
     bool has_ota_release_id;

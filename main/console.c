@@ -23,6 +23,7 @@
 #include "diag.h"
 #include "dks_at_profile.h"
 #include "dks_cfg_validate.h"
+#include "dks_e220.h"
 #include "dks_console_menu.h"
 #include "dks_proto_msg.h"
 #include "driver/uart.h"
@@ -657,11 +658,18 @@ static void print_radio_usage(void)
         "USAGE\r\n"
         "  radio\r\n"
         "  radio at <cmd...>\r\n"
-        "  radio recover\r\n\r\n"
+        "  radio recover\r\n"
+        "  radio e220 read\r\n"
+        "  radio e220 preset doorking [channel] [key]\r\n\r\n"
+        "E220 (DSD TECH SH-L1A) commands need the stick's switch in Config mode.\r\n"
+        "Preset doorking: 19200 8N1, 19.2 Kbps air rate, 200 B packets, max power,\r\n"
+        "transparent mode, no RSSI. Key is kept unless [key] (0..65535) is given.\r\n\r\n"
         "EXAMPLES\r\n"
         "  radio\r\n"
         "  radio at ATI\r\n"
-        "  radio recover\r\n");
+        "  radio recover\r\n"
+        "  radio e220 read\r\n"
+        "  radio e220 preset doorking 23\r\n");
 }
 
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
@@ -3528,6 +3536,133 @@ static void cmd_radio_txn(const char *const *cmds, size_t count)
     }
 }
 
+static const char *e220_err_sentence(const char *code)
+{
+    if (strcmp(code, "e220_no_reply") == 0) {
+        return "no reply from the E220 module; flip the SH-L1A switch to Config mode and retry";
+    }
+    if (strcmp(code, "session_open") == 0) {
+        return "a serial session is open; close it first";
+    }
+    if (strcmp(code, "busy") == 0) {
+        return "the USB serial port is busy";
+    }
+    if (strcmp(code, "usb_disconnected") == 0) {
+        return "no USB radio stick connected";
+    }
+    if (strcmp(code, "restart_pending") == 0) {
+        return "a restart or OTA update is pending";
+    }
+    return "E220 operation failed";
+}
+
+static void print_e220_cfg(const dks_e220_cfg_t *c)
+{
+    static const unsigned k_baud[8] = { 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200 };
+    static const char *const k_par[4] = { "8N1", "8O1", "8E1", "8N1" };
+    static const unsigned k_pkt[4] = { 200, 128, 64, 32 };
+    static const unsigned k_wor[8] = { 500, 1000, 1500, 2000, 2500, 3000, 3500, 4000 };
+    uint32_t khz = dks_e220_freq_khz(c->band_code, c->dev_type, c->channel);
+    snprintf(s_out_buf, sizeof(s_out_buf),
+             "Model:        %s (fw %s, v%u.%u, cap %u dBm)\r\n"
+             "Address:      %u\r\n"
+             "UART:         %u %s\r\n"
+             "Air rate idx: %u\r\n"
+             "Packet size:  %u B\r\n"
+             "Channel:      %u (%u.%03u MHz)\r\n"
+             "Power idx:    %u\r\n"
+             "Ch. RSSI:     %s\r\n"
+             "RSSI byte:    %s\r\n"
+             "Mode:         %s\r\n"
+             "LBT:          %s\r\n"
+             "WOR:          %s, %u ms\r\n"
+             "Key:          %s\r\n",
+             c->dev_type[0] ? c->dev_type : "unknown", c->fw_code[0] ? c->fw_code : "unknown",
+             (unsigned)c->ver_major, (unsigned)c->ver_minor, (unsigned)c->cap_dbm,
+             (unsigned)c->address,
+             k_baud[c->baud_idx & 7U], k_par[c->parity_idx & 3U],
+             (unsigned)c->air_rate_idx,
+             k_pkt[c->packet_size_idx & 3U],
+             (unsigned)c->channel, (unsigned)(khz / 1000U), (unsigned)(khz % 1000U),
+             (unsigned)c->power_idx,
+             c->channel_rssi ? "on" : "off",
+             c->rssi_byte ? "on" : "off",
+             c->fixed_mode ? "fixed" : "transparent",
+             c->lbt ? "on" : "off",
+             c->wor_tx ? "transmit" : "receive", k_wor[c->wor_cycle_idx & 7U],
+             c->key != 0U ? "set" : "not set");
+    write_str(s_out_buf);
+}
+
+static int cmd_radio_e220(int nargs, const char *const *args)
+{
+    static dks_e220_cfg_t s_e220_cfg;
+    static dks_e220_cfg_t s_e220_out;
+    char err[24];
+    bool is_read = (nargs >= 1 && strcasecmp(args[0], "read") == 0);
+    bool is_preset = (nargs >= 2 && nargs <= 4 && strcasecmp(args[0], "preset") == 0 &&
+                      strcasecmp(args[1], "doorking") == 0);
+    if ((is_read && nargs != 1) || (!is_read && !is_preset)) {
+        print_radio_usage();
+        return 1;
+    }
+
+    bool has_channel = false;
+    bool has_key = false;
+    unsigned long ch = 0;
+    unsigned long key = 0;
+    char *end = NULL;
+    if (is_preset && nargs >= 3) {
+        ch = strtoul(args[2], &end, 10);
+        if (end == args[2] || *end != '\0' || ch > 255UL) {
+            write_str("error: channel must be 0..255\r\n");
+            return 1;
+        }
+        has_channel = true;
+    }
+    if (is_preset && nargs == 4) {
+        key = strtoul(args[3], &end, 10);
+        if (end == args[3] || *end != '\0' || key > 65535UL) {
+            write_str("error: key must be 0..65535\r\n");
+            return 1;
+        }
+        has_key = true;
+    }
+
+    (void)log_ring_set_dialog_active(true);
+    int rc = 0;
+    esp_err_t r = radio_txn_e220_read(&s_e220_cfg, err, sizeof(err));
+    if (r == ESP_OK && is_preset) {
+        dks_e220_apply_doorking_preset(&s_e220_cfg);
+        if (has_channel) {
+            s_e220_cfg.channel = (uint8_t)ch;
+        }
+        if (has_key) {
+            s_e220_cfg.key = (uint16_t)key;
+        }
+        r = radio_txn_e220_write(&s_e220_cfg, !has_key, &s_e220_out, err, sizeof(err));
+        if (r == ESP_OK) {
+            write_str("E220 configured with the DoorKing preset:\r\n");
+            print_e220_cfg(&s_e220_out);
+        }
+    } else if (r == ESP_OK) {
+        print_e220_cfg(&s_e220_cfg);
+    }
+    if (r != ESP_OK) {
+        snprintf(s_out_buf, sizeof(s_out_buf), "error: %s: %s\r\n", err, e220_err_sentence(err));
+        write_str(s_out_buf);
+        rc = 1;
+    }
+    mbedtls_platform_zeroize(&s_e220_cfg, sizeof(s_e220_cfg));
+    mbedtls_platform_zeroize(&s_e220_out, sizeof(s_e220_out));
+    uint32_t held = log_ring_set_dialog_active(false);
+    if (held > 0U) {
+        snprintf(s_out_buf, sizeof(s_out_buf), "(%" PRIu32 " log lines held)\r\n", held);
+        write_str(s_out_buf);
+    }
+    return rc;
+}
+
 static struct {
     struct arg_str *sub;
     struct arg_str *cmds;
@@ -3561,6 +3696,10 @@ static int cmd_radio_fn(int argc, char **argv)
         return 0;
     }
 
+    if (strcasecmp(sub, "e220") == 0) {
+        return cmd_radio_e220(s_radio_args.cmds->count, s_radio_args.cmds->sval);
+    }
+
     if (strcasecmp(sub, "at") == 0) {
         if (s_radio_args.cmds->count == 0) {
             print_radio_usage();
@@ -3578,7 +3717,7 @@ static int cmd_radio_fn(int argc, char **argv)
         return 0;
     }
 
-    static const char *const k_radio_subs[] = { "at", "recover" };
+    static const char *const k_radio_subs[] = { "at", "recover", "e220" };
     print_unknown_subcmd("radio", sub, k_radio_subs, sizeof(k_radio_subs) / sizeof(k_radio_subs[0]));
     return 1;
 }
@@ -4823,7 +4962,7 @@ static void register_console_commands(void)
     s_ble_args.end = arg_end(1);
 #endif
 
-    s_radio_args.sub = arg_str0(NULL, NULL, "<at|recover>", "Subcommand");
+    s_radio_args.sub = arg_str0(NULL, NULL, "<at|recover|e220>", "Subcommand");
     s_radio_args.cmds = arg_strn(NULL, NULL, "<cmd>", 0, DKS_AT_MAX_CMDS, "AT command(s)");
     s_radio_args.end = arg_end(2);
 

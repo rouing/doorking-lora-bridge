@@ -1,12 +1,18 @@
 #include "radio_txn.h"
 
+#include <stdio.h>
 #include <string.h>
 #include "dks_at_profile.h"
+#include "dks_cfg_validate.h"
+#include "dks_e220.h"
 #include "esp_attr.h"
+#include "esp_log.h"
 #include "esp_system.h"
 #include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "mbedtls/platform_util.h"
 #include "ota_mgr.h"
 #include "restart_gate.h"
 #include "usb_serial_host.h"
@@ -237,6 +243,224 @@ dks_rct_err_t radio_txn_run(
     portEXIT_CRITICAL(&s_radio_lock);
 
     return err;
+}
+
+#define E220_CFG_BAUD 9600U
+
+static void e220_set_err(char *err_out, size_t cap, const char *code)
+{
+    if (err_out != NULL && cap > 0U) {
+        snprintf(err_out, cap, "%s", code);
+    }
+}
+
+/* Collects up to `want` bytes; returns bytes collected (fewer on timeout/disconnect). */
+static size_t e220_collect(rct_io_ctx_t *ctx, uint8_t *buf, size_t want, uint32_t timeout_ms)
+{
+    uint64_t start = rct_now_ms(ctx);
+    size_t got = 0;
+    while (got < want) {
+        uint64_t now = rct_now_ms(ctx);
+        uint64_t elapsed = (now >= start) ? (now - start) : 0ULL;
+        if (elapsed >= timeout_ms) {
+            break;
+        }
+        int n = rct_read_bytes(ctx, buf + got, want - got, (uint32_t)(timeout_ms - elapsed));
+        if (n <= 0) {
+            break;
+        }
+        got += (size_t)n;
+    }
+    return got;
+}
+
+/* Sends an ASCII query and stores the printable, trimmed reply in dst (best effort). */
+static void e220_query_text(rct_io_ctx_t *ctx, const char *cmd, size_t expect, uint32_t timeout_ms,
+                            char *dst, size_t dst_cap)
+{
+    uint8_t buf[DKS_E220_STR_MAX];
+    dst[0] = '\0';
+    if (expect > sizeof(buf)) {
+        expect = sizeof(buf);
+    }
+    usb_serial_host_rct_flush(ctx->token);
+    if (rct_write(ctx, (const uint8_t *)cmd, strlen(cmd)) < 0) {
+        return;
+    }
+    size_t n = e220_collect(ctx, buf, expect, timeout_ms);
+    size_t o = 0;
+    for (size_t i = 0; i < n && o + 1U < dst_cap; i++) {
+        if (buf[i] >= 0x20U && buf[i] <= 0x7EU) {
+            dst[o++] = (char)buf[i];
+        }
+    }
+    while (o > 0 && dst[o - 1U] == ' ') {
+        o--;
+    }
+    dst[o] = '\0';
+}
+
+static esp_err_t e220_do_read(rct_io_ctx_t *ctx, dks_e220_cfg_t *cfg, bool ident, const char **err)
+{
+    static const uint8_t req[DKS_E220_READ_REQ_LEN] = { 0xC1, 0x00, 0x0B };
+    uint8_t rep[DKS_E220_READ_REPLY_LEN];
+
+    usb_serial_host_rct_flush(ctx->token);
+    if (rct_write(ctx, req, sizeof(req)) < 0) {
+        *err = "usb_disconnected";
+        return ESP_FAIL;
+    }
+    size_t n = e220_collect(ctx, rep, sizeof(rep), 1000);
+    if (n == 0) {
+        *err = rct_is_disconnected(ctx) ? "usb_disconnected" : "e220_no_reply";
+        return ESP_ERR_TIMEOUT;
+    }
+    if (n < sizeof(rep) || !dks_e220_decode_read_reply(rep, cfg)) {
+        *err = "e220_bad_reply";
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+    if (ident) {
+        e220_query_text(ctx, "AT+FWCODE=?\r\n", 17, 300, cfg->fw_code, sizeof(cfg->fw_code));
+        e220_query_text(ctx, "AT+DEVTYPE=?\r\n", 23, 400, cfg->dev_type, sizeof(cfg->dev_type));
+    }
+    return ESP_OK;
+}
+
+typedef esp_err_t (*e220_body_fn)(rct_io_ctx_t *ctx, void *arg, const char **err);
+
+/* Common wrapper: acquire RCT, 9600 8N1, run body, ALWAYS restore 19200 8N1 + release. */
+static esp_err_t e220_run(e220_body_fn body, void *arg, char *err_out, size_t err_cap)
+{
+    e220_set_err(err_out, err_cap, "");
+    if (dks_restart_gate_is_pending() || ota_mgr_is_active()) {
+        e220_set_err(err_out, err_cap, "restart_pending");
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    rct_io_ctx_t ctx = {
+        .token = 0,
+        .acquired = false,
+        .was_acquired = false,
+        .wdt_subscribed = (esp_task_wdt_status(NULL) == ESP_OK),
+    };
+    bool session_holds = false;
+    if (!rct_acquire(&ctx, &session_holds)) {
+        usb_host_status_t st;
+        usb_serial_host_get_status(&st);
+        e220_set_err(err_out, err_cap,
+                     session_holds ? "session_open" : (!st.connected ? "usb_disconnected" : "busy"));
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    const char *err = "internal_error";
+    esp_err_t res = usb_serial_host_set_baud(ctx.token, E220_CFG_BAUD);
+    if (res != ESP_OK) {
+        err = "serial_unavailable";
+    } else {
+        usb_serial_host_rct_flush(ctx.token);
+        res = body(&ctx, arg, &err);
+    }
+
+    /* Unconditional restore of the DoorKing line coding (19200 8N1) before releasing. */
+    if (usb_serial_host_set_baud(ctx.token, DKS_FIXED_BAUD_RATE) != ESP_OK) {
+        ESP_LOGW("radio_txn", "failed to restore %u baud after E220 op", (unsigned)DKS_FIXED_BAUD_RATE);
+    }
+    usb_serial_host_rct_flush(ctx.token);
+    rct_release(&ctx);
+
+    portENTER_CRITICAL(&s_radio_lock);
+    dks_radio_rtc_encode(&s_radio_rtc, s_radio_state, false, s_update_mode_marked);
+    portEXIT_CRITICAL(&s_radio_lock);
+
+    if (res != ESP_OK) {
+        e220_set_err(err_out, err_cap, err);
+    }
+    return res;
+}
+
+static esp_err_t e220_read_body(rct_io_ctx_t *ctx, void *arg, const char **err)
+{
+    return e220_do_read(ctx, (dks_e220_cfg_t *)arg, true, err);
+}
+
+esp_err_t radio_txn_e220_read(dks_e220_cfg_t *out, char *err_out, size_t err_cap)
+{
+    if (out == NULL) {
+        e220_set_err(err_out, err_cap, "internal_error");
+        return ESP_ERR_INVALID_ARG;
+    }
+    memset(out, 0, sizeof(*out));
+    return e220_run(e220_read_body, out, err_out, err_cap);
+}
+
+typedef struct {
+    const dks_e220_cfg_t *in;
+    bool preserve_key;
+    dks_e220_cfg_t *out;
+} e220_write_arg_t;
+
+static esp_err_t e220_write_body(rct_io_ctx_t *ctx, void *varg, const char **err)
+{
+    e220_write_arg_t *a = (e220_write_arg_t *)varg;
+    dks_e220_cfg_t want = *a->in;
+
+    if (a->preserve_key) {
+        dks_e220_cfg_t cur;
+        esp_err_t r = e220_do_read(ctx, &cur, false, err);
+        if (r != ESP_OK) {
+            return r;
+        }
+        want.key = cur.key;
+        mbedtls_platform_zeroize(&cur, sizeof(cur));
+    }
+
+    uint8_t req[DKS_E220_WRITE_REQ_LEN];
+    uint8_t rep[DKS_E220_WRITE_REPLY_LEN];
+    dks_e220_encode_write_req(&want, req);
+    usb_serial_host_rct_flush(ctx->token);
+    int w = rct_write(ctx, req, sizeof(req));
+    mbedtls_platform_zeroize(req, sizeof(req));
+    if (w < 0) {
+        mbedtls_platform_zeroize(&want, sizeof(want));
+        *err = "usb_disconnected";
+        return ESP_FAIL;
+    }
+    size_t n = e220_collect(ctx, rep, sizeof(rep), 1000);
+    if (n == 0) {
+        mbedtls_platform_zeroize(&want, sizeof(want));
+        *err = rct_is_disconnected(ctx) ? "usb_disconnected" : "e220_no_reply";
+        return ESP_ERR_TIMEOUT;
+    }
+    if (n < sizeof(rep) || !dks_e220_validate_write_reply(rep)) {
+        mbedtls_platform_zeroize(&want, sizeof(want));
+        *err = "e220_bad_reply";
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+
+    /* Best-effort read-back (module may need a moment after a permanent write). */
+    dks_e220_cfg_t rb;
+    const char *rb_err = NULL;
+    vTaskDelay(pdMS_TO_TICKS(100));
+    if (e220_do_read(ctx, &rb, true, &rb_err) == ESP_OK) {
+        *a->out = rb;
+    } else {
+        *a->out = want;
+    }
+    mbedtls_platform_zeroize(&rb, sizeof(rb));
+    mbedtls_platform_zeroize(&want, sizeof(want));
+    return ESP_OK;
+}
+
+esp_err_t radio_txn_e220_write(const dks_e220_cfg_t *in, bool preserve_key, dks_e220_cfg_t *out,
+                               char *err_out, size_t err_cap)
+{
+    if (in == NULL || out == NULL) {
+        e220_set_err(err_out, err_cap, "internal_error");
+        return ESP_ERR_INVALID_ARG;
+    }
+    memset(out, 0, sizeof(*out));
+    e220_write_arg_t arg = { .in = in, .preserve_key = preserve_key, .out = out };
+    return e220_run(e220_write_body, &arg, err_out, err_cap);
 }
 
 dks_radio_state_t radio_txn_get_state(void)

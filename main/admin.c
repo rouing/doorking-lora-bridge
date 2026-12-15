@@ -498,6 +498,55 @@ static bool handle_radio_op(int32_t id, bool is_at)
     return ok;
 }
 
+static dks_e220_cfg_t s_e220_res;
+
+static bool handle_e220_op(int32_t id, bool is_write)
+{
+    char err[24];
+    esp_err_t r = is_write
+        ? radio_txn_e220_write(&s_req.e220, s_req.e220_preserve_key, &s_e220_res, err, sizeof(err))
+        : radio_txn_e220_read(&s_e220_res, err, sizeof(err));
+    mbedtls_platform_zeroize(&s_req.e220, sizeof(s_req.e220));
+    if (r != ESP_OK) {
+        mbedtls_platform_zeroize(&s_e220_res, sizeof(s_e220_res));
+        return build_error_resp(id, err[0] ? err : "internal_error", NULL, -1);
+    }
+
+    const dks_e220_cfg_t *c = &s_e220_res;
+    cJSON *root = create_ok_root(id);
+    if (!root) {
+        mbedtls_platform_zeroize(&s_e220_res, sizeof(s_e220_res));
+        return false;
+    }
+    cJSON_AddNumberToObject(root, "address", (double)c->address);
+    cJSON_AddNumberToObject(root, "baudIdx", (double)c->baud_idx);
+    cJSON_AddNumberToObject(root, "parityIdx", (double)c->parity_idx);
+    cJSON_AddNumberToObject(root, "airRateIdx", (double)c->air_rate_idx);
+    cJSON_AddNumberToObject(root, "packetSizeIdx", (double)c->packet_size_idx);
+    cJSON_AddBoolToObject(root, "channelRssi", c->channel_rssi ? 1 : 0);
+    cJSON_AddNumberToObject(root, "powerIdx", (double)c->power_idx);
+    cJSON_AddNumberToObject(root, "channel", (double)c->channel);
+    cJSON_AddBoolToObject(root, "rssiByte", c->rssi_byte ? 1 : 0);
+    cJSON_AddBoolToObject(root, "fixedMode", c->fixed_mode ? 1 : 0);
+    cJSON_AddBoolToObject(root, "lbt", c->lbt ? 1 : 0);
+    cJSON_AddBoolToObject(root, "worTx", c->wor_tx ? 1 : 0);
+    cJSON_AddNumberToObject(root, "worCycleIdx", (double)c->wor_cycle_idx);
+    cJSON_AddBoolToObject(root, "keySet", c->key != 0U ? 1 : 0);
+    cJSON_AddNumberToObject(root, "verMajor", (double)c->ver_major);
+    cJSON_AddNumberToObject(root, "verMinor", (double)c->ver_minor);
+    cJSON_AddNumberToObject(root, "bandCode", (double)c->band_code);
+    cJSON_AddNumberToObject(root, "capDbm", (double)c->cap_dbm);
+    cJSON_AddStringToObject(root, "fwCode", c->fw_code);
+    cJSON_AddStringToObject(root, "devType", c->dev_type);
+    cJSON_AddNumberToObject(root, "freqKhz",
+                            (double)dks_e220_freq_khz(c->band_code, c->dev_type, c->channel));
+
+    bool ok = dks_admin_serialize_trimmed(root, s_resp_buf, sizeof(s_resp_buf));
+    cJSON_Delete(root);
+    mbedtls_platform_zeroize(&s_e220_res, sizeof(s_e220_res));
+    return ok;
+}
+
 static bool handle_restart(int32_t id, bool *commit_restart_out)
 {
     *commit_restart_out = false;
@@ -772,6 +821,12 @@ static void admin_task(void *arg)
             case DKS_ADMIN_OP_RADIO_RECOVER:
                 built = handle_radio_op(s_req.id, false);
                 break;
+            case DKS_ADMIN_OP_E220_READ:
+                built = handle_e220_op(s_req.id, false);
+                break;
+            case DKS_ADMIN_OP_E220_WRITE:
+                built = handle_e220_op(s_req.id, true);
+                break;
             case DKS_ADMIN_OP_RESTART:
                 built = handle_restart(s_req.id, &commit_restart);
                 break;
@@ -800,6 +855,7 @@ static void admin_task(void *arg)
         }
 
         mbedtls_platform_zeroize(s_req.ota_token, sizeof(s_req.ota_token));
+        mbedtls_platform_zeroize(&s_req.e220, sizeof(s_req.e220));
 
         if (!built) {
             int32_t err_id = (s_req.id > 0) ? s_req.id : extract_id_best_effort(s_req_buf, s_req_len);

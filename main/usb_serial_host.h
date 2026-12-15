@@ -34,6 +34,8 @@ typedef struct {
 esp_err_t usb_serial_host_init(const bridge_config_t *cfg);
 esp_err_t usb_serial_host_acquire(usb_serial_owner_t owner, uint32_t *token_out);
 void usb_serial_host_release(uint32_t token);
+/* RCT-only: temporarily change line coding to `baud` 8N1. Caller MUST restore DKS_FIXED_BAUD_RATE before release. */
+esp_err_t usb_serial_host_set_baud(uint32_t token, uint32_t baud);
 esp_err_t usb_serial_host_write(uint32_t token, const uint8_t *data, size_t len, uint32_t timeout_ms);
 usb_serial_owner_t usb_serial_host_get_owner(void);
 bool usb_serial_host_txn_active(void);

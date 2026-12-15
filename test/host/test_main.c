@@ -30,6 +30,7 @@ void register_bt_policy_tests(void);
 void register_ota_policy_tests(void);
 void register_usb_serial_tests(void);
 void register_syslog_fmt_tests(void);
+void register_e220_tests(void);
 void register_vectors_tests(void);
 
 void setUp(void) {}
@@ -68,6 +69,7 @@ int main(void)
     register_ota_policy_tests();
     register_usb_serial_tests();
     register_syslog_fmt_tests();
+    register_e220_tests();
     register_vectors_tests();
     return UNITY_END();
 }

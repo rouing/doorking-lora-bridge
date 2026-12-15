@@ -31,6 +31,7 @@ idf_component_register(
         "src/ota_policy.c"
         "src/usb_serial.c"
         "src/syslog_fmt.c"
+        "src/e220.c"
     INCLUDE_DIRS "include"
 )
 

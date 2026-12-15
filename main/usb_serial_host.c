@@ -50,6 +50,7 @@ static cdc_acm_dev_hdl_t s_cdc_dev = NULL;
 static bool s_connected = false;
 static uint16_t s_active_vid = 0;
 static uint16_t s_active_pid = 0;
+static dks_usb_drv_t s_active_drv = DKS_USB_DRV_CDC_ACM;
 
 static const uint32_t s_baud_rate = DKS_FIXED_BAUD_RATE;
 static const uint8_t s_data_bits = CONFIG_DEFAULT_DATA_BITS;
@@ -260,6 +261,7 @@ static void usb_device_task(void *arg)
         s_connected = true;
         s_active_vid = matched->vid;
         s_active_pid = matched->pid;
+        s_active_drv = matched->drv;
         s_open_ms = esp_timer_get_time() / 1000LL;
         portEXIT_CRITICAL(&s_stats_lock);
 
@@ -422,6 +424,38 @@ void usb_serial_host_release(uint32_t token)
         }
     }
     portEXIT_CRITICAL(&s_stats_lock);
+}
+
+esp_err_t usb_serial_host_set_baud(uint32_t token, uint32_t baud)
+{
+    if (!s_dev_mutex || token == 0U || baud == 0U) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (xSemaphoreTake(s_dev_mutex, pdMS_TO_TICKS(1000)) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
+
+    portENTER_CRITICAL(&s_stats_lock);
+    bool valid = (s_owner == USB_SERIAL_OWNER_RCT && s_owner_token == token &&
+                  !s_release_pending && s_owner_epoch == s_conn_epoch && s_connected);
+    portEXIT_CRITICAL(&s_stats_lock);
+
+    esp_err_t err = ESP_ERR_INVALID_STATE;
+    if (valid && s_cdc_dev != NULL) {
+        if (s_active_drv == DKS_USB_DRV_CP210X) {
+            err = cp210x_configure(s_cdc_dev, baud, 8, 0, 0);
+        } else {
+            const cdc_acm_line_coding_t lc = {
+                .dwDTERate = baud,
+                .bCharFormat = 0,
+                .bParityType = 0,
+                .bDataBits = 8,
+            };
+            err = cdc_acm_host_line_coding_set(s_cdc_dev, &lc);
+        }
+    }
+    xSemaphoreGive(s_dev_mutex);
+    return err;
 }
 
 esp_err_t usb_serial_host_write(uint32_t token, const uint8_t *data, size_t len, uint32_t timeout_ms)

@@ -69,6 +69,7 @@ add_library(dks_core STATIC
     "${REPO_ROOT}/components/dks_core/src/ota_policy.c"
     "${REPO_ROOT}/components/dks_core/src/usb_serial.c"
     "${REPO_ROOT}/components/dks_core/src/syslog_fmt.c"
+    "${REPO_ROOT}/components/dks_core/src/e220.c"
 )
 target_include_directories(dks_core PUBLIC "${REPO_ROOT}/components/dks_core/include")
 target_link_libraries(dks_core PUBLIC cjson)
@@ -106,6 +107,7 @@ add_executable(dks_host_tests
     test_ota_policy.c
     test_usb_serial.c
     test_syslog_fmt.c
+    test_e220.c
     test_vectors.c
 )
 target_compile_definitions(dks_host_tests PRIVATE
