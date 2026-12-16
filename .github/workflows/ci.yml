@@ -35,10 +35,16 @@ jobs:
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
 
-  ci:
+  # One job per board variant, built in parallel.
+  build:
+    name: build (${{ matrix.variant }})
     needs: check
     if: needs.check.outputs.skip != 'true'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [p4-eth, p4-wifi6, p4-nano]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -49,12 +55,13 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/dks-idf-ccache
-          key: dks-idf-ccache-${{ hashFiles('tools/idf-image.txt', 'dependencies.lock.*', 'sdkconfig.defaults*') }}-${{ github.sha }}
+          key: dks-idf-ccache-${{ matrix.variant }}-${{ hashFiles('tools/idf-image.txt', 'dependencies.lock.*', 'sdkconfig.defaults*') }}-${{ github.sha }}
           restore-keys: |
-            dks-idf-ccache-${{ hashFiles('tools/idf-image.txt', 'dependencies.lock.*', 'sdkconfig.defaults*') }}-
-            dks-idf-ccache-
+            dks-idf-ccache-${{ matrix.variant }}-${{ hashFiles('tools/idf-image.txt', 'dependencies.lock.*', 'sdkconfig.defaults*') }}-
+            dks-idf-ccache-${{ matrix.variant }}-
 
       - name: Cache ESP32-C6 coprocessor binary
+        if: matrix.variant == 'p4-nano'
         uses: actions/cache@v4
         with:
           path: |
@@ -62,14 +69,55 @@ jobs:
             build/c6-cp/.c6_cp.stamp
           key: dks-c6-cp-${{ hashFiles('tools/idf-image.txt', 'dependencies.lock.p4-wifi6', 'tools/build-c6-cp.sh') }}
 
-      - name: Build all firmware variants (p4-eth, p4-wifi6, p4-nano)
-        run: ./tools/build.sh --all
+      - name: Build ${{ matrix.variant }}
+        run: ./tools/build.sh --variant ${{ matrix.variant }}
+
+      - name: Upload firmware binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.variant }}
+          path: build/${{ matrix.variant }}/dks-bridge-${{ matrix.variant }}.bin
+          if-no-files-found: error
+          retention-days: 7
+
+  host-tests:
+    name: host tests
+    needs: check
+    if: needs.check.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # The host tests need managed_components/espressif__cjson, which a configure step downloads.
+      - name: Fetch managed components (configure only)
+        run: |
+          IMAGE="$(tr -d '[:space:]' < tools/idf-image.txt)"
+          mkdir -p build/p4-eth
+          docker run --rm \
+            -u "$(id -u):$(id -g)" \
+            --tmpfs /opt/esp/root_managed_components:rw,mode=1777 \
+            -e HOME=/tmp \
+            -e DKS_VARIANT=p4-eth \
+            -v "$PWD:/project" \
+            -w /project \
+            "$IMAGE" \
+            idf.py -B build/p4-eth reconfigure
 
       - name: Run host unit tests
         run: ./tools/test-host.sh
 
       - name: Run host sanitizer self-tests
         run: ./tools/test-host.sh --selftest
+
+  sim-tests:
+    name: simulator tests
+    needs: check
+    if: needs.check.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
       - name: Setup Node.js 24
         uses: actions/setup-node@v4
@@ -83,6 +131,17 @@ jobs:
         run: |
           npm ci
           npm test
+
+  privacy:
+    name: privacy check
+    needs: check
+    if: needs.check.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Run privacy check
         env:
@@ -98,16 +157,6 @@ jobs:
           else
             echo "::notice::Skipping privacy-check.sh (DKS_PRIVACY_PATTERNS secret not configured)"
           fi
-
-      - name: Upload firmware binaries
-        uses: actions/upload-artifact@v4
-        with:
-          name: firmware-binaries
-          path: |
-            build/p4-eth/dks-bridge-p4-eth.bin
-            build/p4-wifi6/dks-bridge-p4-wifi6.bin
-            build/p4-nano/dks-bridge-p4-nano.bin
-          if-no-files-found: error
 
   clang-fuzz:
     needs: check
