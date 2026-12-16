@@ -577,7 +577,7 @@ static bool handle_config_set(int32_t id, bool *commit_restart_out)
             return false;
         }
         cJSON_AddBoolToObject(root, "applied", 1);
-        cJSON_AddBoolToObject(root, "restarted", 0);
+        cJSON_AddBoolToObject(root, "restarting", 0);
         cJSON_AddBoolToObject(root, "trial", 0);
         bool ok = dks_admin_serialize_trimmed(root, s_resp_buf, sizeof(s_resp_buf));
         cJSON_Delete(root);
