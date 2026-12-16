@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# A release is never cancelled mid-run; a second run for the same ref waits its turn.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   # One job per board variant, built in parallel. Each uploads only what tools/release.py reads.
   build:
