@@ -25,7 +25,13 @@ if(NOT EXISTS "${CJSON_DIR}/cJSON.c")
     message(FATAL_ERROR "cJSON source not found at ${CJSON_DIR}/cJSON.c; run tools/build.sh first")
 endif()
 
-set(DKS_SAN_FLAGS -O1 -fsanitize=address,undefined -fsanitize-address-use-after-scope -fsanitize=pointer-compare,pointer-subtract -fno-sanitize-recover=all -fno-omit-frame-pointer -g)
+if(CMAKE_C_COMPILER_ID MATCHES "Clang")
+    # LLVM LSR at -O1 synthesizes invalid pointer pairs under detect_invalid_pointer_pairs=2.
+    set(DKS_SAN_OPT -O0)
+else()
+    set(DKS_SAN_OPT -O1)
+endif()
+set(DKS_SAN_FLAGS ${DKS_SAN_OPT} -fsanitize=address,undefined -fsanitize-address-use-after-scope -fsanitize=pointer-compare,pointer-subtract -fno-sanitize-recover=all -fno-omit-frame-pointer -g)
 set(DKS_WARN_FLAGS -Wall -Wextra -Werror -Wpedantic -Wshadow -Wundef -Wstrict-prototypes)
 
 add_library(unity STATIC "${UNITY_DIR}/unity.c")
