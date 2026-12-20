@@ -142,8 +142,7 @@ dks_ota_err_t dks_ota_check_app_desc(
     }
 
     const char *proj = (const char *)(buf + DKS_OTA_PROJECT_NAME_OFFSET);
-    size_t proj_len = strnlen(proj, DKS_OTA_PROJECT_NAME_LEN);
-    if (proj_len == DKS_OTA_PROJECT_NAME_LEN) {
+    if (!memchr(proj, '\0', DKS_OTA_PROJECT_NAME_LEN)) {
         return DKS_OTA_ERR_VARIANT_MISMATCH;
     }
 
