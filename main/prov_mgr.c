@@ -64,6 +64,11 @@ static dks_prov_carrier_t to_core_carrier(prov_carrier_t carrier)
     }
 }
 
+static inline bool carrier_is_ble(prov_carrier_t c)
+{
+    return c == PROV_CARRIER_BLE || c == PROV_CARRIER_BLE_SEC2;
+}
+
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
 static void apply_bt_action_locked(const dks_bt_action_t *act, bool was_active)
 {
@@ -326,7 +331,7 @@ static const char *derive_server_stage(const ws_bridge_status_t *ws)
     return "connected";
 }
 
-esp_err_t prov_mgr_build_info_json(char *out, size_t out_size)
+esp_err_t prov_mgr_build_info_json(char *out, size_t out_size, bool include_claim_code)
 {
     if (!out || out_size < 64) {
         return ESP_ERR_INVALID_ARG;
@@ -377,7 +382,9 @@ esp_err_t prov_mgr_build_info_json(char *out, size_t out_size)
 #endif
 
     char claim_buf[10] = {0};
-    const char *claim_code = (!cfg.linked && ws_bridge_get_claim_code(claim_buf)) ? claim_buf : NULL;
+    const char *claim_code = (include_claim_code && !cfg.linked && ws_bridge_get_claim_code(claim_buf))
+                                 ? claim_buf
+                                 : NULL;
 
     const dks_info_params_t params = {
         .device_id = device_identity_get_id(),
@@ -630,7 +637,8 @@ esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json,
 
     if (strcmp(op, "info") == 0) {
         cJSON_Delete(root);
-        return prov_mgr_build_info_json(resp_buf, resp_size);
+        bool include_claim_code = !carrier_is_ble(carrier);
+        return prov_mgr_build_info_json(resp_buf, resp_size, include_claim_code);
     }
 
     if (strcmp(op, "logout") == 0) {
@@ -673,7 +681,10 @@ esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json,
         }
         char token[OTA_MGR_LOCAL_TOKEN_HEX_LEN + 1U];
         char err[24];
-        esp_err_t oerr = ota_mgr_local_begin(bv->valuestring, (size_t)sz->valuedouble,
+        ota_local_transport_t transport = carrier_is_ble(carrier)
+                                              ? OTA_LOCAL_TRANSPORT_BLE
+                                              : OTA_LOCAL_TRANSPORT_LAN;
+        esp_err_t oerr = ota_mgr_local_begin(transport, bv->valuestring, (size_t)sz->valuedouble,
                                              sh->valuestring, token, sizeof(token),
                                              err, sizeof(err));
         cJSON_Delete(root);
@@ -689,7 +700,10 @@ esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json,
     if (strcmp(op, "ota_finish") == 0) {
         cJSON_Delete(root);
         char err[24];
-        if (ota_mgr_local_finish(err, sizeof(err)) != ESP_OK) {
+        ota_local_transport_t transport = carrier_is_ble(carrier)
+                                              ? OTA_LOCAL_TRANSPORT_BLE
+                                              : OTA_LOCAL_TRANSPORT_LAN;
+        if (ota_mgr_local_finish(transport, err, sizeof(err)) != ESP_OK) {
             return write_error_json(err[0] ? err : "ota_failed", resp_buf, resp_size);
         }
         int n = snprintf(resp_buf, resp_size, "{\"ok\":true,\"restarting\":true}");
@@ -698,7 +712,10 @@ esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json,
 
     if (strcmp(op, "ota_abort") == 0) {
         cJSON_Delete(root);
-        ota_mgr_local_abort();
+        ota_local_transport_t transport = carrier_is_ble(carrier)
+                                              ? OTA_LOCAL_TRANSPORT_BLE
+                                              : OTA_LOCAL_TRANSPORT_LAN;
+        ota_mgr_local_abort(transport);
         int n = snprintf(resp_buf, resp_size, "{\"ok\":true}");
         return (n > 0 && (size_t)n < resp_size) ? ESP_OK : ESP_ERR_NO_MEM;
     }

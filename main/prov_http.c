@@ -12,6 +12,7 @@
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_task_wdt.h"
+#include "esp_timer.h"
 #include "eth_mgr.h"
 #include "ota_mgr.h"
 #include "prov_mgr.h"
@@ -183,7 +184,7 @@ static esp_err_t handle_get_info(httpd_req_t *req)
     }
 
     char resp_buf[PROV_HTTP_RESP_BUF_SIZE];
-    esp_err_t err = prov_mgr_build_info_json(resp_buf, sizeof(resp_buf));
+    esp_err_t err = prov_mgr_build_info_json(resp_buf, sizeof(resp_buf), true);
     if (err != ESP_OK) {
         return send_json_error(req, "500 Internal Server Error", "info_build_failed");
     }
@@ -508,11 +509,17 @@ static esp_err_t json_err_handler(httpd_req_t *req, httpd_err_code_t err)
     return ESP_FAIL;
 }
 
-#define PROV_HTTP_OTA_BUF_BYTES 4096U
+#define PROV_HTTP_OTA_BUF_BYTES     4096U
+#define PROV_HTTP_OTA_MAX_TIMEOUTS  12U /* 12 * 5 s = 60 s consecutive recv stall timeout */
+#define PROV_HTTP_OTA_MAX_DURATION_US (300LL * 1000LL * 1000LL) /* 300 s total upload deadline */
 
 /* Streaming LAN OTA. Auth: one-time upload token minted by the Security 2-gated ota_begin op. */
 static esp_err_t handle_post_ota(httpd_req_t *req)
 {
+    if (!validate_host_and_origin(req)) {
+        return ESP_OK;
+    }
+
     char tok[OTA_MGR_LOCAL_TOKEN_HEX_LEN + 1U] = {0};
     size_t tok_len = httpd_req_get_hdr_value_len(req, "X-DKS-OTA-Token");
     if (tok_len != OTA_MGR_LOCAL_TOKEN_HEX_LEN ||
@@ -525,30 +532,53 @@ static esp_err_t handle_post_ota(httpd_req_t *req)
 
     uint8_t *buf = (uint8_t *)malloc(PROV_HTTP_OTA_BUF_BYTES);
     if (!buf) {
-        ota_mgr_local_abort();
+        ota_mgr_local_abort(OTA_LOCAL_TRANSPORT_LAN);
         return send_json_error(req, "500 Internal Server Error", "internal_error");
     }
 
     const bool wdt = (esp_task_wdt_status(NULL) == ESP_OK);
+    const int64_t deadline_us = esp_timer_get_time() + PROV_HTTP_OTA_MAX_DURATION_US;
     char err[24] = {0};
     size_t offset = 0U;
     size_t remaining = req->content_len;
+    unsigned timeouts = 0U;
     while (remaining > 0U) {
+        if (wdt) {
+            (void)esp_task_wdt_reset();
+        }
+        if (esp_timer_get_time() >= deadline_us) {
+            free(buf);
+            ota_mgr_local_abort(OTA_LOCAL_TRANSPORT_LAN);
+            httpd_resp_set_hdr(req, "Connection", "close");
+            (void)send_json_error(req, "408 Request Timeout", "request_timeout");
+            return ESP_FAIL;
+        }
         size_t want = remaining > PROV_HTTP_OTA_BUF_BYTES ? PROV_HTTP_OTA_BUF_BYTES : remaining;
         int r = httpd_req_recv(req, (char *)buf, want);
         if (r == HTTPD_SOCK_ERR_TIMEOUT) {
+            if (++timeouts >= PROV_HTTP_OTA_MAX_TIMEOUTS) {
+                free(buf);
+                ota_mgr_local_abort(OTA_LOCAL_TRANSPORT_LAN);
+                httpd_resp_set_hdr(req, "Connection", "close");
+                (void)send_json_error(req, "408 Request Timeout", "request_timeout");
+                return ESP_FAIL;
+            }
             continue;
         }
         if (r <= 0) {
             free(buf);
-            ota_mgr_local_abort();
+            ota_mgr_local_abort(OTA_LOCAL_TRANSPORT_LAN);
             return ESP_FAIL; /* socket is dead; httpd closes it */
         }
+        timeouts = 0U;
         size_t expected = 0U;
-        if (ota_mgr_local_write(offset, buf, (size_t)r, &expected, err, sizeof(err)) != ESP_OK) {
+        if (ota_mgr_local_write(OTA_LOCAL_TRANSPORT_LAN, offset, buf, (size_t)r,
+                                &expected, err, sizeof(err)) != ESP_OK) {
             free(buf);
-            ota_mgr_local_abort();
-            return send_json_error(req, "400 Bad Request", err[0] ? err : "ota_failed");
+            ota_mgr_local_abort(OTA_LOCAL_TRANSPORT_LAN);
+            httpd_resp_set_hdr(req, "Connection", "close");
+            (void)send_json_error(req, "400 Bad Request", err[0] ? err : "ota_failed");
+            return ESP_FAIL;
         }
         offset += (size_t)r;
         remaining -= (size_t)r;
@@ -558,7 +588,7 @@ static esp_err_t handle_post_ota(httpd_req_t *req)
     }
     free(buf);
 
-    if (ota_mgr_local_finish(err, sizeof(err)) != ESP_OK) {
+    if (ota_mgr_local_finish(OTA_LOCAL_TRANSPORT_LAN, err, sizeof(err)) != ESP_OK) {
         return send_json_error(req, "400 Bad Request", err[0] ? err : "ota_failed");
     }
     httpd_resp_set_type(req, "application/json");

@@ -38,6 +38,7 @@ void sec2_mgr_on_ws_disconnect(void);
 void sec2_mgr_tick(uint64_t now_s);
 
 bool sec2_mgr_is_session_active(dks_sec2_transport_t transport);
+bool sec2_mgr_is_session_authenticated(dks_sec2_transport_t transport);
 uint32_t sec2_mgr_get_session_cookie(dks_sec2_transport_t transport);
 void sec2_mgr_close_transport_session(dks_sec2_transport_t transport);
 

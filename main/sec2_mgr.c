@@ -263,6 +263,17 @@ bool sec2_mgr_is_session_active(dks_sec2_transport_t transport)
     return (st == DKS_SEC2_STATE_HANDSHAKING || st == DKS_SEC2_STATE_AUTHENTICATED);
 }
 
+bool sec2_mgr_is_session_authenticated(dks_sec2_transport_t transport)
+{
+    if (!s_mutex || (unsigned)transport >= DKS_SEC2_TRANSPORT_COUNT) {
+        return false;
+    }
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    dks_sec2_session_state_t st = s_mgr.instances[transport].state;
+    xSemaphoreGive(s_mutex);
+    return (st == DKS_SEC2_STATE_AUTHENTICATED);
+}
+
 uint32_t sec2_mgr_get_session_cookie(dks_sec2_transport_t transport)
 {
     if (!s_mutex || (unsigned)transport >= DKS_SEC2_TRANSPORT_COUNT) {

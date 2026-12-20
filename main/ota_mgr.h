@@ -41,13 +41,20 @@ void ota_mgr_get_status(ota_status_t *out);
 dks_ota_err_t ota_mgr_abort(const char *release_id);
 
 /* Local streaming OTA (BLE GATT / LAN HTTP). Mutually exclusive with cloud OTA. */
+typedef enum {
+    OTA_LOCAL_TRANSPORT_LAN = 0,
+    OTA_LOCAL_TRANSPORT_BLE = 1,
+} ota_local_transport_t;
+
 #define OTA_MGR_LOCAL_TOKEN_HEX_LEN 32U
-esp_err_t ota_mgr_local_begin(const char *board_variant, size_t total_size, const char *sha256_hex,
+esp_err_t ota_mgr_local_begin(ota_local_transport_t transport,
+                              const char *board_variant, size_t total_size, const char *sha256_hex,
                               char *upload_token_out, size_t token_cap, char *err_out, size_t err_cap);
-esp_err_t ota_mgr_local_write(size_t offset, const uint8_t *data, size_t len,
+esp_err_t ota_mgr_local_write(ota_local_transport_t transport,
+                              size_t offset, const uint8_t *data, size_t len,
                               size_t *expected_offset_out, char *err_out, size_t err_cap);
-esp_err_t ota_mgr_local_finish(char *err_out, size_t err_cap);
-void ota_mgr_local_abort(void);
+esp_err_t ota_mgr_local_finish(ota_local_transport_t transport, char *err_out, size_t err_cap);
+void ota_mgr_local_abort(ota_local_transport_t transport);
 bool ota_mgr_local_verify_token(const char *token);
 bool ota_mgr_local_is_active(void);
 

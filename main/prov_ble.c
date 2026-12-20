@@ -255,7 +255,7 @@ static int gatt_info_access_cb(uint16_t conn_handle, uint16_t attr_handle,
     }
 
     if (!s_cached_info_valid) {
-        if (prov_mgr_build_info_json(s_cached_info, sizeof(s_cached_info)) != ESP_OK) {
+        if (prov_mgr_build_info_json(s_cached_info, sizeof(s_cached_info), false) != ESP_OK) {
             clear_cached_info();
             return BLE_ATT_ERR_UNLIKELY;
         }
@@ -458,6 +458,9 @@ static int gatt_ota_access_cb(uint16_t conn_handle, uint16_t attr_handle,
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) {
         return BLE_ATT_ERR_UNLIKELY;
     }
+    if (config_store_is_linked() && !sec2_mgr_is_session_authenticated(DKS_SEC2_TRANSPORT_BLE)) {
+        return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
+    }
     uint16_t om_len = OS_MBUF_PKTLEN(ctxt->om);
     if (om_len < 5U || om_len > BLE_OTA_PKT_MAX) {
         return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
@@ -472,7 +475,8 @@ static int gatt_ota_access_cb(uint16_t conn_handle, uint16_t attr_handle,
 
     char err[24];
     size_t expected = 0U;
-    esp_err_t rc = ota_mgr_local_write((size_t)offset, s_ota_pkt + 4, payload_len,
+    esp_err_t rc = ota_mgr_local_write(OTA_LOCAL_TRANSPORT_BLE, (size_t)offset,
+                                       s_ota_pkt + 4, payload_len,
                                        &expected, err, sizeof(err));
     char json[96];
     if (rc != ESP_OK) {
@@ -553,7 +557,7 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
         set_conn_handle(BLE_HS_CONN_HANDLE_NONE);
         s_conn_mtu = 23;
         if (ota_mgr_local_is_active()) {
-            ota_mgr_local_abort();
+            ota_mgr_local_abort(OTA_LOCAL_TRANSPORT_BLE);
         }
         atomic_store_explicit(&s_ota_notify_enabled, false, memory_order_release);
         atomic_store_explicit(&s_notify_enabled, false, memory_order_release);

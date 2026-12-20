@@ -25,7 +25,7 @@ void prov_mgr_trigger_identify(void);
 void prov_mgr_trigger_identify_s(uint32_t seconds);
 bool prov_mgr_is_identifying(void);
 
-esp_err_t prov_mgr_build_info_json(char *out, size_t out_size);
+esp_err_t prov_mgr_build_info_json(char *out, size_t out_size, bool include_claim_code);
 esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json,
                                char *resp_buf, size_t resp_size);
 
