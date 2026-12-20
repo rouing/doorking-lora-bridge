@@ -71,9 +71,36 @@ static void test_pc7_removed_and_unknown_fields(void)
     TEST_ASSERT_FALSE(dks_carrier_field_allowed((dks_prov_carrier_t)99, true, "serverUrl"));
 }
 
+static void test_prov_carrier_ble_and_claim_code_policy(void)
+{
+    /* BLE carriers classified as BLE */
+    TEST_ASSERT_TRUE(dks_prov_carrier_is_ble(DKS_CARRIER_BLE));
+    TEST_ASSERT_TRUE(dks_prov_carrier_is_ble(DKS_CARRIER_BLE_SEC2));
+
+    /* LAN and UART carriers classified as non-BLE */
+    TEST_ASSERT_FALSE(dks_prov_carrier_is_ble(DKS_CARRIER_LAN));
+    TEST_ASSERT_FALSE(dks_prov_carrier_is_ble(DKS_CARRIER_LAN_SEC2));
+    TEST_ASSERT_FALSE(dks_prov_carrier_is_ble(DKS_CARRIER_UART));
+
+    /* BLE NEVER includes claimCode (linked or unlinked) */
+    TEST_ASSERT_FALSE(dks_prov_include_claim_code(dks_prov_carrier_is_ble(DKS_CARRIER_BLE), false));
+    TEST_ASSERT_FALSE(dks_prov_include_claim_code(dks_prov_carrier_is_ble(DKS_CARRIER_BLE), true));
+    TEST_ASSERT_FALSE(dks_prov_include_claim_code(dks_prov_carrier_is_ble(DKS_CARRIER_BLE_SEC2), false));
+    TEST_ASSERT_FALSE(dks_prov_include_claim_code(dks_prov_carrier_is_ble(DKS_CARRIER_BLE_SEC2), true));
+
+    /* LAN / serial include claimCode ONLY when unlinked */
+    TEST_ASSERT_TRUE(dks_prov_include_claim_code(dks_prov_carrier_is_ble(DKS_CARRIER_LAN), false));
+    TEST_ASSERT_FALSE(dks_prov_include_claim_code(dks_prov_carrier_is_ble(DKS_CARRIER_LAN), true));
+    TEST_ASSERT_TRUE(dks_prov_include_claim_code(dks_prov_carrier_is_ble(DKS_CARRIER_LAN_SEC2), false));
+    TEST_ASSERT_FALSE(dks_prov_include_claim_code(dks_prov_carrier_is_ble(DKS_CARRIER_LAN_SEC2), true));
+    TEST_ASSERT_TRUE(dks_prov_include_claim_code(dks_prov_carrier_is_ble(DKS_CARRIER_UART), false));
+    TEST_ASSERT_FALSE(dks_prov_include_claim_code(dks_prov_carrier_is_ble(DKS_CARRIER_UART), true));
+}
+
 void register_carrier_fields_tests(void)
 {
     RUN_TEST(test_pc7_common_fields_all_carriers);
     RUN_TEST(test_pc7_wireless_fields);
     RUN_TEST(test_pc7_removed_and_unknown_fields);
+    RUN_TEST(test_prov_carrier_ble_and_claim_code_policy);
 }

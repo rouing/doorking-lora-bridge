@@ -9,6 +9,7 @@
 #include "bridge_proto.h"
 #include "config_store.h"
 #include "device_identity.h"
+#include "dks_ota_policy.h"
 #include "dks_sec2_session.h"
 #include "esp_log.h"
 #include "host/ble_att.h"
@@ -458,7 +459,8 @@ static int gatt_ota_access_cb(uint16_t conn_handle, uint16_t attr_handle,
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) {
         return BLE_ATT_ERR_UNLIKELY;
     }
-    if (config_store_is_linked() && !sec2_mgr_is_session_authenticated(DKS_SEC2_TRANSPORT_BLE)) {
+    if (!dks_ota_ble_write_allowed(config_store_is_linked(),
+                                   sec2_mgr_is_session_authenticated(DKS_SEC2_TRANSPORT_BLE))) {
         return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
     }
     uint16_t om_len = OS_MBUF_PKTLEN(ctxt->om);

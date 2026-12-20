@@ -32,6 +32,14 @@ const char *dks_ota_err_code(dks_ota_err_t err)
         return "session_open";
     case DKS_OTA_ERR_BUSY:
         return "busy";
+    case DKS_OTA_ERR_INVALID_SIZE:
+        return "invalid_size";
+    case DKS_OTA_ERR_TRANSPORT_MISMATCH:
+        return "transport_mismatch";
+    case DKS_OTA_ERR_OFFSET_MISMATCH:
+        return "offset_mismatch";
+    case DKS_OTA_ERR_INCOMPLETE:
+        return "incomplete";
     case DKS_OTA_OK:
     case DKS_OTA_ERR_NEED_MORE:
     default:
@@ -198,6 +206,79 @@ dks_ota_err_t dks_ota_check_start_guards(const dks_ota_guard_state_t *st)
     }
     if (st->rct_active || st->stick_update_active) {
         return DKS_OTA_ERR_BUSY;
+    }
+    return DKS_OTA_OK;
+}
+
+dks_ota_local_transport_t dks_ota_local_transport_for_carrier(bool carrier_is_ble)
+{
+    return carrier_is_ble ? DKS_OTA_LOCAL_TRANSPORT_BLE : DKS_OTA_LOCAL_TRANSPORT_LAN;
+}
+
+bool dks_ota_ble_write_allowed(bool linked, bool sec2_authenticated)
+{
+    return !linked || sec2_authenticated;
+}
+
+dks_ota_err_t dks_ota_can_start_local(
+    bool cloud_active,
+    bool local_active,
+    bool rollback_pending,
+    size_t total_size,
+    size_t part_size)
+{
+    if (rollback_pending) {
+        return DKS_OTA_ERR_ROLLBACK_PENDING;
+    }
+    if (cloud_active || local_active) {
+        return DKS_OTA_ERR_IN_PROGRESS;
+    }
+    if (total_size < DKS_OTA_APP_DESC_MIN_LEN || total_size > part_size) {
+        return DKS_OTA_ERR_INVALID_SIZE;
+    }
+    return DKS_OTA_OK;
+}
+
+dks_ota_err_t dks_ota_check_local_write(
+    bool active,
+    dks_ota_local_transport_t active_transport,
+    dks_ota_local_transport_t caller_transport,
+    size_t offset,
+    size_t written,
+    size_t chunk_len,
+    size_t total)
+{
+    if (!active) {
+        return DKS_OTA_ERR_NOT_ACTIVE;
+    }
+    if (active_transport != caller_transport) {
+        return DKS_OTA_ERR_TRANSPORT_MISMATCH;
+    }
+    if (offset != written) {
+        return DKS_OTA_ERR_OFFSET_MISMATCH;
+    }
+    if (chunk_len == 0U || written > total || chunk_len > total - written) {
+        return DKS_OTA_ERR_INVALID_SIZE;
+    }
+    return DKS_OTA_OK;
+}
+
+dks_ota_err_t dks_ota_check_local_finish(
+    bool active,
+    dks_ota_local_transport_t active_transport,
+    dks_ota_local_transport_t caller_transport,
+    bool ota_begun,
+    size_t written,
+    size_t total)
+{
+    if (!active) {
+        return DKS_OTA_ERR_NOT_ACTIVE;
+    }
+    if (active_transport != caller_transport) {
+        return DKS_OTA_ERR_TRANSPORT_MISMATCH;
+    }
+    if (!ota_begun || written != total) {
+        return DKS_OTA_ERR_INCOMPLETE;
     }
     return DKS_OTA_OK;
 }

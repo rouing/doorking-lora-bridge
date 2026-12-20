@@ -42,8 +42,8 @@ dks_ota_err_t ota_mgr_abort(const char *release_id);
 
 /* Local streaming OTA (BLE GATT / LAN HTTP). Mutually exclusive with cloud OTA. */
 typedef enum {
-    OTA_LOCAL_TRANSPORT_LAN = 0,
-    OTA_LOCAL_TRANSPORT_BLE = 1,
+    OTA_LOCAL_TRANSPORT_LAN = DKS_OTA_LOCAL_TRANSPORT_LAN,
+    OTA_LOCAL_TRANSPORT_BLE = DKS_OTA_LOCAL_TRANSPORT_BLE,
 } ota_local_transport_t;
 
 #define OTA_MGR_LOCAL_TOKEN_HEX_LEN 32U

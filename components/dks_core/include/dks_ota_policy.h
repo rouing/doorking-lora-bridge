@@ -44,7 +44,16 @@ typedef enum {
     DKS_OTA_ERR_SESSION_OPEN,
     DKS_OTA_ERR_BUSY,
     DKS_OTA_ERR_NEED_MORE,
+    DKS_OTA_ERR_INVALID_SIZE,
+    DKS_OTA_ERR_TRANSPORT_MISMATCH,
+    DKS_OTA_ERR_OFFSET_MISMATCH,
+    DKS_OTA_ERR_INCOMPLETE,
 } dks_ota_err_t;
+
+typedef enum {
+    DKS_OTA_LOCAL_TRANSPORT_LAN = 0,
+    DKS_OTA_LOCAL_TRANSPORT_BLE = 1,
+} dks_ota_local_transport_t;
 
 typedef struct {
     bool session_active;
@@ -110,6 +119,39 @@ dks_ota_err_t dks_ota_map_http_status(int http_status);
 
 /* Check active session / RCT / stick update / ota_in_progress / rollback_pending guards. */
 dks_ota_err_t dks_ota_check_start_guards(const dks_ota_guard_state_t *st);
+
+/* Map carrier BLE flag to local OTA transport. */
+dks_ota_local_transport_t dks_ota_local_transport_for_carrier(bool carrier_is_ble);
+
+/* True iff a BLE OTA characteristic write is authorized. */
+bool dks_ota_ble_write_allowed(bool linked, bool sec2_authenticated);
+
+/* Check local streaming OTA begin guards (mutual exclusion, rollback, image size). */
+dks_ota_err_t dks_ota_can_start_local(
+    bool cloud_active,
+    bool local_active,
+    bool rollback_pending,
+    size_t total_size,
+    size_t part_size);
+
+/* Check local streaming OTA write guards (active, transport ownership, offset, overflow). */
+dks_ota_err_t dks_ota_check_local_write(
+    bool active,
+    dks_ota_local_transport_t active_transport,
+    dks_ota_local_transport_t caller_transport,
+    size_t offset,
+    size_t written,
+    size_t chunk_len,
+    size_t total);
+
+/* Check local streaming OTA finish guards (active, transport ownership, completion). */
+dks_ota_err_t dks_ota_check_local_finish(
+    bool active,
+    dks_ota_local_transport_t active_transport,
+    dks_ota_local_transport_t caller_transport,
+    bool ota_begun,
+    size_t written,
+    size_t total);
 
 /* Progress calculation & throttling (DC-25: >=10 pct pts or >=2000ms, plus final 100%). */
 void dks_ota_progress_init(dks_ota_progress_throttle_t *t);

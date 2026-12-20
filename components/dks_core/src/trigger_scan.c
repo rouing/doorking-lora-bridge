@@ -23,7 +23,10 @@ bool dks_trigger_feed(dks_trigger_scan_t *state, const uint8_t *data, size_t len
         if (state->len < 5U) {
             state->win[state->len++] = data[i];
         } else {
-            memmove(state->win, state->win + 1, 4);
+            state->win[0] = state->win[1];
+            state->win[1] = state->win[2];
+            state->win[2] = state->win[3];
+            state->win[3] = state->win[4];
             state->win[4] = data[i];
         }
         if (state->len == 5U && memcmp(state->win, k_at_seq, 5) == 0) {

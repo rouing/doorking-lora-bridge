@@ -609,10 +609,6 @@ esp_err_t ota_mgr_local_begin(ota_local_transport_t transport,
         return ESP_ERR_INVALID_ARG;
     }
     const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
-    if (!part || total_size < DKS_OTA_APP_DESC_MIN_LEN || total_size > part->size) {
-        local_set_err(err_out, err_cap, "invalid_size");
-        return ESP_ERR_INVALID_ARG;
-    }
     uint8_t sha[32];
     if (!sha256_hex || !hex_to_bytes32(sha256_hex, sha)) {
         local_set_err(err_out, err_cap, "invalid_sha256");
@@ -620,15 +616,13 @@ esp_err_t ota_mgr_local_begin(ota_local_transport_t transport,
     }
 
     xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
-    if (partition_is_pending_verify()) {
+    dks_ota_err_t can_err = dks_ota_can_start_local(
+        s_active, s_local.active, partition_is_pending_verify(), total_size, part ? part->size : 0U);
+    if (can_err != DKS_OTA_OK) {
         xSemaphoreGive(s_ota_mutex);
-        local_set_err(err_out, err_cap, dks_ota_err_code(DKS_OTA_ERR_ROLLBACK_PENDING));
-        return ESP_ERR_INVALID_STATE;
-    }
-    if (s_active || s_local.active) {
-        xSemaphoreGive(s_ota_mutex);
-        local_set_err(err_out, err_cap, "ota_busy");
-        return ESP_ERR_INVALID_STATE;
+        const char *msg = (can_err == DKS_OTA_ERR_IN_PROGRESS) ? "ota_busy" : dks_ota_err_code(can_err);
+        local_set_err(err_out, err_cap, msg);
+        return (can_err == DKS_OTA_ERR_INVALID_SIZE) ? ESP_ERR_INVALID_ARG : ESP_ERR_INVALID_STATE;
     }
     uint8_t rnd[OTA_MGR_LOCAL_TOKEN_HEX_LEN / 2U];
     esp_fill_random(rnd, sizeof(rnd));
@@ -671,28 +665,26 @@ esp_err_t ota_mgr_local_write(ota_local_transport_t transport,
         return ESP_ERR_INVALID_STATE;
     }
     xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
-    if (!s_local.active) {
-        xSemaphoreGive(s_ota_mutex);
-        local_set_err(err_out, err_cap, "not_active");
-        return ESP_ERR_INVALID_STATE;
-    }
-    if (s_local.transport != transport) {
-        xSemaphoreGive(s_ota_mutex);
-        local_set_err(err_out, err_cap, "transport_mismatch");
-        return ESP_ERR_INVALID_STATE;
-    }
-    if (expected_offset_out) {
+    if (s_local.active && s_local.transport == transport && expected_offset_out) {
         *expected_offset_out = s_local.written;
     }
-    if (offset != s_local.written) {
+    dks_ota_err_t werr = dks_ota_check_local_write(
+        s_local.active,
+        (dks_ota_local_transport_t)s_local.transport,
+        (dks_ota_local_transport_t)transport,
+        offset,
+        s_local.written,
+        len,
+        s_local.total);
+    if (werr != DKS_OTA_OK || !data) {
+        if (werr == DKS_OTA_OK) {
+            werr = DKS_OTA_ERR_INVALID_SIZE;
+        }
         xSemaphoreGive(s_ota_mutex);
-        local_set_err(err_out, err_cap, "offset_mismatch");
-        return ESP_ERR_INVALID_ARG;
-    }
-    if (!data || len == 0U || len > s_local.total - s_local.written) {
-        xSemaphoreGive(s_ota_mutex);
-        local_set_err(err_out, err_cap, "invalid_size");
-        return ESP_ERR_INVALID_ARG;
+        local_set_err(err_out, err_cap, dks_ota_err_code(werr));
+        return (werr == DKS_OTA_ERR_NOT_ACTIVE || werr == DKS_OTA_ERR_TRANSPORT_MISMATCH)
+                   ? ESP_ERR_INVALID_STATE
+                   : ESP_ERR_INVALID_ARG;
     }
     bool wdt = (esp_task_wdt_status(NULL) == ESP_OK);
     esp_err_t rc = ESP_OK;
@@ -812,21 +804,22 @@ esp_err_t ota_mgr_local_finish(ota_local_transport_t transport, char *err_out, s
         return ESP_ERR_INVALID_STATE;
     }
     xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
-    if (!s_local.active) {
+    dks_ota_err_t ferr = dks_ota_check_local_finish(
+        s_local.active,
+        (dks_ota_local_transport_t)s_local.transport,
+        (dks_ota_local_transport_t)transport,
+        s_local.ota_begun && s_local.hdr_len >= DKS_OTA_APP_DESC_MIN_LEN,
+        s_local.written,
+        s_local.total);
+    if (ferr == DKS_OTA_ERR_NOT_ACTIVE || ferr == DKS_OTA_ERR_TRANSPORT_MISMATCH) {
         xSemaphoreGive(s_ota_mutex);
-        local_set_err(err_out, err_cap, "not_active");
-        return ESP_ERR_INVALID_STATE;
-    }
-    if (s_local.transport != transport) {
-        xSemaphoreGive(s_ota_mutex);
-        local_set_err(err_out, err_cap, "transport_mismatch");
+        local_set_err(err_out, err_cap, dks_ota_err_code(ferr));
         return ESP_ERR_INVALID_STATE;
     }
     const char *emsg = NULL;
     snprintf(s_state, sizeof(s_state), "verifying");
-    if (!s_local.ota_begun || s_local.hdr_len < DKS_OTA_APP_DESC_MIN_LEN ||
-        s_local.written != s_local.total) {
-        emsg = "incomplete";
+    if (ferr != DKS_OTA_OK) {
+        emsg = dks_ota_err_code(ferr);
         goto fail;
     }
     uint8_t actual[32];

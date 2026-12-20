@@ -29,6 +29,18 @@ bool dks_carrier_field_allowed(dks_prov_carrier_t carrier,
                                bool wireless_enabled,
                                const char *field_name);
 
+/**
+ * True iff a provisioning carrier is transported over BLE.
+ */
+bool dks_prov_carrier_is_ble(dks_prov_carrier_t carrier);
+
+/**
+ * Return true iff an info response may include `claimCode`.
+ * BLE carriers never include claimCode (linked or unlinked); LAN/UART carriers
+ * include it only while unlinked.
+ */
+bool dks_prov_include_claim_code(bool carrier_is_ble, bool linked);
+
 #ifdef __cplusplus
 }
 #endif

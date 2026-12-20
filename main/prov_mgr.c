@@ -10,11 +10,13 @@
 #include "device_identity.h"
 #include "dks_carrier_fields.h"
 #include "dks_info_json.h"
+#include "dks_ota_policy.h"
 #include "dks_proto_msg.h"
 #include "dks_url_host.h"
 #include "esp_app_desc.h"
 #include "esp_chip_info.h"
 #include "esp_log.h"
+#include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "eth_mgr.h"
 #include "freertos/FreeRTOS.h"
@@ -66,7 +68,7 @@ static dks_prov_carrier_t to_core_carrier(prov_carrier_t carrier)
 
 static inline bool carrier_is_ble(prov_carrier_t c)
 {
-    return c == PROV_CARRIER_BLE || c == PROV_CARRIER_BLE_SEC2;
+    return dks_prov_carrier_is_ble(to_core_carrier(c));
 }
 
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
@@ -92,29 +94,64 @@ static void apply_bt_action_locked(const dks_bt_action_t *act, bool was_active)
     }
 }
 
-/* Bounded (5 s) take of s_bt_apply_mutex: warns when contended, then keeps waiting so the
- * state transition is never dropped. */
-static void take_bt_apply_bounded(void)
+#define BT_APPLY_SLICE_MS     1000U
+#define BT_APPLY_MAX_SLICES   15U
+
+/* Bounded (15 s) take of s_bt_apply_mutex in 1 s slices, feeding the TWDT on each wait slice
+ * so a stalled NimBLE/SDIO call cannot trigger a watchdog panic. */
+static bool take_bt_apply_bounded(void)
 {
-    while (xSemaphoreTake(s_bt_apply_mutex, pdMS_TO_TICKS(5000)) != pdTRUE) {
-        ESP_LOGW(TAG, "s_bt_apply_mutex contended >5 s; retrying");
+    if (!s_bt_apply_mutex) {
+        return false;
     }
+    for (uint32_t i = 0; i < BT_APPLY_MAX_SLICES; i++) {
+        if (xSemaphoreTake(s_bt_apply_mutex, pdMS_TO_TICKS(BT_APPLY_SLICE_MS)) == pdTRUE) {
+            return true;
+        }
+        if (esp_task_wdt_status(NULL) == ESP_OK) {
+            (void)esp_task_wdt_reset();
+        }
+        if (i == 4U || i == 9U) {
+            ESP_LOGW(TAG, "s_bt_apply_mutex contended >%u s; retrying", (unsigned)(i + 1U));
+        }
+    }
+    ESP_LOGE(TAG, "s_bt_apply_mutex timed out after %u s", (unsigned)BT_APPLY_MAX_SLICES);
+    return false;
+}
+
+/* Reconcile actual hardware BLE state (s_ble_active) with desired policy (s_bt_policy.ble_active).
+ * Caller must hold s_bt_apply_mutex and must NOT hold s_mutex. */
+static void reconcile_bt_locked(void)
+{
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    bool desired = s_bt_policy.ble_active;
+    bool actual = s_ble_active;
+    xSemaphoreGive(s_mutex);
+
+    if (desired == actual) {
+        return;
+    }
+    dks_bt_action_t act = {
+        .adv_enabled = desired,
+        .should_start_adv = desired && !actual,
+        .should_stop_adv = !desired && actual,
+    };
+    apply_bt_action_locked(&act, actual);
 }
 
 void prov_mgr_bt_tick(uint64_t now_s)
 {
-    if (!s_mutex) {
+    if (!s_mutex || !s_bt_apply_mutex) {
         return;
     }
     bool sess_active = sec2_mgr_is_session_active(DKS_SEC2_TRANSPORT_BLE);
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    (void)dks_bt_policy_tick(&s_bt_policy, sess_active, now_s);
+    xSemaphoreGive(s_mutex);
     if (xSemaphoreTake(s_bt_apply_mutex, pdMS_TO_TICKS(500)) != pdTRUE) {
         return; /* retry next tick; never block the TWDT-subscribed supervisor */
     }
-    xSemaphoreTake(s_mutex, portMAX_DELAY);
-    dks_bt_action_t act = dks_bt_policy_tick(&s_bt_policy, sess_active, now_s);
-    bool was_active = s_ble_active;
-    xSemaphoreGive(s_mutex);
-    apply_bt_action_locked(&act, was_active);
+    reconcile_bt_locked();
     xSemaphoreGive(s_bt_apply_mutex);
 }
 
@@ -125,12 +162,13 @@ void prov_mgr_on_ws_welcome(void)
     }
     uint64_t now_s = (uint64_t)(esp_timer_get_time() / 1000000ULL);
     bool sess_active = sec2_mgr_is_session_active(DKS_SEC2_TRANSPORT_BLE);
-    take_bt_apply_bounded();
     xSemaphoreTake(s_mutex, portMAX_DELAY);
-    dks_bt_action_t act = dks_bt_policy_set_ws_connected(&s_bt_policy, true, sess_active, now_s);
-    bool was_active = s_ble_active;
+    (void)dks_bt_policy_set_ws_connected(&s_bt_policy, true, sess_active, now_s);
     xSemaphoreGive(s_mutex);
-    apply_bt_action_locked(&act, was_active);
+    if (!take_bt_apply_bounded()) {
+        return;
+    }
+    reconcile_bt_locked();
     xSemaphoreGive(s_bt_apply_mutex);
 }
 
@@ -141,12 +179,13 @@ void prov_mgr_on_ws_disconnect(void)
     }
     uint64_t now_s = (uint64_t)(esp_timer_get_time() / 1000000ULL);
     bool sess_active = sec2_mgr_is_session_active(DKS_SEC2_TRANSPORT_BLE);
-    take_bt_apply_bounded();
     xSemaphoreTake(s_mutex, portMAX_DELAY);
-    dks_bt_action_t act = dks_bt_policy_set_ws_connected(&s_bt_policy, false, sess_active, now_s);
-    bool was_active = s_ble_active;
+    (void)dks_bt_policy_set_ws_connected(&s_bt_policy, false, sess_active, now_s);
     xSemaphoreGive(s_mutex);
-    apply_bt_action_locked(&act, was_active);
+    if (!take_bt_apply_bounded()) {
+        return;
+    }
+    reconcile_bt_locked();
     xSemaphoreGive(s_bt_apply_mutex);
 }
 
@@ -157,12 +196,13 @@ void prov_mgr_on_linked_changed(bool linked)
     }
     uint64_t now_s = (uint64_t)(esp_timer_get_time() / 1000000ULL);
     bool sess_active = sec2_mgr_is_session_active(DKS_SEC2_TRANSPORT_BLE);
-    take_bt_apply_bounded();
     xSemaphoreTake(s_mutex, portMAX_DELAY);
-    dks_bt_action_t act = dks_bt_policy_set_linked(&s_bt_policy, linked, sess_active, now_s);
-    bool was_active = s_ble_active;
+    (void)dks_bt_policy_set_linked(&s_bt_policy, linked, sess_active, now_s);
     xSemaphoreGive(s_mutex);
-    apply_bt_action_locked(&act, was_active);
+    if (!take_bt_apply_bounded()) {
+        return;
+    }
+    reconcile_bt_locked();
     xSemaphoreGive(s_bt_apply_mutex);
 }
 
@@ -173,12 +213,13 @@ dks_bt_manual_result_t prov_mgr_ble_manual_start(void)
     }
     uint64_t now_s = (uint64_t)(esp_timer_get_time() / 1000000ULL);
     dks_bt_action_t act = {0};
-    xSemaphoreTake(s_bt_apply_mutex, portMAX_DELAY);
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     dks_bt_manual_result_t res = dks_bt_policy_manual_start(&s_bt_policy, now_s, &act);
-    bool was_active = s_ble_active;
     xSemaphoreGive(s_mutex);
-    apply_bt_action_locked(&act, was_active);
+    if (!take_bt_apply_bounded()) {
+        return res;
+    }
+    reconcile_bt_locked();
     xSemaphoreGive(s_bt_apply_mutex);
     return res;
 }
@@ -188,16 +229,14 @@ bool prov_mgr_ble_set_enabled(bool enabled)
     if (!s_mutex || !s_bt_apply_mutex) {
         return false;
     }
-    xSemaphoreTake(s_bt_apply_mutex, portMAX_DELAY);
     xSemaphoreTake(s_mutex, portMAX_DELAY);
-    bool was_active = s_ble_active;
+    s_bt_policy.ble_active = enabled;
     xSemaphoreGive(s_mutex);
-    dks_bt_action_t act = {0};
-    act.should_start_adv = enabled;
-    act.should_stop_adv = !enabled;
-    apply_bt_action_locked(&act, was_active);
+    if (!take_bt_apply_bounded()) {
+        return prov_mgr_is_ble_active();
+    }
+    reconcile_bt_locked();
     xSemaphoreTake(s_mutex, portMAX_DELAY);
-    s_bt_policy.ble_active = s_ble_active;
     bool now_active = s_ble_active;
     xSemaphoreGive(s_mutex);
     xSemaphoreGive(s_bt_apply_mutex);
@@ -382,7 +421,8 @@ esp_err_t prov_mgr_build_info_json(char *out, size_t out_size, bool include_clai
 #endif
 
     char claim_buf[10] = {0};
-    const char *claim_code = (include_claim_code && !cfg.linked && ws_bridge_get_claim_code(claim_buf))
+    const char *claim_code = (dks_prov_include_claim_code(!include_claim_code, cfg.linked) &&
+                              ws_bridge_get_claim_code(claim_buf))
                                  ? claim_buf
                                  : NULL;
 
@@ -637,7 +677,7 @@ esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json,
 
     if (strcmp(op, "info") == 0) {
         cJSON_Delete(root);
-        bool include_claim_code = !carrier_is_ble(carrier);
+        bool include_claim_code = dks_prov_include_claim_code(carrier_is_ble(carrier), config_store_is_linked());
         return prov_mgr_build_info_json(resp_buf, resp_size, include_claim_code);
     }
 
@@ -681,9 +721,8 @@ esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json,
         }
         char token[OTA_MGR_LOCAL_TOKEN_HEX_LEN + 1U];
         char err[24];
-        ota_local_transport_t transport = carrier_is_ble(carrier)
-                                              ? OTA_LOCAL_TRANSPORT_BLE
-                                              : OTA_LOCAL_TRANSPORT_LAN;
+        ota_local_transport_t transport =
+            (ota_local_transport_t)dks_ota_local_transport_for_carrier(carrier_is_ble(carrier));
         esp_err_t oerr = ota_mgr_local_begin(transport, bv->valuestring, (size_t)sz->valuedouble,
                                              sh->valuestring, token, sizeof(token),
                                              err, sizeof(err));
@@ -700,9 +739,8 @@ esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json,
     if (strcmp(op, "ota_finish") == 0) {
         cJSON_Delete(root);
         char err[24];
-        ota_local_transport_t transport = carrier_is_ble(carrier)
-                                              ? OTA_LOCAL_TRANSPORT_BLE
-                                              : OTA_LOCAL_TRANSPORT_LAN;
+        ota_local_transport_t transport =
+            (ota_local_transport_t)dks_ota_local_transport_for_carrier(carrier_is_ble(carrier));
         if (ota_mgr_local_finish(transport, err, sizeof(err)) != ESP_OK) {
             return write_error_json(err[0] ? err : "ota_failed", resp_buf, resp_size);
         }
@@ -712,9 +750,8 @@ esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json,
 
     if (strcmp(op, "ota_abort") == 0) {
         cJSON_Delete(root);
-        ota_local_transport_t transport = carrier_is_ble(carrier)
-                                              ? OTA_LOCAL_TRANSPORT_BLE
-                                              : OTA_LOCAL_TRANSPORT_LAN;
+        ota_local_transport_t transport =
+            (ota_local_transport_t)dks_ota_local_transport_for_carrier(carrier_is_ble(carrier));
         ota_mgr_local_abort(transport);
         int n = snprintf(resp_buf, resp_size, "{\"ok\":true}");
         return (n > 0 && (size_t)n < resp_size) ? ESP_OK : ESP_ERR_NO_MEM;

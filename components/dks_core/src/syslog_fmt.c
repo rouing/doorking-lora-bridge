@@ -119,7 +119,7 @@ uint8_t dks_syslog_severity_from_esp_line(const char *line)
     if (line[i] == '\x1b' && line[i + 1U] == '[') {
         i += 2U;
         size_t limit = i + 16U;
-        while (line[i] != '\0' && i < limit && line[i] != 'm') {
+        while (i < limit && line[i] != '\0' && line[i] != 'm') {
             i++;
         }
         if (line[i] == 'm') {

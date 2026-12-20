@@ -49,3 +49,13 @@ bool dks_carrier_field_allowed(dks_prov_carrier_t carrier,
         return false;
     }
 }
+
+bool dks_prov_carrier_is_ble(dks_prov_carrier_t carrier)
+{
+    return carrier == DKS_CARRIER_BLE || carrier == DKS_CARRIER_BLE_SEC2;
+}
+
+bool dks_prov_include_claim_code(bool carrier_is_ble, bool linked)
+{
+    return !carrier_is_ble && !linked;
+}

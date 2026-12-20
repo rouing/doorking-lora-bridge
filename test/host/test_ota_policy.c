@@ -1,5 +1,6 @@
 #include "dks_ota_policy.h"
 
+#include <stdint.h>
 #include <string.h>
 #include "cJSON.h"
 #include "unity.h"
@@ -235,6 +236,106 @@ static void test_ota_pq_sig_validation(void)
     cJSON_Delete(not_obj);
 }
 
+static void test_ota_local_transport_and_ble_auth(void)
+{
+    TEST_ASSERT_EQUAL(DKS_OTA_LOCAL_TRANSPORT_BLE, dks_ota_local_transport_for_carrier(true));
+    TEST_ASSERT_EQUAL(DKS_OTA_LOCAL_TRANSPORT_LAN, dks_ota_local_transport_for_carrier(false));
+
+    /* Unlinked BLE OTA write allowed regardless of Sec2 state */
+    TEST_ASSERT_TRUE(dks_ota_ble_write_allowed(false, false));
+    TEST_ASSERT_TRUE(dks_ota_ble_write_allowed(false, true));
+
+    /* Linked BLE OTA write rejected unless Sec2 is authenticated */
+    TEST_ASSERT_FALSE(dks_ota_ble_write_allowed(true, false));
+    TEST_ASSERT_TRUE(dks_ota_ble_write_allowed(true, true));
+}
+
+static void test_ota_local_begin_guards(void)
+{
+    const size_t part = DKS_OTA_MAX_PARTITION_SIZE;
+
+    /* Valid begin */
+    TEST_ASSERT_EQUAL(DKS_OTA_OK, dks_ota_can_start_local(false, false, false, DKS_OTA_APP_DESC_MIN_LEN, part));
+    TEST_ASSERT_EQUAL(DKS_OTA_OK, dks_ota_can_start_local(false, false, false, part, part));
+
+    /* Mutual exclusion: cloud active blocks local, local active blocks second local */
+    TEST_ASSERT_EQUAL(DKS_OTA_ERR_IN_PROGRESS, dks_ota_can_start_local(true, false, false, 1024U, part));
+    TEST_ASSERT_EQUAL(DKS_OTA_ERR_IN_PROGRESS, dks_ota_can_start_local(false, true, false, 1024U, part));
+    TEST_ASSERT_EQUAL(DKS_OTA_ERR_IN_PROGRESS, dks_ota_can_start_local(true, true, false, 1024U, part));
+
+    /* Rollback pending blocks local begin */
+    TEST_ASSERT_EQUAL(DKS_OTA_ERR_ROLLBACK_PENDING, dks_ota_can_start_local(false, false, true, 1024U, part));
+
+    /* Size bounds: < 288, > part_size, or missing partition (0) */
+    TEST_ASSERT_EQUAL(DKS_OTA_ERR_INVALID_SIZE, dks_ota_can_start_local(false, false, false, 0U, part));
+    TEST_ASSERT_EQUAL(DKS_OTA_ERR_INVALID_SIZE, dks_ota_can_start_local(false, false, false, DKS_OTA_APP_DESC_MIN_LEN - 1U, part));
+    TEST_ASSERT_EQUAL(DKS_OTA_ERR_INVALID_SIZE, dks_ota_can_start_local(false, false, false, part + 1U, part));
+    TEST_ASSERT_EQUAL(DKS_OTA_ERR_INVALID_SIZE, dks_ota_can_start_local(false, false, false, 1024U, 0U));
+    TEST_ASSERT_EQUAL_STRING("invalid_size", dks_ota_err_code(DKS_OTA_ERR_INVALID_SIZE));
+}
+
+static void test_ota_local_write_and_finish_guards(void)
+{
+    /* Inactive session */
+    TEST_ASSERT_EQUAL(DKS_OTA_ERR_NOT_ACTIVE,
+                      dks_ota_check_local_write(false, DKS_OTA_LOCAL_TRANSPORT_BLE,
+                                                DKS_OTA_LOCAL_TRANSPORT_BLE, 0U, 0U, 16U, 1024U));
+    TEST_ASSERT_EQUAL(DKS_OTA_ERR_NOT_ACTIVE,
+                      dks_ota_check_local_finish(false, DKS_OTA_LOCAL_TRANSPORT_BLE,
+                                                 DKS_OTA_LOCAL_TRANSPORT_BLE, true, 1024U, 1024U));
+
+    /* Transport ownership mismatch */
+    TEST_ASSERT_EQUAL(DKS_OTA_ERR_TRANSPORT_MISMATCH,
+                      dks_ota_check_local_write(true, DKS_OTA_LOCAL_TRANSPORT_BLE,
+                                                DKS_OTA_LOCAL_TRANSPORT_LAN, 0U, 0U, 16U, 1024U));
+    TEST_ASSERT_EQUAL(DKS_OTA_ERR_TRANSPORT_MISMATCH,
+                      dks_ota_check_local_write(true, DKS_OTA_LOCAL_TRANSPORT_LAN,
+                                                DKS_OTA_LOCAL_TRANSPORT_BLE, 0U, 0U, 16U, 1024U));
+    TEST_ASSERT_EQUAL(DKS_OTA_ERR_TRANSPORT_MISMATCH,
+                      dks_ota_check_local_finish(true, DKS_OTA_LOCAL_TRANSPORT_BLE,
+                                                 DKS_OTA_LOCAL_TRANSPORT_LAN, true, 1024U, 1024U));
+    TEST_ASSERT_EQUAL_STRING("transport_mismatch", dks_ota_err_code(DKS_OTA_ERR_TRANSPORT_MISMATCH));
+
+    /* Offset mismatch */
+    TEST_ASSERT_EQUAL(DKS_OTA_ERR_OFFSET_MISMATCH,
+                      dks_ota_check_local_write(true, DKS_OTA_LOCAL_TRANSPORT_LAN,
+                                                DKS_OTA_LOCAL_TRANSPORT_LAN, 64U, 32U, 16U, 1024U));
+    TEST_ASSERT_EQUAL_STRING("offset_mismatch", dks_ota_err_code(DKS_OTA_ERR_OFFSET_MISMATCH));
+
+    /* Zero-length, overflow past total, and written > total */
+    TEST_ASSERT_EQUAL(DKS_OTA_ERR_INVALID_SIZE,
+                      dks_ota_check_local_write(true, DKS_OTA_LOCAL_TRANSPORT_LAN,
+                                                DKS_OTA_LOCAL_TRANSPORT_LAN, 32U, 32U, 0U, 1024U));
+    TEST_ASSERT_EQUAL(DKS_OTA_ERR_INVALID_SIZE,
+                      dks_ota_check_local_write(true, DKS_OTA_LOCAL_TRANSPORT_LAN,
+                                                DKS_OTA_LOCAL_TRANSPORT_LAN, 1000U, 1000U, 25U, 1024U));
+    TEST_ASSERT_EQUAL(DKS_OTA_ERR_INVALID_SIZE,
+                      dks_ota_check_local_write(true, DKS_OTA_LOCAL_TRANSPORT_LAN,
+                                                DKS_OTA_LOCAL_TRANSPORT_LAN, 1000U, 1000U, SIZE_MAX, 1024U));
+    TEST_ASSERT_EQUAL(DKS_OTA_ERR_INVALID_SIZE,
+                      dks_ota_check_local_write(true, DKS_OTA_LOCAL_TRANSPORT_LAN,
+                                                DKS_OTA_LOCAL_TRANSPORT_LAN, 2000U, 2000U, 1U, 1024U));
+
+    /* Valid write */
+    TEST_ASSERT_EQUAL(DKS_OTA_OK,
+                      dks_ota_check_local_write(true, DKS_OTA_LOCAL_TRANSPORT_BLE,
+                                                DKS_OTA_LOCAL_TRANSPORT_BLE, 512U, 512U, 512U, 1024U));
+
+    /* Incomplete finish (!ota_begun or short written) */
+    TEST_ASSERT_EQUAL(DKS_OTA_ERR_INCOMPLETE,
+                      dks_ota_check_local_finish(true, DKS_OTA_LOCAL_TRANSPORT_BLE,
+                                                 DKS_OTA_LOCAL_TRANSPORT_BLE, false, 1024U, 1024U));
+    TEST_ASSERT_EQUAL(DKS_OTA_ERR_INCOMPLETE,
+                      dks_ota_check_local_finish(true, DKS_OTA_LOCAL_TRANSPORT_BLE,
+                                                 DKS_OTA_LOCAL_TRANSPORT_BLE, true, 1023U, 1024U));
+    TEST_ASSERT_EQUAL_STRING("incomplete", dks_ota_err_code(DKS_OTA_ERR_INCOMPLETE));
+
+    /* Valid finish */
+    TEST_ASSERT_EQUAL(DKS_OTA_OK,
+                      dks_ota_check_local_finish(true, DKS_OTA_LOCAL_TRANSPORT_BLE,
+                                                 DKS_OTA_LOCAL_TRANSPORT_BLE, true, 1024U, 1024U));
+}
+
 void register_ota_policy_tests(void)
 {
     RUN_TEST(test_ota_variant_validation);
@@ -243,4 +344,7 @@ void register_ota_policy_tests(void)
     RUN_TEST(test_ota_http_status_sha_size_and_guards);
     RUN_TEST(test_ota_progress_throttle_and_abort);
     RUN_TEST(test_ota_pq_sig_validation);
+    RUN_TEST(test_ota_local_transport_and_ble_auth);
+    RUN_TEST(test_ota_local_begin_guards);
+    RUN_TEST(test_ota_local_write_and_finish_guards);
 }
