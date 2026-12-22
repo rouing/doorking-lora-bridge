@@ -2,8 +2,9 @@
 
 #include "sdkconfig.h"
 
+#include "dks_url_host.h"
+
 #define BRIDGE_PROTOCOL_VERSION    1
-#define BRIDGE_DEFAULT_PATH        "/api/bridge/v1"
 #define BRIDGE_AUTH_HEADER_NAME    "Authorization"
 #define BRIDGE_AUTH_HEADER_PREFIX  "DKS-Bridge "
 #if defined(CONFIG_SLAVE_IDF_TARGET_ESP32C6)
@@ -12,6 +13,12 @@
 #define BRIDGE_BOARD_NAME          "waveshare-esp32-p4-nano-wifi6-db"
 #else
 #define BRIDGE_BOARD_NAME          "waveshare-esp32-p4-poe-eth"
+#endif
+
+#ifdef CONFIG_DKS_ENABLE_WIRELESS
+#define DKS_WIRELESS_ENABLED       1
+#else
+#define DKS_WIRELESS_ENABLED       0
 #endif
 
 #define BRIDGE_PING_INTERVAL_S     20

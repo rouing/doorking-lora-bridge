@@ -36,7 +36,7 @@ function createStubDom(search, infoPayload, postResponse = { ok: true, restart: 
     "setupCard",
     "setupTitle",
     "setupForm",
-    "serverUrl",
+    "serverHost",
     "targetHost",
     "hostname",
     "wifiFields",
@@ -174,7 +174,7 @@ async function runSetupPage(search, infoPayload, postResponse) {
 test("setup_page renders XSS payloads via textContent/value only with zero element creation", async () => {
   const xss = "<img src=x onerror=alert(1)>";
   const env = await runSetupPage(
-    `?serverUrl=${encodeURIComponent(xss)}`,
+    `?serverHost=${encodeURIComponent(xss)}`,
     {
       ok: true,
       deviceId: "0123456789abcdef",
@@ -184,13 +184,13 @@ test("setup_page renders XSS payloads via textContent/value only with zero eleme
       linked: false,
       claimCode: "ABCD-EFGH",
       network: { link: "ethernet", ipv4Mode: "dhcp", hostname: "dks-bridge" },
-      server: { url: xss, stage: "dns", state: "pending" },
+      server: { host: xss, stage: "dns", state: "pending" },
     }
   );
 
   assert.equal(env.getCreatedElements(), 0);
   assert.equal(env.elements.get("server").textContent.includes(xss), true);
-  assert.equal(env.elements.get("serverUrl").value, xss);
+  assert.equal(env.elements.get("serverHost").value, xss);
   assert.equal(env.elements.get("claimCode").textContent, "ABCD-EFGH");
   assert.deepEqual(env.replaceStateCalls, ["/"]);
   assert.equal(env.locationObj.search, "");
@@ -198,17 +198,19 @@ test("setup_page renders XSS payloads via textContent/value only with zero eleme
   assert.equal(env.fetchCalls[0].url, "/api/prov/info");
 });
 
-test("setup_page ignores invalid ?serverUrl= values (wrong port, @, query, path)", async () => {
-  const invalidUrls = [
-    "wss://evil.com:8443/api/bridge/v1",
-    "wss://user@evil.com/api/bridge/v1",
-    "wss://evil.com/api/bridge/v1?x=1",
-    "wss://evil.com/other/path",
-    "http://evil.com/api/bridge/v1",
+test("setup_page ignores invalid ?serverHost= values", async () => {
+  const invalidHosts = [
+    "bridge.example.test:8443",
+    "user@bridge.example.test",
+    "bridge.example.test?x=1",
+    "bridge.example.test/other/path",
+    "wss://bridge.example.test/api/bridge/v1",
+    "a".repeat(127) + ".:443",
+    "bridge..example.test",
   ];
 
-  for (const bad of invalidUrls) {
-    const env = await runSetupPage(`?serverUrl=${encodeURIComponent(bad)}`, {
+  for (const bad of invalidHosts) {
+    const env = await runSetupPage(`?serverHost=${encodeURIComponent(bad)}`, {
       ok: true,
       deviceId: "0123456789abcdef",
       boardVariant: "p4-eth",
@@ -216,10 +218,10 @@ test("setup_page ignores invalid ?serverUrl= values (wrong port, @, query, path)
       linked: false,
       claimCode: "ABCD-EFGH",
       network: { link: "ethernet", ipv4Mode: "dhcp", hostname: "dks-bridge" },
-      server: { url: "", stage: "no_network", state: "unknown" },
+      server: { host: "", stage: "no_network", state: "unknown" },
     });
 
-    assert.equal(env.elements.get("serverUrl").value, "", `should ignore ${bad}`);
+    assert.equal(env.elements.get("serverHost").value, "", `should ignore ${bad}`);
     assert.equal(env.elements.get("targetHost").textContent, "");
     assert.equal(env.elements.get("statusMsg").textContent, "The link carried an invalid server address.");
     assert.deepEqual(env.replaceStateCalls, ["/"]);
@@ -227,9 +229,9 @@ test("setup_page ignores invalid ?serverUrl= values (wrong port, @, query, path)
   }
 });
 
-test("setup_page fills valid ?serverUrl= into input.value + targetHost without auto-submitting", async () => {
-  const validUrl = "wss://bridge.example.com:443/api/bridge/v1";
-  const env = await runSetupPage(`?serverUrl=${encodeURIComponent(validUrl)}`, {
+test("setup_page fills valid ?serverHost= into input.value + targetHost without auto-submitting", async () => {
+  const validHost = "bridge.example.com:443";
+  const env = await runSetupPage(`?serverHost=${encodeURIComponent(validHost)}`, {
     ok: true,
     deviceId: "0123456789abcdef",
     boardVariant: "p4-wifi6",
@@ -237,38 +239,37 @@ test("setup_page fills valid ?serverUrl= into input.value + targetHost without a
     linked: false,
     claimCode: "WXYZ-2345",
     network: { link: "ethernet", ipv4Mode: "dhcp", hostname: "dks-bridge" },
-    server: { url: "wss://old.example.com/api/bridge/v1", stage: "connected", state: "unassigned" },
+    server: { host: "old.example.com", stage: "connected", state: "unassigned" },
   });
 
-  assert.equal(env.elements.get("serverUrl").value, validUrl);
+  assert.equal(env.elements.get("serverHost").value, validHost);
   assert.match(env.elements.get("targetHost").textContent, /bridge\.example\.com/);
   assert.deepEqual(env.replaceStateCalls, ["/"]);
   assert.equal(env.locationObj.search, "");
   assert.equal(env.fetchCalls.length, 1, "must NOT auto-submit POST /api/prov/cmd");
 });
 
-test("setup_page ignores ?serverUrl= when info.linked === true", async () => {
-  const validUrl = "wss://bridge.example.com/api/bridge/v1";
-  const env = await runSetupPage(`?serverUrl=${encodeURIComponent(validUrl)}`, {
+test("setup_page ignores ?serverHost= when info.linked === true", async () => {
+  const validHost = "bridge.example.com";
+  const env = await runSetupPage(`?serverHost=${encodeURIComponent(validHost)}`, {
     ok: true,
     deviceId: "0123456789abcdef",
     boardVariant: "p4-eth",
     chipRev: "3.1",
     linked: true,
     network: { link: "ethernet", ipv4Mode: "dhcp", hostname: "dks-bridge" },
-    server: { url: "wss://prod.example.com/api/bridge/v1", stage: "connected", state: "assigned" },
+    server: { host: "prod.example.com", stage: "connected", state: "assigned" },
   });
 
-  assert.equal(env.elements.get("serverUrl").value, "wss://prod.example.com/api/bridge/v1");
-  assert.notEqual(env.elements.get("serverUrl").value, validUrl);
+  assert.equal(env.elements.get("serverHost").value, "prod.example.com");
   assert.equal(env.elements.get("setupCard").classList.contains("hidden"), true);
   assert.equal(env.elements.get("loginCard").classList.contains("hidden"), false);
   assert.deepEqual(env.replaceStateCalls, ["/"]);
   assert.equal(env.fetchCalls.length, 1);
 });
 
-test("setup_page omits serverUrl when empty or unchanged from loaded info.server.url", async () => {
-  const loadedUrl = "wss://prod.example.com/api/bridge/v1";
+test("setup_page only sends serverHost when changed and nonempty", async () => {
+  const loadedHost = "prod.example.com";
   const env = await runSetupPage("", {
     ok: true,
     deviceId: "0123456789abcdef",
@@ -277,35 +278,35 @@ test("setup_page omits serverUrl when empty or unchanged from loaded info.server
     linked: false,
     claimCode: "ABCD-EFGH",
     network: { link: "ethernet", ipv4Mode: "dhcp", hostname: "dks-bridge" },
-    server: { url: loadedUrl, stage: "connected", state: "unassigned" },
+    server: { host: loadedHost, stage: "connected", state: "unassigned" },
   });
 
-  // Case 1: unchanged from loaded info.server.url
+  // Case 1: unchanged from loaded info.server.host
   env.elements.get("hostname").value = "dks-bridge-2";
   env.elements.get("setupForm").dispatch("submit");
   await new Promise((r) => setTimeout(r, 10));
 
   assert.equal(env.fetchCalls.length, 2);
   const body1 = JSON.parse(env.fetchCalls[1].opts.body);
-  assert.equal("serverUrl" in body1, false, "unchanged serverUrl must be omitted");
+  assert.equal("serverHost" in body1, false, "unchanged serverHost must be omitted");
   assert.equal(body1.hostname, "dks-bridge-2");
 
   // Case 2: empty input
-  env.elements.get("serverUrl").value = "";
+  env.elements.get("serverHost").value = "";
   env.elements.get("setupForm").dispatch("submit");
   await new Promise((r) => setTimeout(r, 10));
 
   assert.equal(env.fetchCalls.length, 3);
   const body2 = JSON.parse(env.fetchCalls[2].opts.body);
-  assert.equal("serverUrl" in body2, false, "empty serverUrl must be omitted");
+  assert.equal("serverHost" in body2, false, "empty serverHost must be omitted");
 
-  // Case 3: changed valid URL
-  const newUrl = "wss://new.example.com/api/bridge/v1";
-  env.elements.get("serverUrl").value = newUrl;
+  // Case 3: changed valid host
+  const newHost = "new.example.com:443";
+  env.elements.get("serverHost").value = newHost;
   env.elements.get("setupForm").dispatch("submit");
   await new Promise((r) => setTimeout(r, 10));
 
   assert.equal(env.fetchCalls.length, 4);
   const body3 = JSON.parse(env.fetchCalls[3].opts.body);
-  assert.equal(body3.serverUrl, newUrl);
+  assert.equal(body3.serverHost, newHost);
 });

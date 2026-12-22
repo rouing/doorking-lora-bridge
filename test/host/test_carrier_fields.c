@@ -11,7 +11,7 @@ static void test_pc7_common_fields_all_carriers(void)
         DKS_CARRIER_UART,
     };
     const char *common[] = {
-        "serverUrl",
+        "serverHost",
         "ethUseStatic",
         "ethIp",
         "ethNetmask",
@@ -68,7 +68,7 @@ static void test_pc7_removed_and_unknown_fields(void)
         TEST_ASSERT_FALSE(dks_carrier_field_allowed(carriers[c], true, NULL));
     }
 
-    TEST_ASSERT_FALSE(dks_carrier_field_allowed((dks_prov_carrier_t)99, true, "serverUrl"));
+    TEST_ASSERT_FALSE(dks_carrier_field_allowed((dks_prov_carrier_t)99, true, "serverHost"));
 }
 
 static void test_prov_carrier_ble_and_claim_code_policy(void)

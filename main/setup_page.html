@@ -58,8 +58,8 @@ progress{width:100%;height:14px;margin-top:10px}
   <div class="card" id="setupCard">
     <h2 id="setupTitle">First-Time Setup</h2>
     <form id="setupForm">
-      <label for="serverUrl">Server WebSocket URL (wss://.../api/bridge/v1)</label>
-      <input id="serverUrl" type="url" autocomplete="off" placeholder="wss://example.com/api/bridge/v1">
+      <label for="serverHost">Server host (optional :443, no scheme or path)</label>
+      <input id="serverHost" type="text" maxlength="131" autocomplete="off" placeholder="example.com">
       <p id="targetHost" class="notice"></p>
       <label for="hostname">Hostname (a-z, 0-9, -)</label>
       <input id="hostname" type="text" autocomplete="off" placeholder="doorking-a1b2c3">
@@ -103,7 +103,6 @@ progress{width:100%;height:14px;margin-top:10px}
 <script>
 (function () {
   "use strict";
-  var SERVER_URL_RE = /^wss:\/\/[A-Za-z0-9.-]{1,253}(:443)?\/api\/bridge\/v1$/;
   var te = new TextEncoder(), td = new TextDecoder();
 
   function byId(id) { return document.getElementById(id); }
@@ -408,7 +407,7 @@ progress{width:100%;height:14px;margin-top:10px}
 
   /* Sec2 Session State (single-flight, discard-on-error) */
   var sec2Key = null, sec2Iv = null, sec2Queue = Promise.resolve();
-  var isLinked = false, hasWifi = false, loadedServerUrl = "";
+  var isLinked = false, hasWifi = false, loadedServerHost = "";
 
   function clearSec2Session() {
     if (sec2Key) sec2Key.fill(0);
@@ -488,14 +487,14 @@ progress{width:100%;height:14px;margin-top:10px}
   }
 
   /* UI helpers */
-  function extractHost(url) {
-    if (!SERVER_URL_RE.test(url)) return "";
-    var rest = url.slice(6), slash = rest.indexOf("/");
-    return (slash >= 0 ? rest.slice(0, slash) : rest).replace(/:443$/, "");
+  function isServerHost(value) {
+    var host = value.replace(/:443$/, "");
+    return host.length <= 127 && /^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.?$/.test(host) &&
+      host.indexOf("..") < 0 && !/[^A-Za-z0-9.-]/.test(host);
   }
-  function updateTargetNotice(url) {
-    var el = byId("targetHost"), host = extractHost(url);
-    if (el) el.textContent = host ? ("Target server host: " + host + " (review before Save).") : "";
+  function updateTargetNotice(host) {
+    var el = byId("targetHost");
+    if (el) el.textContent = isServerHost(host) ? ("Target server host: " + host + " (review before Save).") : "";
   }
   function formatNetwork(net) {
     if (!net || typeof net !== "object") return "-";
@@ -508,8 +507,8 @@ progress{width:100%;height:14px;margin-top:10px}
   }
   function formatServer(srv) {
     if (!srv || typeof srv !== "object") return "-";
-    var url = srv.url ? String(srv.url) : "(none)";
-    return url + " [" + (srv.stage || "unknown") + ", " + (srv.state || "unknown") + "]";
+    var host = srv.host ? String(srv.host) : "(none)";
+    return host + " [" + (srv.stage || "unknown") + ", " + (srv.state || "unknown") + "]";
   }
   function setMsg(id, text, isErr) {
     var el = byId(id);
@@ -528,7 +527,7 @@ progress{width:100%;height:14px;margin-top:10px}
     byId("loginBtn").disabled = false;
     if (msg) setMsg("loginMsg", msg, true);
   }
-  function populateFormFromInfo(info, handedOffUrl) {
+  function populateFormFromInfo(info, handedOffHost) {
     byId("deviceId").textContent = info.deviceId ? String(info.deviceId) : "-";
     byId("boardVariant").textContent = info.boardVariant ? String(info.boardVariant) : "-";
     byId("chipRev").textContent = info.chipRev ? String(info.chipRev) : "-";
@@ -541,9 +540,10 @@ progress{width:100%;height:14px;margin-top:10px}
       byId("ethUseStatic").checked = (info.network.ipv4Mode === "static");
       syncStaticVisibility();
     }
-    if (info.server && info.server.url) loadedServerUrl = String(info.server.url);
-    if (handedOffUrl) { byId("serverUrl").value = handedOffUrl; updateTargetNotice(handedOffUrl); }
-    else if (loadedServerUrl) { byId("serverUrl").value = loadedServerUrl; updateTargetNotice(loadedServerUrl); }
+    if (info.server && info.server.host) loadedServerHost = String(info.server.host);
+    var host = handedOffHost || loadedServerHost;
+    byId("serverHost").value = host;
+    updateTargetNotice(host);
   }
 
   /* Pure-JS SHA-256 (crypto.subtle is unavailable on plain http://). */
@@ -642,14 +642,14 @@ progress{width:100%;height:14px;margin-top:10px}
 
   function init() {
     var params = new URLSearchParams(location.search || "");
-    var rawServerUrl = params.get("serverUrl");
+    var rawServerHost = params.get("serverHost");
     if (location.search) history.replaceState(null, "", location.pathname || "/");
-    var handedOffUrl = (rawServerUrl && SERVER_URL_RE.test(rawServerUrl)) ? rawServerUrl : "";
+    var handedOffHost = rawServerHost && isServerHost(rawServerHost) ? rawServerHost : "";
 
     var otaBtnEl = byId("otaBtn");
     if (otaBtnEl) otaBtnEl.addEventListener("click", startOta);
     byId("ethUseStatic").addEventListener("change", syncStaticVisibility);
-    byId("serverUrl").addEventListener("input", function () { updateTargetNotice(byId("serverUrl").value.trim()); });
+    byId("serverHost").addEventListener("input", function () { updateTargetNotice(byId("serverHost").value.trim()); });
 
     byId("loginForm").addEventListener("submit", function (ev) {
       ev.preventDefault();
@@ -696,9 +696,9 @@ progress{width:100%;height:14px;margin-top:10px}
 
     byId("setupForm").addEventListener("submit", function (ev) {
       ev.preventDefault();
-      var urlVal = byId("serverUrl").value.trim();
-      if (urlVal && !SERVER_URL_RE.test(urlVal)) {
-        setMsg("statusMsg", "Invalid serverUrl (must be wss://<host>/api/bridge/v1).", true);
+      var host = byId("serverHost").value.trim();
+      if (host && !isServerHost(host)) {
+        setMsg("statusMsg", "Enter a server host with optional :443, without a scheme or path.", true);
         return;
       }
       var payload = {
@@ -706,7 +706,7 @@ progress{width:100%;height:14px;margin-top:10px}
         hostname: byId("hostname").value.trim(),
         ethUseStatic: Boolean(byId("ethUseStatic").checked)
       };
-      if (urlVal && urlVal !== loadedServerUrl) payload.serverUrl = urlVal;
+      if (host && host !== loadedServerHost) payload.serverHost = host;
       if (payload.ethUseStatic) {
         payload.ethIp = byId("ethIp").value.trim();
         payload.ethNetmask = byId("ethNetmask").value.trim();
@@ -749,7 +749,7 @@ progress{width:100%;height:14px;margin-top:10px}
       .then(function (info) {
         if (!info || !info.ok) { setMsg("statusMsg", "Failed to load device info.", true); return; }
         isLinked = (info.linked === true);
-        populateFormFromInfo(info, isLinked ? "" : handedOffUrl);
+        populateFormFromInfo(info, isLinked ? "" : handedOffHost);
         if (isLinked) {
           byId("claimCode").textContent = "(linked)";
           showLinkedSignedOut("");
@@ -759,7 +759,7 @@ progress{width:100%;height:14px;margin-top:10px}
           byId("setupCard").classList.remove("hidden");
           var otaCardShow = byId("otaCard");
           if (otaCardShow) otaCardShow.classList.remove("hidden");
-          if (rawServerUrl && !handedOffUrl) {
+          if (rawServerHost && !handedOffHost) {
             setMsg("statusMsg", "The link carried an invalid server address.", true);
           }
         }

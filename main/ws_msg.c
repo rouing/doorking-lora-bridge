@@ -1,7 +1,6 @@
 #include "ws_internal.h"
 
 #include <inttypes.h>
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -56,10 +55,7 @@ static bool s_claim_ready = false;
 static bool s_ota_marked_valid = false;
 
 /* Pending serverTime from challenge, applied only after welcome (F2.3 / DC-5) */
-static bool s_has_pending_server_time = false;
-static bool s_pending_st_is_num = false;
-static double s_pending_st_num = 0.0;
-static char s_pending_st_str[40];
+static int64_t s_pending_server_time;
 
 static bool psa_sha256_cb(void *ctx, const uint8_t *data, size_t len, uint8_t digest[32])
 {
@@ -302,10 +298,7 @@ void ws_text_tx_task(void *arg)
 
 void ws_msg_on_connected(void)
 {
-    s_has_pending_server_time = false;
-    s_pending_st_is_num = false;
-    s_pending_st_num = 0.0;
-    s_pending_st_str[0] = '\0';
+    s_pending_server_time = 0;
 }
 
 void ws_bridge_append_features(cJSON *features)
@@ -332,6 +325,7 @@ void ws_bridge_populate_features(cJSON *features)
     cJSON_AddItemToArray(features, cJSON_CreateString("ble"));
 #endif
     cJSON_AddItemToArray(features, cJSON_CreateString("local_auth"));
+    cJSON_AddItemToArray(features, cJSON_CreateString("serverHost"));
     cJSON_AddItemToArray(features, cJSON_CreateString("console_auth"));
     cJSON_AddItemToArray(features, cJSON_CreateString("ota"));
     if (strcmp(device_identity_get_key_source(), "ecdsa_efuse") == 0) {
@@ -426,12 +420,6 @@ void send_hello_msg(void)
              (unsigned)(chip_info.revision / 100U),
              (unsigned)(chip_info.revision % 100U));
 
-#ifdef CONFIG_DKS_ENABLE_WIRELESS
-    const bool wireless_enabled = true;
-#else
-    const bool wireless_enabled = false;
-#endif
-
     bool linked = config_store_is_linked();
     char claim_hash_copy[DKS_CLAIM_HASH_BUF_SIZE];
     bool claim_ready;
@@ -454,7 +442,7 @@ void send_hello_msg(void)
         .linked = linked,
         .local_user_gen = local_user_gen,
         .claim_code_hash = (!linked && claim_ready) ? claim_hash_copy : NULL,
-        .wireless_enabled = wireless_enabled,
+        .wireless_enabled = DKS_WIRELESS_ENABLED,
         .local_auth_enabled = true,
         .console_auth_enabled = true,
         .ota_enabled = true,
@@ -585,35 +573,31 @@ void report_data_loss(bridge_err_kind_t kind, uint64_t lost_bytes)
     }
 }
 
-static void apply_server_time(bool is_num, double num_val, const char *str_val)
+static int64_t parse_server_time(const char *value)
 {
-    int64_t epoch_s = 0;
-
-    if (is_num) {
-        if (isfinite(num_val) && num_val >= 0.0 && num_val < 9.0e15) {
-            if (num_val > 1e12) {
-                int64_t ms = (int64_t)num_val;
-                epoch_s = ms / 1000LL;
-            } else if (num_val >= (double)WS_MIN_VALID_EPOCH) {
-                epoch_s = (int64_t)num_val;
-            }
-        }
-    } else if (str_val != NULL) {
-        int yr = 0, mo = 0, dy = 0, hr = 0, mn = 0, sc = 0;
-        if (sscanf(str_val, "%4d-%2d-%2dT%2d:%2d:%2d",
-                   &yr, &mo, &dy, &hr, &mn, &sc) == 6 &&
-            yr >= 2024 && mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31 &&
-            hr >= 0 && hr <= 23 && mn >= 0 && mn <= 59 && sc >= 0 && sc <= 60) {
-            epoch_s = dks_clock_utc_to_epoch(yr, mo, dy, hr, mn, sc);
+    size_t len = strlen(value);
+    if (len != 20U && len != 24U) {
+        return 0;
+    }
+    const char *format = len == 24U ? "0000-00-00T00:00:00.000Z" : "0000-00-00T00:00:00Z";
+    for (size_t i = 0; i < len; i++) {
+        if (format[i] == '0' ? value[i] < '0' || value[i] > '9' : value[i] != format[i]) {
+            return 0;
         }
     }
+    int yr, mo, dy, hr, mn, sc;
+    if (sscanf(value, "%4d-%2d-%2dT%2d:%2d:%2d", &yr, &mo, &dy, &hr, &mn, &sc) == 6) {
+        return dks_clock_utc_to_epoch(yr, mo, dy, hr, mn, sc);
+    }
+    return 0;
+}
 
-    if (epoch_s >= WS_MIN_VALID_EPOCH) {
-        if (clock_trust_on_welcome(epoch_s)) {
-            ws_mutex_take(s_state_mutex);
-            s_clock_synced = true;
-            xSemaphoreGive(s_state_mutex);
-        }
+static void apply_server_time(int64_t epoch_s)
+{
+    if (epoch_s >= WS_MIN_VALID_EPOCH && clock_trust_on_welcome(epoch_s)) {
+        ws_mutex_take(s_state_mutex);
+        s_clock_synced = true;
+        xSemaphoreGive(s_state_mutex);
     }
 }
 
@@ -659,17 +643,8 @@ static void handle_challenge_msg(const cJSON *root)
 
     /* Save serverTime; apply only after welcome (F2.3 / DC-5) */
     const cJSON *st_item = cJSON_GetObjectItemCaseSensitive(root, "serverTime");
-    if (st_item != NULL) {
-        if (cJSON_IsNumber(st_item)) {
-            s_has_pending_server_time = true;
-            s_pending_st_is_num = true;
-            s_pending_st_num = st_item->valuedouble;
-        } else if (cJSON_IsString(st_item) && st_item->valuestring != NULL) {
-            s_has_pending_server_time = true;
-            s_pending_st_is_num = false;
-            strncpy(s_pending_st_str, st_item->valuestring, sizeof(s_pending_st_str) - 1);
-            s_pending_st_str[sizeof(s_pending_st_str) - 1] = '\0';
-        }
+    if (cJSON_IsString(st_item) && st_item->valuestring) {
+        s_pending_server_time = parse_server_time(st_item->valuestring);
     }
 
     ws_mutex_take(s_state_mutex);
@@ -925,11 +900,7 @@ void handle_control_json(const char *json_str)
         }
 
         if (!s_ota_marked_valid) {
-            const esp_partition_t *running = esp_ota_get_running_partition();
-            esp_ota_img_states_t ota_state = ESP_OTA_IMG_UNDEFINED;
-            if (running != NULL &&
-                esp_ota_get_state_partition(running, &ota_state) == ESP_OK &&
-                ota_state == ESP_OTA_IMG_PENDING_VERIFY) {
+            if (ota_mgr_is_pending_verify()) {
                 esp_err_t ota_err = esp_ota_mark_app_valid_cancel_rollback();
                 if (ota_err == ESP_OK) {
                     ESP_LOGI(TAG, "Marked OTA app valid after first authenticated welcome");
@@ -945,11 +916,8 @@ void handle_control_json(const char *json_str)
             }
         }
 
-        if (s_has_pending_server_time) {
-            apply_server_time(s_pending_st_is_num, s_pending_st_num,
-                              s_pending_st_is_num ? NULL : s_pending_st_str);
-            s_has_pending_server_time = false;
-        }
+        apply_server_time(s_pending_server_time);
+        s_pending_server_time = 0;
 
         (void)config_store_commit_trial();
         prov_mgr_on_ws_welcome();

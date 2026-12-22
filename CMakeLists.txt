@@ -13,12 +13,15 @@ endif()
 set(SDKCONFIG "${CMAKE_BINARY_DIR}/sdkconfig")
 set(SDKCONFIG_DEFAULTS "${CMAKE_SOURCE_DIR}/sdkconfig.defaults")
 
+if(NOT DKS_VARIANT STREQUAL "p4-eth")
+    list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_SOURCE_DIR}/sdkconfig.defaults.wireless")
+    list(APPEND EXTRA_COMPONENT_DIRS "${CMAKE_SOURCE_DIR}/variants/p4-wifi6/dks_wireless")
+endif()
+
 if(DKS_VARIANT STREQUAL "p4-wifi6")
     list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_SOURCE_DIR}/sdkconfig.defaults.wifi6")
-    list(APPEND EXTRA_COMPONENT_DIRS "${CMAKE_SOURCE_DIR}/variants/p4-wifi6/dks_wireless")
 elseif(DKS_VARIANT STREQUAL "p4-nano")
     list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_SOURCE_DIR}/sdkconfig.defaults.nano")
-    list(APPEND EXTRA_COMPONENT_DIRS "${CMAKE_SOURCE_DIR}/variants/p4-wifi6/dks_wireless")
 endif()
 
 if(EXISTS "${CMAKE_SOURCE_DIR}/sdkconfig.defaults.local")

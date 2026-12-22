@@ -440,18 +440,18 @@ static esp_err_t e220_write_body(rct_io_ctx_t *ctx, void *varg, const char **err
         return ESP_ERR_INVALID_RESPONSE;
     }
 
-    /* Best-effort read-back (module may need a moment after a permanent write). */
+    /* The module needs time to settle after a permanent write. */
     dks_e220_cfg_t rb;
-    const char *rb_err = NULL;
     vTaskDelay(pdMS_TO_TICKS(100));
-    if (e220_do_read(ctx, &rb, true, &rb_err) == ESP_OK) {
+    esp_err_t r = e220_do_read(ctx, &rb, true, err);
+    if (r == ESP_OK) {
         *a->out = rb;
     } else {
-        *a->out = want;
+        *err = "e220_readback_failed";
     }
     mbedtls_platform_zeroize(&rb, sizeof(rb));
     mbedtls_platform_zeroize(&want, sizeof(want));
-    return ESP_OK;
+    return r;
 }
 
 esp_err_t radio_txn_e220_write(const dks_e220_cfg_t *in, bool preserve_key, dks_e220_cfg_t *out,

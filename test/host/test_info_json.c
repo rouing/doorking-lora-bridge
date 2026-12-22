@@ -35,7 +35,7 @@ static void test_info_unlinked_wifi6_with_claim_code(void)
         .net_link = "wifi",
         .eth_use_static = false,
         .hostname = "dks-lora-bridge",
-        .server_url = "wss://bridge.example.com/api/bridge/v1",
+        .server_host = "bridge.example.com",
         .server_stage = "connected",
         .server_state = "pending",
         .serial_ready = true,
@@ -67,6 +67,7 @@ static void test_info_unlinked_wifi6_with_claim_code(void)
     const cJSON *features = cJSON_GetObjectItemCaseSensitive(root, "features");
     TEST_ASSERT_TRUE(cJSON_IsArray(features));
     TEST_ASSERT_TRUE(array_has_str(features, "local_setup_page"));
+    TEST_ASSERT_TRUE(array_has_str(features, "serverHost"));
     TEST_ASSERT_TRUE(array_has_str(features, "wifi"));
     TEST_ASSERT_TRUE(array_has_str(features, "ble"));
     TEST_ASSERT_TRUE(array_has_str(features, "hw_ecdsa"));
@@ -101,7 +102,7 @@ static void test_info_linked_eth_omits_claim_code(void)
         .net_link = "ethernet",
         .eth_use_static = true,
         .hostname = "gate-north",
-        .server_url = "wss://bridge.example.com/api/bridge/v1",
+        .server_host = "bridge.example.com:443",
         .server_stage = "auth",
         .server_state = "assigned",
         .serial_ready = false,
@@ -123,6 +124,7 @@ static void test_info_linked_eth_omits_claim_code(void)
 
     const cJSON *features = cJSON_GetObjectItemCaseSensitive(root, "features");
     TEST_ASSERT_TRUE(array_has_str(features, "local_setup_page"));
+    TEST_ASSERT_TRUE(array_has_str(features, "serverHost"));
     TEST_ASSERT_FALSE(array_has_str(features, "wifi"));
     TEST_ASSERT_FALSE(array_has_str(features, "ble"));
     TEST_ASSERT_FALSE(array_has_str(features, "hw_ecdsa"));
@@ -135,6 +137,8 @@ static void test_info_linked_eth_omits_claim_code(void)
     TEST_ASSERT_EQUAL_STRING("gate-north", cJSON_GetObjectItemCaseSensitive(net, "hostname")->valuestring);
 
     const cJSON *srv = cJSON_GetObjectItemCaseSensitive(root, "server");
+    TEST_ASSERT_EQUAL_STRING("bridge.example.com:443", cJSON_GetObjectItemCaseSensitive(srv, "host")->valuestring);
+    TEST_ASSERT_NULL(cJSON_GetObjectItemCaseSensitive(srv, "url"));
     TEST_ASSERT_EQUAL_STRING("auth", cJSON_GetObjectItemCaseSensitive(srv, "stage")->valuestring);
     TEST_ASSERT_EQUAL_STRING("assigned", cJSON_GetObjectItemCaseSensitive(srv, "state")->valuestring);
 

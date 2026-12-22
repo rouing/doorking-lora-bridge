@@ -36,7 +36,7 @@ import {
   isValidPrintableAscii,
   isValidSha256Hex,
   isValidUint32,
-  isValidWssUrl,
+  parseBridgeHost,
   parseWssUrl,
   sec2BackoffSeconds,
   sec2Decrypt,
@@ -52,7 +52,13 @@ import {
 
 export class SimDevice {
   constructor(options = {}) {
-    this.url = options.url ?? 'wss://bridge.example.test/api/bridge/v1';
+    const dialTarget = options.url === undefined ? null : parseWssUrl(options.url);
+    if (options.url !== undefined && !dialTarget) {
+      throw new Error(`Invalid simulator URL: ${options.url}`);
+    }
+    this.serverHost = options.serverHost ?? (dialTarget
+      ? `${dialTarget.host}${dialTarget.hasPort ? ':443' : ''}`
+      : 'bridge.example.test');
     this.connectHost = options.connectHost ?? null;
     this.connectPort = options.connectPort ?? null;
     this.ca = options.ca ?? undefined;
@@ -163,7 +169,7 @@ export class SimDevice {
     if (keySource === 'ecdsa_efuse') {
       f.push('hw_ecdsa');
     }
-    f.push('local_setup_page', 'admin', 'local_auth', 'console_auth', 'ota');
+    f.push('local_setup_page', 'admin', 'local_auth', 'console_auth', 'ota', 'serverHost');
     return f;
   }
 
@@ -211,9 +217,9 @@ export class SimDevice {
   }
 
   connect() {
-    const parsed = parseWssUrl(this.url);
+    const parsed = parseBridgeHost(this.serverHost);
     if (!parsed) {
-      throw new Error(`Invalid DC-1 serverUrl: ${this.url}`);
+      throw new Error(`Invalid DC-1 serverHost: ${this.serverHost}`);
     }
 
     this.welcomed = false;
@@ -239,6 +245,7 @@ export class SimDevice {
 
     return new Promise((resolve, reject) => {
       let settled = false;
+      let pendingServerTime = null;
       const ws = new WebSocket(dialUrl, {
         ca: this.ca,
         rejectUnauthorized: this.rejectUnauthorized,
@@ -316,13 +323,12 @@ export class SimDevice {
         if (msg.type === 'challenge') {
           if (this.challengeCount > 0) return;
           this.challengeCount += 1;
-          if (typeof msg.serverTime === 'string') {
+          if (typeof msg.serverTime === 'string' &&
+              /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(msg.serverTime)) {
             const ms = Date.parse(msg.serverTime);
             if (Number.isFinite(ms)) {
-              this.lastServerTimeAt = Math.floor(ms / 1000);
+              pendingServerTime = Math.floor(ms / 1000);
             }
-          } else if (typeof msg.serverTime === 'number' && Number.isFinite(msg.serverTime)) {
-            this.lastServerTimeAt = Math.floor(msg.serverTime);
           }
           const signature = signAuthPayload({
             privateKey: this.keys.privateKey,
@@ -346,13 +352,9 @@ export class SimDevice {
           this.welcomed = true;
           this.serverState = msg.state;
           this.serverStates.push(msg.state);
-          if (typeof msg.serverTime === 'string') {
-            const ms = Date.parse(msg.serverTime);
-            if (Number.isFinite(ms)) {
-              this.lastServerTimeAt = Math.floor(ms / 1000);
-            }
-          } else if (typeof msg.serverTime === 'number' && Number.isFinite(msg.serverTime)) {
-            this.lastServerTimeAt = Math.floor(msg.serverTime);
+          if (pendingServerTime !== null) {
+            this.lastServerTimeAt = pendingServerTime;
+            pendingServerTime = null;
           }
           const hello = buildHello({
             firmware: this.firmware,
@@ -613,14 +615,14 @@ export class SimDevice {
       },
       network,
       server: {
-        url: this.url,
+        host: this.serverHost,
         state: this.serverState,
       },
       serial: {
         ready: this.serialReady,
         baud: 19200,
-        usbVid: '1a86',
-        usbPid: '55d3',
+        usbVid: this.serialReady ? '1a86' : null,
+        usbPid: this.serialReady ? '55d3' : null,
         rxBytes: 0,
         txBytes: 0,
         dropped: 0,
@@ -652,7 +654,7 @@ export class SimDevice {
       ethNetmask: this.config.ethNetmask,
       ethGateway: this.config.ethGateway,
       ethDns: this.config.ethDns,
-      serverUrl: this.url,
+      serverHost: this.serverHost,
       configured: this.configured,
     };
     if (this._isWirelessVariant()) {
@@ -690,17 +692,17 @@ export class SimDevice {
         }
       }
     }
-    if (msg.serverUrl !== undefined) {
-      if (!isValidWssUrl(msg.serverUrl)) {
-        return { ok: false, error: 'invalid_field', field: 'serverUrl' };
+    if (msg.serverHost !== undefined) {
+      if (!parseBridgeHost(msg.serverHost)) {
+        return { ok: false, error: 'invalid_field', field: 'serverHost' };
       }
-      if (msg.serverUrl !== this.url) {
+      if (msg.serverHost !== this.serverHost) {
         changed = true;
       }
     }
 
     if (!changed) {
-      return { ok: true, restarting: false };
+      return { ok: true, applied: true, restarting: false, trial: false };
     }
 
     if (msg.hostname !== undefined) this.config.hostname = msg.hostname;
@@ -709,9 +711,9 @@ export class SimDevice {
     if (msg.ethNetmask !== undefined) this.config.ethNetmask = msg.ethNetmask;
     if (msg.ethGateway !== undefined) this.config.ethGateway = msg.ethGateway;
     if (msg.ethDns !== undefined) this.config.ethDns = msg.ethDns;
-    if (msg.serverUrl !== undefined) this.url = msg.serverUrl;
+    if (msg.serverHost !== undefined) this.serverHost = msg.serverHost;
     this.lastChange = 'committed';
-    return { ok: true, restarting: true, trialSeconds: 300 };
+    return { ok: true, restarting: true, trial: true, trialSeconds: 300 };
   }
 
   _opRadioAt(msg) {
@@ -975,7 +977,7 @@ export class SimDevice {
   }
 
   _runOtaDownload(msg) {
-    const parsed = parseWssUrl(this.url);
+    const parsed = parseBridgeHost(this.serverHost);
     if (!parsed) {
       this._finishOta(msg.releaseId, false, { error: 'ota_download_failed' });
       return;
@@ -987,7 +989,7 @@ export class SimDevice {
       {
         host: dialHost,
         port: dialPort,
-        path: `/api/bridge/v1/ota/${msg.releaseId}`,
+        path: `${BRIDGE_WS_PATH}/ota/${msg.releaseId}`,
         method: 'GET',
         ca: this.ca,
         rejectUnauthorized: this.rejectUnauthorized,
@@ -1163,7 +1165,7 @@ export class SimDevice {
         hostname: this.config.hostname,
       },
       server: {
-        url: this.url,
+        host: this.serverHost,
         stage: this.welcomed ? 'connected' : 'no_network',
         state: this.serverState ?? 'unknown',
       },
@@ -1199,23 +1201,25 @@ export class SimDevice {
       return { status: 200, body: { ok: true, op: 'identify', seconds: body.seconds ?? 5 } };
     }
     if (body.op === 'configure') {
-      for (const field of ['wifiSsid', 'wifiPass', 'wifiClear']) {
-        if (body[field] !== undefined) {
-          if (!this._isWirelessVariant() || carrier === 'lan_plain') {
-            return {
-              status: 400,
-              body: { ok: false, error: 'field_not_allowed', field },
-            };
-          }
+      for (const field of Object.keys(body)) {
+        if (['op', 'serverHost', 'hostname', 'ethUseStatic', 'ethIp', 'ethNetmask', 'ethGateway', 'ethDns'].includes(field)) {
+          continue;
         }
+        if (['wifiSsid', 'wifiPass', 'wifiClear'].includes(field) && this._isWirelessVariant() && carrier !== 'lan_plain') {
+          continue;
+        }
+        return {
+          status: 400,
+          body: { ok: false, error: 'field_not_allowed', field },
+        };
       }
-      if (body.serverUrl !== undefined && !isValidWssUrl(body.serverUrl)) {
-        return { status: 400, body: { ok: false, error: 'invalid_server_url' } };
+      if (body.serverHost !== undefined && body.serverHost !== '' && !parseBridgeHost(body.serverHost)) {
+        return { status: 400, body: { ok: false, error: 'invalid_server_host' } };
       }
       if (body.hostname !== undefined && !isValidHostname(body.hostname)) {
         return { status: 400, body: { ok: false, error: 'invalid_hostname' } };
       }
-      if (body.serverUrl !== undefined) this.url = body.serverUrl;
+      if (body.serverHost !== undefined) this.serverHost = body.serverHost;
       if (body.hostname !== undefined) this.config.hostname = body.hostname;
       if (body.wifiSsid !== undefined) this.config.wifiSsid = body.wifiSsid;
       if (body.wifiPass !== undefined) this.config.wifiPassSet = body.wifiPass.length > 0;

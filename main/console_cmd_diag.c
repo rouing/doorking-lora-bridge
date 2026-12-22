@@ -110,7 +110,7 @@ static void print_nvs_usage(void)
         "EXAMPLES\r\n"
         "  nvs dump\r\n"
         "  nvs dump bridge_cfg\r\n"
-        "  nvs get bridge_cfg server_url\r\n");
+        "  nvs get bridge_cfg server_host\r\n");
 }
 
 static void print_loglevel_usage(void)
@@ -364,7 +364,7 @@ static int cmd_status_fn(int argc, char **argv)
             "Radio:      %s (profile: %s, update_mode=%s)\r\n"
             "Heap:       internal free=%u B, min=%u B\r\n"
             "Log Drops:  %" PRIu32 "\r\n",
-            cfg.server_url[0] ? cfg.server_url : "(not set)",
+            cfg.server_host[0] ? cfg.server_host : "(not set)",
             ws_bridge_get_server_stage(),
             ws_bridge_get_server_state(),
             usb.connected ? "ready" : "disconnected",
@@ -1371,7 +1371,7 @@ static void cmd_ota_status(void)
              "OTA state:  %s",
              esp_app_get_description()->version, CONFIG_DKS_BOARD_VARIANT,
              run ? run->label : "?", img_s,
-             ota_mgr_is_rollback_pending() ? " (rollback pending)" : "",
+             ota_mgr_is_pending_verify() ? " (rollback pending)" : "",
              st.state);
     write_str(s_out_buf);
     if (st.has_release) {

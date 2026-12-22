@@ -26,13 +26,12 @@ menu "DKS RS-232 USB Bridge"
         help
             Compiled board variant identifier ("p4-eth", "p4-wifi6", or "p4-nano").
 
-    config DKS_DEFAULT_SERVER_URL
-        string "Default server URL"
+    config DKS_DEFAULT_SERVER_HOST
+        string "Default server host"
         default ""
         help
-            Optional wss:// server URL compiled in as the default server_url
-            (wss://<host>/api/bridge/v1). Empty means the device starts
-            unprovisioned and waits for configuration.
+            Optional bare server host with port omitted or :443, without a
+            scheme or path. Empty means the device waits for configuration.
 
     config DKS_EXT_BTN_GPIO
         int "Optional external header button GPIO (-1 to disable)"
@@ -82,12 +81,6 @@ menu "DKS RS-232 USB Bridge"
         depends on DKS_USB_CP210X_ENABLE
         help
             USB product ID of the CP210x USB-serial adapter.
-
-    config DKS_RADIO_PROFILE_VERIFIED
-        bool "Radio profile verified on the bench"
-        default n
-        help
-            Enable only after bench check B-2 has verified the stick's replies.
 
     config DKS_BENCH_TRUST_TEST_CA
         bool "Bench build: allow custom test CA bundle (NEVER enable in release)"

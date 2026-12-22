@@ -54,6 +54,7 @@ add_library(dks_core STATIC
     "${REPO_ROOT}/components/dks_core/src/credit_pacer.c"
     "${REPO_ROOT}/components/dks_core/src/text_pacer.c"
     "${REPO_ROOT}/components/dks_core/src/close_drain.c"
+    "${REPO_ROOT}/components/dks_core/src/crc32.c"
     "${REPO_ROOT}/components/dks_core/src/claim_code.c"
     "${REPO_ROOT}/components/dks_core/src/http_check.c"
     "${REPO_ROOT}/components/dks_core/src/backoff_persist.c"

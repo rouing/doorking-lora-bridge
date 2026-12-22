@@ -43,7 +43,7 @@ static dks_cfg_fields_t valid_dhcp_cfg(void)
         .eth_netmask = "255.255.255.0",
         .eth_gateway = "",
         .eth_dns = "",
-        .server_url = "wss://bridge.example.com/api/bridge/v1",
+        .server_host = "bridge.example.com:443",
         .baud_rate = 19200,
         .data_bits = 8,
         .parity = 0,
@@ -57,8 +57,8 @@ static void test_cfg_validate_valid_and_invalid(void)
     dks_cfg_fields_t cfg = valid_dhcp_cfg();
     TEST_ASSERT_TRUE(dks_cfg_validate(&cfg));
 
-    /* Empty server_url allowed (unprovisioned) */
-    cfg.server_url = "";
+    /* Empty server host allowed when unprovisioned. */
+    cfg.server_host = "";
     TEST_ASSERT_TRUE(dks_cfg_validate(&cfg));
 
     /* Valid static IPv4 */
@@ -90,12 +90,12 @@ static void test_cfg_validate_valid_and_invalid(void)
     cfg.stop_bits = 2;
     TEST_ASSERT_FALSE(dks_cfg_validate(&cfg));
 
-    /* Bad hostname / bad server_url */
+    /* Bad hostname / bad server host */
     cfg = valid_dhcp_cfg();
     cfg.hostname = "-bad";
     TEST_ASSERT_FALSE(dks_cfg_validate(&cfg));
     cfg = valid_dhcp_cfg();
-    cfg.server_url = "ws://bridge.example.com/api/bridge/v1";
+    cfg.server_host = "wss://bridge.example.com/api/bridge/v1";
     TEST_ASSERT_FALSE(dks_cfg_validate(&cfg));
 }
 

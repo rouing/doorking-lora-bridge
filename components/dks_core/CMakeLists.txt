@@ -10,6 +10,7 @@ idf_component_register(
         "src/credit_pacer.c"
         "src/text_pacer.c"
         "src/close_drain.c"
+        "src/crc32.c"
         "src/claim_code.c"
         "src/http_check.c"
         "src/backoff_persist.c"
@@ -34,9 +35,5 @@ idf_component_register(
         "src/e220.c"
     INCLUDE_DIRS "include"
 )
-
-if(CONFIG_DKS_RADIO_PROFILE_VERIFIED)
-    target_compile_definitions(${COMPONENT_LIB} PRIVATE DKS_RADIO_PROFILE_VERIFIED=1)
-endif()
 
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Wsign-compare -Wenum-conversion -Werror)

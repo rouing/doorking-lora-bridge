@@ -220,16 +220,14 @@ static bool parse_config_set(const cJSON *root, dks_admin_req_t *out, dks_admin_
         return false;
     }
 
-    const cJSON *server_url = cJSON_GetObjectItemCaseSensitive(root, "serverUrl");
-    if (server_url) {
-        if (!cJSON_IsString(server_url) || !server_url->valuestring ||
-            strlen(server_url->valuestring) >= DKS_ADMIN_SERVER_URL_MAX ||
-            !dks_url_is_valid_wss(server_url->valuestring)) {
-            set_err(err, "invalid_field", "serverUrl", -1);
+    const cJSON *server_host = cJSON_GetObjectItemCaseSensitive(root, "serverHost");
+    if (server_host) {
+        if (!cJSON_IsString(server_host) || !dks_url_parse_host(server_host->valuestring, NULL)) {
+            set_err(err, "invalid_field", "serverHost", -1);
             return false;
         }
-        snprintf(out->server_url, sizeof(out->server_url), "%s", server_url->valuestring);
-        out->has_server_url = true;
+        snprintf(out->server_host, sizeof(out->server_host), "%s", server_host->valuestring);
+        out->has_server_host = true;
     }
 
     return parse_config_set_extended(root, out, err);

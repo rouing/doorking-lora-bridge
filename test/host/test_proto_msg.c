@@ -128,6 +128,7 @@ static void test_proto_hello_metadata_and_gpio_matrix(void)
     TEST_ASSERT_EQUAL_INT(19200, cJSON_GetObjectItemCaseSensitive(h1, "serialBaud")->valueint);
     TEST_ASSERT_EQUAL_STRING(hash64, cJSON_GetObjectItemCaseSensitive(h1, "claimCodeHash")->valuestring);
     const cJSON *f1 = cJSON_GetObjectItemCaseSensitive(h1, "features");
+    TEST_ASSERT_TRUE(json_has_feature(f1, "serverHost"));
     TEST_ASSERT_FALSE(json_has_feature(f1, "wifi"));
     TEST_ASSERT_FALSE(json_has_feature(f1, "ble"));
     TEST_ASSERT_FALSE(json_has_feature(f1, "local_auth"));

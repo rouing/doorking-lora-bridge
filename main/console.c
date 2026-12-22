@@ -341,8 +341,8 @@ bool stage_config_mutation(config_store_mutator_t mut,
     console_get_effective_cfg(&cand);
     esp_err_t err = mut(&cand, ctx);
     if (err == ESP_OK &&
-        cand.server_url[0] != '\0' &&
-        !config_store_is_host_allowed(cand.server_url)) {
+        cand.server_host[0] != '\0' &&
+        !config_store_is_host_allowed(cand.server_host)) {
         err = ESP_ERR_INVALID_ARG;
     }
     if (err == ESP_OK && !config_store_validate(&cand)) {
@@ -693,9 +693,7 @@ static int cmd_discard_fn(int argc, char **argv)
     syslog_sink_configure(cfg.syslog_enabled, cfg.syslog_host, cfg.syslog_port, cfg.hostname);
     net_watchdog_configure(cfg.net_wdt_enabled,
                            (cfg.net_wdt_timeout_s != 0U) ? cfg.net_wdt_timeout_s : NET_WDT_DEFAULT_TIMEOUT_S);
-#ifdef CONFIG_DKS_ENABLE_WIRELESS
     wifi_mgr_restore_from_config(&cfg);
-#endif
     mbedtls_platform_zeroize(&cfg, sizeof(cfg));
 
     write_str("Discarded unsaved changes.\r\n");
@@ -735,11 +733,9 @@ static const char *suggest_closest_cmd(const char *input)
     const char *prefix_match = NULL;
 
     for (size_t i = 0; i < s_cmd_registry_count; i++) {
-#ifndef CONFIG_DKS_ENABLE_WIRELESS
-        if (s_cmd_registry[i]->wireless_only) {
+        if (!DKS_WIRELESS_ENABLED && s_cmd_registry[i]->wireless_only) {
             continue;
         }
-#endif
         const char *cand = s_cmd_registry[i]->name;
         if (cand == NULL) {
             continue;
@@ -787,11 +783,9 @@ static void print_help_all(void)
         bool printed_hdr = false;
         for (size_t i = 0; i < s_cmd_registry_count; i++) {
             const dks_cmd_desc_t *desc = s_cmd_registry[i];
-#ifndef CONFIG_DKS_ENABLE_WIRELESS
-            if (desc->wireless_only) {
+            if (!DKS_WIRELESS_ENABLED && desc->wireless_only) {
                 continue;
             }
-#endif
             if (strcmp(desc->group, k_groups[g]) != 0) {
                 continue;
             }
@@ -879,11 +873,9 @@ static void register_console_commands(void)
 
     for (size_t i = 0; i < s_cmd_registry_count; i++) {
         const dks_cmd_desc_t *desc = s_cmd_registry[i];
-#ifndef CONFIG_DKS_ENABLE_WIRELESS
-        if (desc->wireless_only) {
+        if (!DKS_WIRELESS_ENABLED && desc->wireless_only) {
             continue;
         }
-#endif
         bool hide_esp_help = (strcmp(desc->name, "help") == 0 || strcmp(desc->name, "?") == 0);
         const esp_console_cmd_t cmd = {
             .command = desc->name,

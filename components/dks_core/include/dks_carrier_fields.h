@@ -21,7 +21,7 @@ typedef enum {
  * - `wifiSsid`, `wifiPass`, `wifiClear`: refused when `!wireless_enabled` (p4-eth)
  *   on EVERY carrier; refused on plain `DKS_CARRIER_LAN` even when `wireless_enabled`;
  *   allowed on `BLE`, `LAN_SEC2`, `BLE_SEC2`, `UART` when `wireless_enabled == true`.
- * - `serverUrl`, `ethUseStatic`, `ethIp`, `ethNetmask`, `ethGateway`, `ethDns`,
+ * - `serverHost`, `ethUseStatic`, `ethIp`, `ethNetmask`, `ethGateway`, `ethDns`,
  *   `hostname`: allowed on all carriers.
  * - `baudRate` and any unknown field: refused on all carriers.
  */

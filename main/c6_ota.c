@@ -15,10 +15,10 @@
 #include "esp_attr.h"
 #include "esp_hosted_host_fw_ver.h"
 #include "esp_log.h"
-#include "esp_ota_ops.h"
 #include "esp_task_wdt.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "ota_mgr.h"
 #include "restart_gate.h"
 
 static const char *TAG = "c6_ota";
@@ -71,6 +71,8 @@ esp_err_t c6_ota_ensure_updated(void)
 
     eh_host_coprocessor_fwver_t slave_ver = {0};
     esp_err_t ver_err = eh_host_sys_get_cp_fw_version(&slave_ver);
+    /* A reboot before authenticated welcome would roll a pending P4 image back. */
+    const bool pending_verify = ota_mgr_is_pending_verify();
     if (ver_err == ESP_OK) {
         if (slave_ver.major1 == ESP_HOSTED_VERSION_MAJOR_1 &&
             slave_ver.minor1 == ESP_HOSTED_VERSION_MINOR_1 &&
@@ -94,14 +96,7 @@ esp_err_t c6_ota_ensure_updated(void)
                      (unsigned)ESP_HOSTED_VERSION_PATCH_1);
             return ESP_OK;
         }
-        /* Never reboot the P4 for a C6 SDIO OTA while the P4 itself is PENDING_VERIFY:
-         * rebooting before ws_link's welcome marks the P4 app valid causes the bootloader
-         * to immediately roll the P4 back to the previous OTA slot! */
-        const esp_partition_t *running = esp_ota_get_running_partition();
-        esp_ota_img_states_t ota_state = ESP_OTA_IMG_VALID;
-        if (running != NULL &&
-            esp_ota_get_state_partition(running, &ota_state) == ESP_OK &&
-            ota_state == ESP_OTA_IMG_PENDING_VERIFY) {
+        if (pending_verify) {
             ESP_LOGW(TAG, "P4 app is PENDING_VERIFY; deferring ESP32-C6 OTA until after host OTA is confirmed");
             return ESP_OK;
         }
@@ -112,11 +107,7 @@ esp_err_t c6_ota_ensure_updated(void)
                  (unsigned)ESP_HOSTED_VERSION_MINOR_1,
                  (unsigned)ESP_HOSTED_VERSION_PATCH_1);
     } else {
-        const esp_partition_t *running = esp_ota_get_running_partition();
-        esp_ota_img_states_t ota_state = ESP_OTA_IMG_VALID;
-        if (running != NULL &&
-            esp_ota_get_state_partition(running, &ota_state) == ESP_OK &&
-            ota_state == ESP_OTA_IMG_PENDING_VERIFY) {
+        if (pending_verify) {
             ESP_LOGW(TAG, "P4 app is PENDING_VERIFY and C6 version query failed (%s); deferring C6 OTA",
                      esp_err_to_name(ver_err));
             return ESP_OK;

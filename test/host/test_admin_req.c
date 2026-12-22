@@ -88,7 +88,7 @@ static void test_admin_config_set_validation(void)
         "\"ethNetmask\":\"255.255.255.0\","
         "\"ethGateway\":\"192.0.2.1\","
         "\"ethDns\":\"192.0.2.53\","
-        "\"serverUrl\":\"wss://bridge.example.com/api/bridge/v1\"}";
+        "\"serverHost\":\"bridge.example.com:443\"}";
     TEST_ASSERT_TRUE(dks_admin_parse_request(good, strlen(good), &req, &err));
     TEST_ASSERT_TRUE(req.has_hostname);
     TEST_ASSERT_EQUAL_STRING("gate-bridge-01", req.hostname);
@@ -96,8 +96,8 @@ static void test_admin_config_set_validation(void)
     TEST_ASSERT_TRUE(req.eth_use_static);
     TEST_ASSERT_TRUE(req.has_eth_ip);
     TEST_ASSERT_EQUAL_STRING("192.0.2.10", req.eth_ip);
-    TEST_ASSERT_TRUE(req.has_server_url);
-    TEST_ASSERT_EQUAL_STRING("wss://bridge.example.com/api/bridge/v1", req.server_url);
+    TEST_ASSERT_TRUE(req.has_server_host);
+    TEST_ASSERT_EQUAL_STRING("bridge.example.com:443", req.server_host);
 
     /* Invalid hostname (uppercase / leading dash / >32 chars) */
     const char *bad_host = "{\"type\":\"admin\",\"id\":11,\"op\":\"config_set\",\"hostname\":\"Gate1\"}";
@@ -122,11 +122,11 @@ static void test_admin_config_set_validation(void)
     TEST_ASSERT_EQUAL_STRING("invalid_field", err.code);
     TEST_ASSERT_EQUAL_STRING("ethIp", err.field);
 
-    /* Invalid serverUrl */
-    const char *bad_url = "{\"type\":\"admin\",\"id\":14,\"op\":\"config_set\",\"serverUrl\":\"ws://example.com/api/bridge/v1\"}";
+    /* A full URL is not a server host. */
+    const char *bad_url = "{\"type\":\"admin\",\"id\":14,\"op\":\"config_set\",\"serverHost\":\"wss://example.com/api/bridge/v1\"}";
     TEST_ASSERT_FALSE(dks_admin_parse_request(bad_url, strlen(bad_url), &req, &err));
     TEST_ASSERT_EQUAL_STRING("invalid_field", err.code);
-    TEST_ASSERT_EQUAL_STRING("serverUrl", err.field);
+    TEST_ASSERT_EQUAL_STRING("serverHost", err.field);
 
     /* Empty ethGateway and ethDns are accepted */
     const char *empty_gw_dns =
@@ -138,19 +138,15 @@ static void test_admin_config_set_validation(void)
     TEST_ASSERT_TRUE(req.has_eth_dns);
     TEST_ASSERT_EQUAL_STRING("", req.eth_dns);
 
-    /* serverUrl >= DKS_ADMIN_SERVER_URL_MAX (192) is rejected */
-    char long_url_req[512];
-    char long_url[DKS_ADMIN_SERVER_URL_MAX + 16];
-    const char *url_prefix = "wss://example.com/";
-    size_t uplen = strlen(url_prefix);
-    memcpy(long_url, url_prefix, uplen);
-    memset(long_url + uplen, 'a', DKS_ADMIN_SERVER_URL_MAX - uplen);
-    long_url[DKS_ADMIN_SERVER_URL_MAX] = '\0';
-    snprintf(long_url_req, sizeof(long_url_req),
-             "{\"type\":\"admin\",\"id\":16,\"op\":\"config_set\",\"serverUrl\":\"%s\"}", long_url);
-    TEST_ASSERT_FALSE(dks_admin_parse_request(long_url_req, strlen(long_url_req), &req, &err));
+    char long_host_req[256];
+    char long_host[DKS_URL_HOST_MAX + 1U];
+    memset(long_host, 'a', DKS_URL_HOST_MAX);
+    long_host[DKS_URL_HOST_MAX] = '\0';
+    snprintf(long_host_req, sizeof(long_host_req),
+             "{\"type\":\"admin\",\"id\":16,\"op\":\"config_set\",\"serverHost\":\"%s\"}", long_host);
+    TEST_ASSERT_FALSE(dks_admin_parse_request(long_host_req, strlen(long_host_req), &req, &err));
     TEST_ASSERT_EQUAL_STRING("invalid_field", err.code);
-    TEST_ASSERT_EQUAL_STRING("serverUrl", err.field);
+    TEST_ASSERT_EQUAL_STRING("serverHost", err.field);
 }
 
 static void test_admin_radio_at_validation_and_budget(void)

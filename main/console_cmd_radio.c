@@ -1,4 +1,5 @@
 #include "console_internal.h"
+#include "dks_url_host.h"
 
 /* Wave F11 (CC-11, CC-12, DC-24): static buffers & one-slot hand-over (off 8 KB console stack) */
 typedef enum {
@@ -205,6 +206,9 @@ static void cmd_radio_txn(const char *const *cmds, size_t count)
 
 static const char *e220_err_sentence(const char *code)
 {
+    if (strcmp(code, "e220_readback_failed") == 0) {
+        return "the stick accepted the write, but its settings could not be read back";
+    }
     if (strcmp(code, "e220_no_reply") == 0) {
         return "no reply from the E220 module; flip the SH-L1A switch to Config mode and retry";
     }
@@ -628,10 +632,13 @@ static int cmd_login_fn(int argc, char **argv)
     if (!ws_bridge_is_connected()) {
         bridge_config_t cfg;
         config_store_get(&cfg);
-        bool has_server = (cfg.server_url[0] != '\0');
+        bool has_server = (cfg.server_host[0] != '\0');
         mbedtls_platform_zeroize(&cfg, sizeof(cfg));
         if (!has_server) {
-            write_str("Offline: no server URL configured. Run 'server set wss://<host>/api/bridge/v1' first.\r\n");
+            snprintf(s_out_buf, sizeof(s_out_buf),
+                     "Offline: no server host configured. Run 'server set <host>' first"
+                     " (connects to wss://<host>%s).\r\n", BRIDGE_DEFAULT_PATH);
+            write_str(s_out_buf);
         } else {
             write_str("Offline: server sign-in unavailable (local settings still work without sign-in)\r\n");
         }

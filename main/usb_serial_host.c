@@ -4,12 +4,14 @@
 #include <string.h>
 #include "dks_usb_serial.h"
 #include "esp_log.h"
+#include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/stream_buffer.h"
 #include "freertos/task.h"
 #include "radio_txn.h"
+#include "restart_gate.h"
 #include "usb/cdc_acm_host.h"
 #include "usb/usb_host.h"
 
@@ -19,6 +21,8 @@ static const char *TAG = "usb_serial_host";
 #define USB_RCT_STREAM_SIZE  2048
 #define USB_CDC_BUF_SIZE     512
 #define USB_OPEN_TIMEOUT_MS  250
+#define USB_DEV_MUTEX_SLICE_MS   1000U
+#define USB_DEV_MUTEX_MAX_SLICES 15U
 
 static const dks_usb_allow_entry_t s_usb_allowlist[] = {
     { CONFIG_DKS_USB_VID, CONFIG_DKS_USB_PID, DKS_USB_DRV_CDC_ACM, "CH343" },
@@ -206,12 +210,21 @@ static void usb_host_lib_task(void *arg)
     }
 }
 
-/* Bounded (2.5 s) take, retried until acquired, so a stuck holder is visible rather than silent. */
-static void take_dev_mutex_bounded(void)
+static bool take_dev_mutex_bounded(void)
 {
-    while (xSemaphoreTake(s_dev_mutex, pdMS_TO_TICKS(2500)) != pdTRUE) {
-        ESP_LOGW(TAG, "s_dev_mutex contended >2.5 s; retrying");
+    for (uint32_t i = 0; i < USB_DEV_MUTEX_MAX_SLICES; i++) {
+        if (xSemaphoreTake(s_dev_mutex, pdMS_TO_TICKS(USB_DEV_MUTEX_SLICE_MS)) == pdTRUE) {
+            return true;
+        }
+        if (esp_task_wdt_status(NULL) == ESP_OK) {
+            (void)esp_task_wdt_reset();
+        }
+        if (i == 4U || i == 9U) {
+            ESP_LOGW(TAG, "s_dev_mutex contended >%u s; retrying", (unsigned)(i + 1U));
+        }
     }
+    ESP_LOGE(TAG, "s_dev_mutex timed out after %u s", (unsigned)USB_DEV_MUTEX_MAX_SLICES);
+    return false;
 }
 
 static void usb_device_task(void *arg)
@@ -253,7 +266,10 @@ static void usb_device_task(void *arg)
             continue;
         }
 
-        take_dev_mutex_bounded();
+        if (!take_dev_mutex_bounded()) {
+            (void)cdc_acm_host_close(dev);
+            continue;
+        }
         s_cdc_dev = dev;
 
         portENTER_CRITICAL(&s_stats_lock);
@@ -304,7 +320,11 @@ static void usb_device_task(void *arg)
             (void)xTaskNotifyWait(0, UINT32_MAX, &notify_bits, portMAX_DELAY);
         }
 
-        take_dev_mutex_bounded();
+        if (!take_dev_mutex_bounded()) {
+            /* Restart rather than leave the disconnected handle published or close it unlocked. */
+            dks_restart_force_now(DKS_RESTART_REASON_AUTO_RECOVERY);
+            return;
+        }
         if (s_cdc_dev != NULL) {
             (void)cdc_acm_host_close(s_cdc_dev);
             s_cdc_dev = NULL;

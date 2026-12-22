@@ -104,19 +104,19 @@ static void test_ota_release_id_and_url_build(void)
 
     char url[DKS_OTA_URL_MAX];
     TEST_ASSERT_EQUAL(DKS_OTA_OK,
-                      dks_ota_build_url("wss://gate.example.com/api/bridge/v1", "rel-1", url, sizeof(url)));
+                      dks_ota_build_url("gate.example.com", "rel-1", url, sizeof(url)));
     TEST_ASSERT_EQUAL_STRING("https://gate.example.com/api/bridge/v1/ota/rel-1", url);
 
     TEST_ASSERT_EQUAL(DKS_OTA_OK,
-                      dks_ota_build_url("wss://GATE.EXAMPLE.COM:443/api/bridge/v1", "rel_2", url, sizeof(url)));
+                      dks_ota_build_url("GATE.EXAMPLE.COM.:443", "rel_2", url, sizeof(url)));
     TEST_ASSERT_EQUAL_STRING("https://gate.example.com:443/api/bridge/v1/ota/rel_2", url);
 
     TEST_ASSERT_EQUAL(DKS_OTA_ERR_INVALID_RELEASE,
-                      dks_ota_build_url("wss://gate.example.com/api/bridge/v1", "../bad", url, sizeof(url)));
+                      dks_ota_build_url("gate.example.com", "../bad", url, sizeof(url)));
     TEST_ASSERT_EQUAL(DKS_OTA_ERR_INVALID_FIELD,
-                      dks_ota_build_url("https://gate.example.com/api/bridge/v1", "rel-1", url, sizeof(url)));
+                      dks_ota_build_url("wss://gate.example.com/api/bridge/v1", "rel-1", url, sizeof(url)));
     TEST_ASSERT_EQUAL(DKS_OTA_ERR_INVALID_FIELD,
-                      dks_ota_build_url("ws://gate.example.com/api/bridge/v1", "rel-1", url, sizeof(url)));
+                      dks_ota_build_url("gate.example.com:444", "rel-1", url, sizeof(url)));
 }
 
 static void test_ota_http_status_sha_size_and_guards(void)

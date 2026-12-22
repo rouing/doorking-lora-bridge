@@ -11,44 +11,11 @@ static bool is_valid_host_label_char(unsigned char c)
            c == '-' || c == '.';
 }
 
-bool dks_url_parse_wss(const char *url, dks_wss_url_t *out)
+static bool parse_authority(const char *authority, const char *auth_end, dks_wss_url_t *out)
 {
-    if (!url || strncmp(url, "wss://", 6) != 0) {
+    const char *colon = memchr(authority, ':', (size_t)(auth_end - authority));
+    if (colon && (auth_end - colon != 4 || memcmp(colon, ":443", 4) != 0)) {
         return false;
-    }
-
-    for (const char *p = url; *p != '\0'; p++) {
-        unsigned char c = (unsigned char)*p;
-        if (c <= 0x20U || c == 0x7FU) {
-            return false;
-        }
-        if (c == '?' || c == '#') {
-            return false;
-        }
-    }
-
-    const char *authority = url + 6;
-    const char *path = strchr(authority, '/');
-    if (!path || strcmp(path, "/api/bridge/v1") != 0) {
-        return false;
-    }
-
-    const char *auth_end = path;
-    if (auth_end == authority) {
-        return false;
-    }
-
-    const char *colon = NULL;
-    for (const char *p = authority; p < auth_end; p++) {
-        if (*p == '@') {
-            return false;
-        }
-        if (*p == ':') {
-            if (colon != NULL) {
-                return false;
-            }
-            colon = p;
-        }
     }
 
     const char *host_end = colon ? colon : auth_end;
@@ -77,40 +44,32 @@ bool dks_url_parse_wss(const char *url, dks_wss_url_t *out)
         }
     }
 
-    uint16_t port = 443U;
-    bool has_port = false;
-    if (colon != NULL) {
-        const char *port_str = colon + 1;
-        size_t port_len = (size_t)(auth_end - port_str);
-        if (port_len == 0 || port_len > 5) {
-            return false;
-        }
-        uint32_t port_val = 0;
-        for (size_t i = 0; i < port_len; i++) {
-            unsigned char c = (unsigned char)port_str[i];
-            if (c < '0' || c > '9') {
-                return false;
-            }
-            port_val = port_val * 10U + (uint32_t)(c - '0');
-        }
-        /* DC-1: port 443 only, no leading zeros */
-        if (port_val != 443U || port_len != 3U) {
-            return false;
-        }
-        port = 443U;
-        has_port = true;
-    }
-
     if (out) {
         for (size_t i = 0; i < host_len; i++) {
             out->host[i] = (char)tolower((unsigned char)authority[i]);
         }
         out->host[host_len] = '\0';
-        out->port = port;
-        out->has_port = has_port;
+        out->port = 443U;
+        out->has_port = colon != NULL;
     }
 
     return true;
+}
+
+bool dks_url_parse_host(const char *authority, dks_wss_url_t *out)
+{
+    return authority && parse_authority(authority, authority + strlen(authority), out);
+}
+
+bool dks_url_parse_wss(const char *url, dks_wss_url_t *out)
+{
+    if (!url || strncmp(url, "wss://", 6) != 0) {
+        return false;
+    }
+    const char *authority = url + 6;
+    const char *path = strchr(authority, '/');
+    return path && strcmp(path, BRIDGE_DEFAULT_PATH) == 0 &&
+           parse_authority(authority, path, out);
 }
 
 bool dks_url_is_valid_wss(const char *url)

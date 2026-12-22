@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include "esp_err.h"
 #include "dks_cfg_validate.h"
+#include "dks_url_host.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -36,7 +37,7 @@ typedef struct {
     uint16_t syslog_port;
     bool net_wdt_enabled;
     uint32_t net_wdt_timeout_s;
-    char server_url[CONFIG_SERVER_URL_MAX];
+    char server_host[DKS_URL_AUTHORITY_MAX];
     char ntp_server[65];
     bool ntp_enabled;
     char timezone[65];
@@ -50,7 +51,7 @@ typedef struct {
 typedef esp_err_t (*config_store_mutator_t)(bridge_config_t *cfg, void *ctx);
 
 void config_store_defaults(bridge_config_t *cfg);
-bool config_store_is_host_allowed(const char *server_url);
+bool config_store_is_host_allowed(const char *server_host);
 bool config_store_validate(const bridge_config_t *cfg);
 esp_err_t config_store_load(void);
 esp_err_t config_store_update(config_store_mutator_t fn, void *ctx);

@@ -27,22 +27,22 @@
 #include "restart_gate.h"
 #include "sec2_mgr.h"
 #include "usb_serial_host.h"
+#include "wifi_mgr.h"
 #include "ws_bridge.h"
 
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
 #include "dks_bt_policy.h"
 #include "dks_sec2_session.h"
 #include "prov_ble.h"
-#include "wifi_mgr.h"
 #endif
 
 static const char *TAG = "prov_mgr";
 
 static SemaphoreHandle_t s_mutex = NULL;
+#ifdef CONFIG_DKS_ENABLE_WIRELESS
 /* Serialises decide-and-apply of BLE start/stop (supervisor, admin, console callers). Lock order:
  * s_bt_apply_mutex -> s_mutex. Never taken from the NimBLE host task. */
 static SemaphoreHandle_t s_bt_apply_mutex = NULL;
-#ifdef CONFIG_DKS_ENABLE_WIRELESS
 static dks_bt_policy_t s_bt_policy;
 static bool s_ble_active = false;
 #endif
@@ -257,12 +257,14 @@ bool prov_mgr_is_ble_active(void)
 
 esp_err_t prov_mgr_init(void)
 {
+#ifdef CONFIG_DKS_ENABLE_WIRELESS
     if (!s_bt_apply_mutex) {
         s_bt_apply_mutex = xSemaphoreCreateMutex();
         if (!s_bt_apply_mutex) {
             return ESP_ERR_NO_MEM;
         }
     }
+#endif
     if (!s_mutex) {
         s_mutex = xSemaphoreCreateMutex();
         if (!s_mutex) {
@@ -336,14 +338,14 @@ static esp_err_t write_error_json(const char *err_code, char *out, size_t out_si
     return ESP_OK;
 }
 
-static esp_err_t write_field_not_allowed_json(const char *field, char *out, size_t out_size)
+static esp_err_t write_field_error_json(const char *code, const char *field, char *out, size_t out_size)
 {
     cJSON *obj = cJSON_CreateObject();
     if (!obj) {
-        return write_error_json("field_not_allowed", out, out_size);
+        return write_error_json(code, out, out_size);
     }
     cJSON_AddBoolToObject(obj, "ok", false);
-    cJSON_AddStringToObject(obj, "error", "field_not_allowed");
+    cJSON_AddStringToObject(obj, "error", code);
     cJSON_AddStringToObject(obj, "field", field ? field : "");
     bool ok = cJSON_PrintPreallocated(obj, out, (int)out_size, false);
     cJSON_Delete(obj);
@@ -383,18 +385,11 @@ esp_err_t prov_mgr_build_info_json(char *out, size_t out_size, bool include_clai
     ws_bridge_get_status(&ws);
     eth_mgr_get_status(&eth);
 
-    bool is_wifi = false;
-#ifdef CONFIG_DKS_ENABLE_WIRELESS
     wifi_status_t wsts;
     wifi_mgr_get_status(&wsts);
-    is_wifi = wsts.connected;
-    const bool wireless_enabled = true;
-#else
-    const bool wireless_enabled = false;
-#endif
 
     const char *net_link = "none";
-    if (is_wifi) {
+    if (wsts.connected) {
         net_link = "wifi";
     } else if (eth.link_up || eth.has_ip) {
         net_link = "ethernet";
@@ -438,13 +433,13 @@ esp_err_t prov_mgr_build_info_json(char *out, size_t out_size, bool include_clai
         .identifying = prov_mgr_is_identifying(),
         .ble_reason = ble_reason,
         .claim_code = claim_code,
-        .wireless_enabled = wireless_enabled,
+        .wireless_enabled = DKS_WIRELESS_ENABLED,
         .ext_led_gpio = CONFIG_DKS_EXT_LED_GPIO,
         .ext_btn_gpio = CONFIG_DKS_EXT_BTN_GPIO,
         .net_link = net_link,
         .eth_use_static = cfg.eth_use_static,
         .hostname = cfg.hostname,
-        .server_url = cfg.server_url,
+        .server_host = cfg.server_host,
         .server_stage = derive_server_stage(&ws),
         .server_state = ws_bridge_server_state_str(ws.server_state),
         .serial_ready = ws.serial_ready,
@@ -511,19 +506,18 @@ static esp_err_t apply_configure_impl(bridge_config_t *next, const bridge_config
     const cJSON *root = ctx->root;
     const bridge_config_t *const cur = cur_p;
 
-    const cJSON *srv = cJSON_GetObjectItemCaseSensitive(root, "serverUrl");
+    const cJSON *srv = cJSON_GetObjectItemCaseSensitive(root, "serverHost");
     if (srv != NULL) {
         if (!cJSON_IsString(srv) || !srv->valuestring) {
-            ctx->err_code = "invalid_server_url";
+            ctx->err_code = "invalid_server_host";
             return ESP_ERR_INVALID_ARG;
         }
         size_t srv_len = strlen(srv->valuestring);
-        if (srv_len >= sizeof(next->server_url) ||
-            (srv_len > 0U && !dks_url_is_valid_wss(srv->valuestring))) {
-            ctx->err_code = "invalid_server_url";
+        if (srv_len > 0U && !dks_url_parse_host(srv->valuestring, NULL)) {
+            ctx->err_code = "invalid_server_host";
             return ESP_ERR_INVALID_ARG;
         }
-        memcpy(next->server_url, srv->valuestring, srv_len + 1U);
+        memcpy(next->server_host, srv->valuestring, srv_len + 1U);
     }
 
     const cJSON *eth_static = cJSON_GetObjectItemCaseSensitive(root, "ethUseStatic");
@@ -624,7 +618,7 @@ static esp_err_t apply_configure_impl(bridge_config_t *next, const bridge_config
                             (strcmp(cur->wifi_ssid, next->wifi_ssid) != 0) ||
                             (strcmp(cur->wifi_pass, next->wifi_pass) != 0) ||
                             (strcmp(cur->hostname, next->hostname) != 0) ||
-                            (strcmp(cur->server_url, next->server_url) != 0);
+                            (strcmp(cur->server_host, next->server_host) != 0);
 
     if (ctx->restart_required) {
         dks_restart_action_t action = dks_restart_gate_reserve(DKS_RESTART_COMMAND);
@@ -714,7 +708,11 @@ esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json,
         const cJSON *bv = cJSON_GetObjectItemCaseSensitive(root, "boardVariant");
         const cJSON *sz = cJSON_GetObjectItemCaseSensitive(root, "size");
         const cJSON *sh = cJSON_GetObjectItemCaseSensitive(root, "sha256");
-        if (!cJSON_IsString(bv) || !cJSON_IsNumber(sz) || sz->valuedouble < 1.0 ||
+        if (!cJSON_IsString(bv)) {
+            cJSON_Delete(root);
+            return write_field_error_json("invalid_field", "boardVariant", resp_buf, resp_size);
+        }
+        if (!cJSON_IsNumber(sz) || sz->valuedouble < 1.0 ||
             sz->valuedouble > 16777216.0 || !cJSON_IsString(sh)) {
             cJSON_Delete(root);
             return write_error_json("invalid_field", resp_buf, resp_size);
@@ -728,6 +726,9 @@ esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json,
                                              err, sizeof(err));
         cJSON_Delete(root);
         if (oerr != ESP_OK) {
+            if (strcmp(err, "invalid_field") == 0) {
+                return write_field_error_json(err, "boardVariant", resp_buf, resp_size);
+            }
             return write_error_json(err[0] ? err : "ota_failed", resp_buf, resp_size);
         }
         int n = snprintf(resp_buf, resp_size,
@@ -758,11 +759,6 @@ esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json,
     }
 
     if (strcmp(op, "configure") == 0) {
-#ifdef CONFIG_DKS_ENABLE_WIRELESS
-        const bool wireless_enabled = true;
-#else
-        const bool wireless_enabled = false;
-#endif
         const dks_prov_carrier_t core_carrier = to_core_carrier(carrier);
 
         for (const cJSON *child = root->child; child != NULL; child = child->next) {
@@ -772,8 +768,8 @@ esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json,
             if (strcmp(child->string, "op") == 0) {
                 continue;
             }
-            if (!dks_carrier_field_allowed(core_carrier, wireless_enabled, child->string)) {
-                esp_err_t err = write_field_not_allowed_json(child->string, resp_buf, resp_size);
+            if (!dks_carrier_field_allowed(core_carrier, DKS_WIRELESS_ENABLED, child->string)) {
+                esp_err_t err = write_field_error_json("field_not_allowed", child->string, resp_buf, resp_size);
                 cJSON_Delete(root);
                 return err;
             }

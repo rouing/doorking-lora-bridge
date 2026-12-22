@@ -1,29 +1,6 @@
 #include "dks_at_profile.h"
 #include <string.h>
 
-#if (defined(DKS_RADIO_PROFILE_VERIFIED) && DKS_RADIO_PROFILE_VERIFIED) || \
-    (defined(CONFIG_DKS_RADIO_PROFILE_VERIFIED) && (CONFIG_DKS_RADIO_PROFILE_VERIFIED != 0))
-#  if !defined(DKS_AT_PROFILE_BENCH_ID)
-#    error "CONFIG_DKS_RADIO_PROFILE_VERIFIED requires DKS_AT_PROFILE_BENCH_ID to be defined"
-#  endif
-#  define DKS_AT_ENTRY_REPLY         ""
-#  define DKS_AT_ALREADY_IN_AT_REPLY ""
-#  define DKS_AT_OK_REPLY            ""
-#  define DKS_AT_ERR_REPLY           ""
-#  define DKS_AT_EXIT_REPLY          ""
-_Static_assert(sizeof(DKS_AT_PROFILE_BENCH_ID) > 1,
-               "DKS_AT_PROFILE_BENCH_ID must be non-empty when CONFIG_DKS_RADIO_PROFILE_VERIFIED is enabled");
-_Static_assert(sizeof(DKS_AT_ENTRY_REPLY) > 1 && sizeof(DKS_AT_OK_REPLY) > 1 &&
-               sizeof(DKS_AT_ERR_REPLY) > 1 && sizeof(DKS_AT_EXIT_REPLY) > 1,
-               "verified radio profile requires non-empty replies");
-#else
-#  define DKS_AT_ENTRY_REPLY         ""
-#  define DKS_AT_ALREADY_IN_AT_REPLY ""
-#  define DKS_AT_OK_REPLY            ""
-#  define DKS_AT_ERR_REPLY           ""
-#  define DKS_AT_EXIT_REPLY          ""
-#endif
-
 static bool is_trigger_echo_or_prefix(const char *s)
 {
     static const char k_trigger[] = "+++\r\n";
@@ -41,21 +18,15 @@ static bool is_trigger_echo_or_prefix(const char *s)
 }
 
 static const dks_at_profile_t s_default_profile = {
-    .entry_reply = DKS_AT_ENTRY_REPLY,
-    .already_in_at_reply = DKS_AT_ALREADY_IN_AT_REPLY,
-    .ok_reply = DKS_AT_OK_REPLY,
-    .err_reply = DKS_AT_ERR_REPLY,
-    .exit_reply = DKS_AT_EXIT_REPLY,
+    .entry_reply = "",
+    .already_in_at_reply = "",
+    .ok_reply = "",
+    .err_reply = "",
+    .exit_reply = "",
     .query_names = {NULL},
     .query_count = 0,
-#if (defined(DKS_RADIO_PROFILE_VERIFIED) && DKS_RADIO_PROFILE_VERIFIED) || \
-    (defined(CONFIG_DKS_RADIO_PROFILE_VERIFIED) && (CONFIG_DKS_RADIO_PROFILE_VERIFIED != 0))
-    .verified = true,
-    .bench_id = DKS_AT_PROFILE_BENCH_ID,
-#else
     .verified = false,
     .bench_id = NULL,
-#endif
 };
 
 const dks_at_profile_t *dks_at_profile_default(void)

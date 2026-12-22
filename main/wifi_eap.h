@@ -38,7 +38,7 @@ typedef struct {
     bool pass_set;
 } wifi_eap_summary_t;
 
-#if CONFIG_DKS_ENABLE_WIRELESS
+#ifdef CONFIG_DKS_ENABLE_WIRELESS
 
 esp_err_t wifi_eap_load(wifi_eap_config_t *out);
 esp_err_t wifi_eap_save(const wifi_eap_config_t *cfg);

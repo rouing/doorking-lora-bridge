@@ -12,6 +12,8 @@
 #include "dks_ota_policy.h"
 #include "dks_sec2_session.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "host/ble_att.h"
 #include "host/ble_hs.h"
 #include "host/ble_uuid.h"
@@ -29,6 +31,8 @@ static const char *TAG = "prov_ble";
 
 #define BLE_RX_BUF_SIZE   2048
 #define BLE_RESP_BUF_SIZE 1024
+#define BLE_NOTIFY_MAX_ATTEMPTS 3U
+#define BLE_NOTIFY_RETRY_MS     15U
 
 /* d9a40000-7b3c-4f2e-9a1d-6c8e5f102b00 (little-endian) */
 static const ble_uuid128_t k_svc_uuid = BLE_UUID128_INIT(
@@ -186,15 +190,20 @@ static void send_notify_chunked(const char *data, size_t len)
         if (chunk > chunk_max) {
             chunk = chunk_max;
         }
-        struct os_mbuf *om = ble_hs_mbuf_from_flat(data + off, (uint16_t)chunk);
-        if (!om) {
-            ESP_LOGW(TAG, "Failed allocating notify mbuf; terminating connection");
-            (void)ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
-            return;
+        int rc = 0;
+        for (unsigned attempt = 0; attempt < BLE_NOTIFY_MAX_ATTEMPTS; attempt++) {
+            if (attempt != 0U) {
+                vTaskDelay(pdMS_TO_TICKS(BLE_NOTIFY_RETRY_MS));
+            }
+            struct os_mbuf *om = ble_hs_mbuf_from_flat(data + off, (uint16_t)chunk);
+            /* NimBLE consumes om on every return path. */
+            rc = om ? ble_gatts_notify_custom(conn, s_ctrl_val_handle, om) : BLE_HS_ENOMEM;
+            if (rc != BLE_HS_ENOMEM && rc != BLE_HS_EBUSY) {
+                break;
+            }
         }
-        int rc = ble_gatts_notify_custom(conn, s_ctrl_val_handle, om);
         if (rc != 0) {
-            ESP_LOGW(TAG, "ble_gatts_notify_custom failed (rc=%d); terminating connection", rc);
+            ESP_LOGW(TAG, "BLE notification failed (rc=%d); terminating connection", rc);
             (void)ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
             return;
         }

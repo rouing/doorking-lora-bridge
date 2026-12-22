@@ -8,12 +8,13 @@ This document specifies the device-side WebSocket wire contract (**DC-1 through 
 
 ### `DC-1` — Endpoint and URL Validation (`UD-F8 = C`, `UD-F12`, `UD-F13`)
 - **URL format:** `wss://<host>[:443]/api/bridge/v1` over port `443` using an HTTP/1.1 WebSocket upgrade with Mbed TLS CA-bundle verification enabled.
-- **No compiled-in host allow-list (`UD-F12`):** `<host>` may be any valid ASCII hostname (`1..253` characters of `[A-Za-z0-9.-]`, no leading/trailing dot or hyphen).
+- **No compiled-in host allow-list (`UD-F12`):** `<host>` may contain ASCII letters, digits, hyphens, and dots. Leading dots, consecutive dots, and leading or trailing hyphens are rejected; a single trailing FQDN dot is allowed.
 - **Strict parser (`dks_url_parse_wss`):**
-  - Scheme must be `wss://` (case-insensitive). `ws://` and `https://` are rejected.
+  - The bridge adds the exact `wss://` scheme and `/api/bridge/v1` path when dialing. Neither is accepted in the provisioned `serverHost` field.
   - Port must be omitted or explicitly `:443`. Any other port (such as `:8443`) is rejected.
   - Path must be `/api/bridge/v1` (exact case-sensitive match; no trailing slash, query string `?`, fragment `#`, userinfo `@`, whitespace, or control characters).
-- **Default build URL (`UD-F13`):** `CONFIG_DKS_DEFAULT_SERVER_URL` is `""` in tracked files. When empty, a fresh or reset bridge does not dial until `serverUrl` is configured locally. Console `reset-settings` (`CC-14`) restores `serverUrl` to `CONFIG_DKS_DEFAULT_SERVER_URL`.
+- **Host-only provisioning:** `serverHost` accepts a bare host of up to 127 ASCII bytes before removing a trailing FQDN dot, with optional `:443` (131 bytes total). The bridge stores it only as `server_host`. The old URL setting is not read or migrated: use app-only USB-C flashing and reprovision the host for this transition, never OTA.
+- **Default build host (`UD-F13`):** `CONFIG_DKS_DEFAULT_SERVER_HOST` is empty by default. A fresh or reset bridge does not dial until `serverHost` is configured locally unless a default host was compiled in.
 
 ### `DC-2` — Device Identity Key (`UD-F9`, `UD-F23`)
 Each bridge authenticates with an ECDSA P-256 key pair via PSA Crypto on ESP-IDF v6.1.1. The public key travels on the wire as a base64-encoded 91-byte SubjectPublicKeyInfo (SPKI) DER structure. At boot, firmware inspects eFuse (`esp_efuse_find_purpose(ESP_EFUSE_KEY_PURPOSE_ECDSA_KEY_P256, &blk)`) to select the key source:
@@ -39,12 +40,12 @@ When an upgrade attempt fails before `101 Switching Protocols`, the bridge waits
 | HTTP Status / Failure | Reconnect Back-Off | Persisted Across Software Restart (`AD-23`) |
 |---|---|---|
 | `400 Bad Request` | `5 min` (`300 s`) | No |
-| `403 Forbidden`, `404 Not Found` | `30 min` (`1,800 s`) | Yes (`>= 30 min`, bound to `serverUrl`) |
-| `3xx` (any HTTP redirect) | `30 min` (`1,800 s`) | Yes (`>= 30 min`, bound to `serverUrl`) |
+| `403 Forbidden`, `404 Not Found` | `30 min` (`1,800 s`) | Yes (`>= 30 min`, bound to the dialed URL) |
+| `3xx` (any HTTP redirect) | `30 min` (`1,800 s`) | Yes (`>= 30 min`, bound to the dialed URL) |
 | `429 Too Many Requests`, `503 Service Unavailable` | `60 s` | No |
 | Any other HTTP status or network/TLS failure | Exponential `1 s -> 60 s` with jitter | No |
 
-Waits of 30 minutes or longer are saved in `RTC_NOINIT_ATTR` for the current `serverUrl` and cleared on power-on reset, `reset-settings`, or `factory-reset`.
+Waits of 30 minutes or longer are saved in `RTC_NOINIT_ATTR` for the current dialed URL and cleared on power-on reset, `reset-settings`, or `factory-reset`.
 
 ---
 
@@ -53,7 +54,7 @@ Waits of 30 minutes or longer are saved in `RTC_NOINIT_ATTR` for the current `se
 ### `DC-5` — Challenge / Auth Proof and Connection Guard (`conn_guard.c`)
 1. **Server `challenge`:** Immediately after upgrading to WebSocket (`101 Switching Protocols`), the server sends:
    ```json
-   {"type":"challenge","v":1,"nonce":"<43-char base64url>","serverTime":"2026-12-14T18:30:00Z"}
+   {"type":"challenge","v":1,"nonce":"<43-char base64url>","serverTime":"2026-12-14T18:30:00.000Z"}
    ```
 2. **Device `auth`:** Within `10 s`, the bridge responds with:
    ```json
@@ -69,7 +70,7 @@ Waits of 30 minutes or longer are saved in `RTC_NOINIT_ATTR` for the current `se
    ```text
    dks-bridge-auth-v1\n<host>\n<deviceId>\n<nonce>
    ```
-    using ECDSA-P256 with SHA-256 (`PSA_ALG_ECDSA(PSA_ALG_SHA_256)`), converting the 64-byte `(r || s)` PSA output to canonical ASN.1 DER before base64 encoding. `<host>` is the lowercase hostname extracted from `serverUrl` with no `:443` port and no trailing dot (for example, `bridge.example.test`).
+    using ECDSA-P256 with SHA-256 (`PSA_ALG_ECDSA(PSA_ALG_SHA_256)`), converting the 64-byte `(r || s)` PSA output to canonical ASN.1 DER before base64 encoding. `<host>` is the lowercase hostname without `:443` or a trailing dot (for example, `bridge.example.test`).
 4. **Strict ordering (`conn_guard.c`):**
    - The bridge answers only the **first** `challenge` on a connection; a second `challenge` is rejected and closes the connection.
    - The bridge ignores any `welcome` received before `auth` has been sent on that connection.
@@ -125,7 +126,7 @@ Waits of 30 minutes or longer are saved in `RTC_NOINIT_ATTR` for the current `se
 - `"hw_ecdsa"`: included only when `keySource == "ecdsa_efuse"`.
 - `"identify_led"`: included only when `CONFIG_DKS_EXT_LED_GPIO >= 0`.
 - `"boot_button"`: included only when `CONFIG_DKS_EXT_BTN_GPIO >= 0`.
-- `"radio_at"`: included only when `CONFIG_DKS_RADIO_PROFILE_VERIFIED=y` (after bench check `B-2`).
+- `"radio_at"`: included only when `dks_at_profile_validate(dks_at_profile_default())` passes (`s_default_profile.verified = true` with measured replies and `bench_id` after bench check `B-2`).
 - `"local_auth"`: included from Wave F10 (`v1.8.0`, Protocomm Security 2 local sign-in & break-glass local user, `DC-23`, `DC-26`, `RC-22`, `RC-23`).
 - Added in subsequent waves: `"console_auth"` (Wave F11), `"ota"` (Wave F12), and `"stick_update"` (reserved for conditional Wave F9).
 
@@ -305,7 +306,7 @@ If `+++\r\n` is forwarded during a board session, the bridge reports `radio_comm
 
 ### `DC-25` — Network HTTPS OTA Progress, Result & Rollback (`AD-42`, `RC-24`–`RC-26`, `INV-32`, Wave F12)
 - `hello.features` includes `"ota"` when network OTA support is compiled in.
-- **Same-host HTTPS pull (no URL on wire, no redirects):** `ota_start` (`RC-24`) carries only `releaseId` (`^[A-Za-z0-9_-]{1,64}$`), `version`, `boardVariant`, `sha256`, `size`, `otaToken`, and optional `pqSig`. The device builds `https://<serverUrl host>/api/bridge/v1/ota/<releaseId>` itself and sends `Authorization: Bearer <otaToken>`. Any `3xx` HTTP response is refused immediately with `ota_redirect_refused` (0 requests to the redirect target).
+- **Same-host HTTPS pull (no URL on wire, no redirects):** `ota_start` (`RC-24`) carries only `releaseId` (`^[A-Za-z0-9_-]{1,64}$`), `version`, `boardVariant`, `sha256`, `size`, `otaToken`, and optional `pqSig`. The device builds `https://<serverHost>/api/bridge/v1/ota/<releaseId>` itself and sends `Authorization: Bearer <otaToken>`. Any `3xx` HTTP response is refused with `ota_redirect_refused`.
 - **288-byte header & digest verification:** Before calling `esp_ota_begin()`, the device buffers at least the first `288` bytes of the response body and verifies `esp_app_desc_t` (`magic_word == 0xABCD5432` at offset `32` and `project_name == "dks-bridge-<boardVariant>"` at offset `80`). After streaming `size` bytes, it verifies exact byte count, SHA-256 (`ota_sha256_mismatch`), and RSA-3072 signature (`ota_verify_failed`).
 - **Device -> server `ota_progress`:** `{"type":"ota_progress","releaseId":"<id>","bytesWritten":<n>,"totalBytes":<n>,"percent":0..100}`, emitted through `text_pacer.c` whenever `percent` advances by `>= 10` percentage points or `>= 2 s` have elapsed since the previous frame (whichever comes first), plus a final `100%` frame.
 - **Device -> server `ota_result`:** `{"type":"ota_result","releaseId":"<id>","ok":true,"version":"<ver>"}` before rebooting into `ESP_OTA_IMG_PENDING_VERIFY`, or `{"type":"ota_result","releaseId":"<id>","ok":false,"error":"<RC-13 ota_* code>"}` on failure or `ota_abort`.
@@ -416,7 +417,7 @@ Request on BLE, UART0, or `POST /api/prov/cmd`: `{"op":"info"}` (or `GET /api/pr
 | `network.link` | `"ethernet"` \| `"wifi"` \| `"none"` | Active local network interface |
 | `network.ipv4Mode` | `"dhcp"` \| `"static"` | Ethernet IPv4 configuration mode |
 | `network.hostname` | `string` (`1..32` chars `[a-z0-9-]`) | Configured local hostname |
-| `server.url` | `string` | Configured `wss://` server URL, or `""` when unconfigured |
+| `server.host` | `string` | Configured host with optional `:443`, or `""` when unconfigured |
 | `server.stage` | `"no_network"` \| `"dns"` \| `"tls"` \| `"upgrade"` \| `"auth"` \| `"connected"` | Current outbound WebSocket connection stage |
 | `server.state` | `"pending"` \| `"unassigned"` \| `"assigned"` \| `"unknown"` | Last registration state reported by the server in `welcome` / `state` (`"unknown"` when not yet welcomed) |
 | `serialReady` | `boolean` | `true` when the `1A86:55D3` USB LoRa stick is open |
@@ -435,7 +436,7 @@ Legacy fields `publicKeySpkiB64`, `state`, `server.selected`, `status.*` (`lastE
 
 | Field | BLE (`p4-wifi6` only, unlinked / Sec2) | LAN HTTP (plain, unlinked only) | LAN HTTP (Security 2, linked, Wave F10) | USB-C UART0 | Server (`config_set`, Wave F6) |
 |---|---|---|---|---|---|
-| `serverUrl` (`DC-1` form, any valid host, `UD-F12`) | Yes | Yes (`UD-F5`) | Yes | Yes (also `server set <url>`) | Yes (`RC-7`, 300 s auto-revert trial) |
+| `serverHost` (bare host with optional `:443`, `DC-1`) | Yes | Yes (`UD-F5`) | Yes | Yes (also `server set <host>`) | Yes (`RC-7`, 300 s auto-revert trial) |
 | `wifiSsid`, `wifiPass` | Yes (`p4-wifi6` only) | **No** (`field_not_allowed`; Wi-Fi passwords never travel over plain LAN HTTP) | **Yes (`p4-wifi6` only)** (AES-256-GCM encrypted, `PC-17`; `field_not_allowed` on `p4-eth`) | Yes (`p4-wifi6` only; `field_not_allowed` on `p4-eth`) | **No** (`LS-5`) |
 | `wifiClear: true` (clears both; Wi-Fi driver uses `WIFI_STORAGE_RAM`) | Yes (`p4-wifi6` only) | **No** (`field_not_allowed`) | Yes (`p4-wifi6` only; `field_not_allowed` on `p4-eth`) | Yes (`p4-wifi6` only; `field_not_allowed` on `p4-eth`) | **No** (`LS-5`) |
 | `ethUseStatic`, `ethIp`, `ethNetmask`, `ethGateway`, `ethDns` | Yes | Yes | Yes | Yes | Yes (`RC-7`, 300 s trial) |
@@ -443,7 +444,7 @@ Legacy fields `publicKeySpkiB64`, `state`, `server.selected`, `status.*` (`lastE
 | `baudRate` | **Removed** | **Removed** | **Removed** | **Removed** (fixed `19200`, `UD-F4 = A`) | **Removed** (fixed `19200`, `UD-F4 = A`) |
 
 - **Field validation rules:**
-  - `serverUrl`: Must satisfy `dks_url_parse_wss` (`DC-1`). Invalid URL -> `invalid_server_url`.
+  - `serverHost`: Must satisfy `DC-1` host-only validation. Invalid host -> `invalid_server_host`.
   - `hostname`: `1..32` lowercase ASCII `[a-z0-9-]` (case-normalized to lowercase, no leading or trailing `-`). Invalid -> `invalid_hostname`.
   - `ethUseStatic`: `boolean`. When `true`, `ethIp`, `ethNetmask`, and `ethGateway` (plus optional `ethDns`) must be valid unicast IPv4 dotted quads with a contiguous netmask and gateway on the same subnet (`dks_ipv4_validate_static`). Invalid -> `invalid_ipv4`.
   - `wifiSsid` / `wifiPass` (`p4-wifi6` only on allowed carriers): `wifiSsid` `1..32` bytes; `wifiPass` `""` (open network) or `8..63` printable ASCII characters. Invalid -> `invalid_wifi`.
@@ -452,7 +453,7 @@ Legacy fields `publicKeySpkiB64`, `state`, `server.selected`, `status.*` (`lastE
   {"ok":true,"op":"configure","configured":true,"restart":true}
   ```
 - **Restart gate (`AD-38`, Task F3.10):**
-  - Any `configure` that changes network settings, Wi-Fi, `hostname`, or `serverUrl` schedules a software restart after `1.2 s` (`"restart": true`) through `dks_restart()`. Because the Local Claim Code is stored in `RTC_NOINIT_ATTR` (`DC-15`, `UD-F27 = B`), it survives this restart unchanged.
+  - Any `configure` that changes network settings, Wi-Fi, `hostname`, or `serverHost` schedules a software restart after `1.2 s` (`"restart": true`). The Local Claim Code survives this restart unchanged.
   - If a board session currently holds the serial port, a restarting `configure` is refused on every carrier with `session_open` (or `busy` if an RCT or pending restart is active) and nothing is saved.
   - Between an accepted restarting `configure` and the reboot 1.2 s later, new board sessions are refused with `session_ack` `busy` (`"reason":"restarting"`, `DC-11`).
 
@@ -464,7 +465,7 @@ Legacy fields `publicKeySpkiB64`, `state`, `server.selected`, `status.*` (`lastE
 
 ### `PC-9` — Local Resets (`UD-F4 = A`, `UD-F13` – `UD-F15`, `UD-F22`, `UD-F23`)
 Because `GPIO35` (`BOOT`) is shared with Ethernet RMII `TXD1`, the primary local reset paths are the USB-C UART0 console commands **`reset-settings`** and **`factory-reset`** (`CC-14`, Wave F5), mirrored by optional 5 s / 15 s external button holds only when `CONFIG_DKS_EXT_BTN_GPIO >= 0`:
-- **`reset-settings`:** Erases NVS namespace `bridge_cfg` (clearing `configured`, `linked`, break-glass local user credentials, clock floor, trial state, and persisted backoff wait), restores `serverUrl` to `CONFIG_DKS_DEFAULT_SERVER_URL` (`""` by default), clears the `RTC_NOINIT_ATTR` record, rotates to a fresh Local Claim Code on next boot, and returns the bridge to open first-time setup while keeping the P-256 device identity key.
+- **`reset-settings`:** Erases NVS namespace `bridge_cfg`, restores the server host to `CONFIG_DKS_DEFAULT_SERVER_HOST` (empty by default), clears the persisted backoff wait, rotates the Local Claim Code on next boot, and returns to open first-time setup while keeping the device identity key.
 - **`factory-reset`:** Performs `reset-settings` and also erases NVS namespace `bridge_id`. On unlocked bench units (`keySource == "nvs_sw"`), a new P-256 keypair is generated on next boot; on locked production units (`keySource == "ecdsa_efuse"`), the hardware-sealed key in `BLOCK_KEY5` is permanent in eFuse and cannot be erased.
 - **RAM-only Wi-Fi driver storage (`p4-wifi6`, Task F3.4):** `sdkconfig.defaults.wifi6` keeps `# CONFIG_WIFI_RMT_NVS_ENABLED is not set` and `main/wifi_mgr.c` sets `wifi_init_config_t.nvs_enable = 0` and calls `esp_wifi_set_storage(WIFI_STORAGE_RAM)` immediately after `esp_wifi_init()`, ensuring no Wi-Fi credentials are written to flash by the driver on either the ESP32-P4 host or the ESP32-C5 SDIO slave.
 
@@ -472,7 +473,7 @@ Because `GPIO35` (`BOOT`) is shared with Ethernet RMII `TXD1`, the primary local
 The device private key is never readable or exportable over any provisioning carrier, console command, or server message. On locked production units (`keySource == "ecdsa_efuse"`), `BLOCK_KEY5` is additionally hardware read-protected in eFuse.
 
 ### `PC-11` — `configured` Device State Flag (`UD-F13`, `UD-F22`)
-`configured` is an explicit boolean flag stored in NVS namespace `bridge_cfg`. A fresh or `reset-settings` bridge reports `"configured": false` and dials `CONFIG_DKS_DEFAULT_SERVER_URL` if non-empty, or does not dial when `CONFIG_DKS_DEFAULT_SERVER_URL` is `""` (`UD-F13`). The first successful `configure` operation sets `configured = true`. The server's registration state is reported separately in `server.state` (`PC-5`).
+`configured` is an explicit boolean flag stored in NVS namespace `bridge_cfg`. A fresh or `reset-settings` bridge reports `"configured": false` and only dials if `CONFIG_DKS_DEFAULT_SERVER_HOST` is set (`UD-F13`). The first successful `configure` operation sets `configured = true`. The server's registration state is reported separately in `server.state` (`PC-5`).
 
 ### `PC-12` — Release Build Outputs (`UD-F20`, `DC-27`, `RC-26`)
 Per release, `tools/release.sh` builds both `p4-eth` and `p4-wifi6` and writes all artifacts into a single flat `dist/<version>/` directory:
@@ -527,7 +528,7 @@ All provisioning carriers return errors in the shape `{"ok":false,"error":"<code
 | `invalid_json` | `400 Bad Request` | Malformed JSON body or missing/non-object root |
 | `unknown_op` | `400 Bad Request` | Missing `"op"` or value other than `"info"`, `"identify"`, `"configure"` |
 | `field_not_allowed` | `400 Bad Request` | Unknown field, field forbidden on this carrier (e.g. `wifiPass` on plain HTTP), or Wi-Fi field on `p4-eth` (includes `"field":"<name>"`) |
-| `invalid_server_url` | `400 Bad Request` | `serverUrl` failed `DC-1` validation (`wss://<host>[:443]/api/bridge/v1`) |
+| `invalid_server_host` | `400 Bad Request` | `serverHost` failed `DC-1` validation (`<host>[:443]`, no scheme or path) |
 | `invalid_hostname` | `400 Bad Request` | `hostname` is not `1..32` characters of `[a-z0-9-]` or starts/ends with `-` |
 | `invalid_ipv4` | `400 Bad Request` | Static Ethernet IPv4 address, netmask, gateway, or DNS failed validation |
 | `invalid_wifi` | `400 Bad Request` | `wifiSsid` (`1..32` bytes) or `wifiPass` (`""` or `8..63` printable ASCII) invalid |
@@ -600,19 +601,19 @@ Legacy error codes `server_host_not_allowed`, `provisioning_window_closed`, `ide
    - `Content-Security-Policy: default-src 'none'; script-src 'sha256-<script hash>'; style-src 'sha256-<style hash>'; connect-src 'self'; img-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`
    - Zero `Access-Control-*` headers (`PC-14`).
    - **Build-time CSP generation and static lint (`tools/gen_setup_csp.py`):** `main/setup_page.html` contains **at most one** `<script>` element and **at most one** `<style>` element. Before `setup_page.html` is embedded, `tools/gen_setup_csp.py` computes the base64-encoded SHA-256 digests of the exact UTF-8 bytes inside `<script>...</script>` and `<style>...</style>` and emits `setup_page_csp.h` containing the complete `Content-Security-Policy` header value (`'unsafe-inline'` and `'unsafe-eval'` are never used). The build fails if `setup_page.html` contains more than one `<script>` or `<style>`, any external `src=` or `href=`, any inline event handler (`on*=`), any `style=` attribute, any `javascript:` URL, or any occurrence of `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval(`, or `new Function`. Dynamic UI state changes use CSS classes or `element.style.<prop>` via the CSSOM.
-3. **`?serverUrl=` query-string handoff (`Round 4 C-3 / G-8`):**
-   - The DoorKing web app opens the setup page via top-level navigation to `http://<bridge-ip-or-host>/?serverUrl=<encodeURIComponent(bridgeUrl)>` (avoiding browser Mixed Content blocks cleanly across Chrome, Safari, iOS Safari, and Firefox).
+3. **`?serverHost=` query-string handoff (`Round 4 C-3 / G-8`):**
+   - The DoorKing web app opens the setup page via top-level navigation to `http://<bridge-ip-or-host>/?serverHost=<encodeURIComponent(bridgeHost)>`.
    - On load, the page script:
-     1. Reads `new URLSearchParams(window.location.search).get("serverUrl")`.
+     1. Reads the `serverHost` query parameter.
      2. Immediately strips the query string from the address bar via `window.history.replaceState(null, "", window.location.pathname)`.
      3. Ignores the parameter completely if `info.linked === true` (a linked bridge only changes settings inside a Security 2 session).
-     4. Validates the parameter against the exact `DC-1` pattern `^wss:\/\/[A-Za-z0-9.-]{1,253}(:443)?\/api\/bridge\/v1$` (with hostname label checks: no leading/trailing dot or hyphen). If invalid, ignores the value and displays `The link carried an invalid server address.` via `.textContent`.
-     5. If valid, pre-populates only the server URL input's `.value` and renders the target hostname next to it via `.textContent`.
+     4. Validates the host against `DC-1`. If invalid, ignores the value and displays `The link carried an invalid server address.`
+     5. If valid, pre-populates the server host input and displays the target host via `.textContent`.
      6. **Never auto-submits:** the operator must explicitly click the Save button to apply the configuration.
 4. **Untrusted string rendering safety:**
-   - Because any host on the LAN can write `serverUrl` or `hostname` while the bridge is unlinked (`UD-F5`), the setup page treats every string returned by `/api/prov/info` (`deviceId`, `claimCode`, `boardVariant`, `chipRev`, `firmware`, `network.hostname`, `server.url`, `server.stage`, `server.state`) as untrusted input and writes them strictly via `.textContent` or input `.value`.
+   - Because any host on the LAN can write `serverHost` or `hostname` while the bridge is unlinked (`UD-F5`), the setup page treats every string returned by `/api/prov/info` as untrusted and writes it strictly via `.textContent` or input `.value`.
 5. **Unlinked and linked modes (`linked == false` vs `linked == true`):**
-   - **Unlinked (`linked == false`):** Fetches `GET /api/prov/info` on load, displays `deviceId`, the unlinked `claimCode` (`XXXX-XXXX`, with copy buttons), `boardVariant`, `chipRev`, `firmware`, network status, and server connection stage, and submits `serverUrl`, `hostname`, and Ethernet IPv4 DHCP/static settings via same-origin `POST /api/prov/cmd` (`X-DKS-Bridge: 1`) plus Identify (`{"op":"identify","seconds":5}`). **Never renders or submits Wi-Fi credentials over plain HTTP** (`PC-7`, `INV-14`).
+   - **Unlinked (`linked == false`):** Displays info including the unlinked `claimCode` (`XXXX-XXXX`). Submits `serverHost`, `hostname`, and Ethernet IPv4 DHCP/static settings via same-origin `POST /api/prov/cmd` (`X-DKS-Bridge: 1`). **Never renders or submits Wi-Fi credentials over plain HTTP** (`PC-7`, `INV-14`).
    - **Linked (`linked == true`, Wave F10):** Renders a local Security 2 sign-in form (username + server-issued one-time grant or offline break-glass secret) and runs the full 2-round Protocomm Security 2 handshake (`POST /api/prov/sec2/session`) and encrypted ops (`POST /api/prov/sec2/cmd`) using **pure-JS SHA-512 + AES-256-GCM (`patch_ver = 1` nonce counter) + native `BigInt` 3072-bit SRP6a (`ESP_NG_3072`) + `crypto.getRandomValues()`** without relying on `window.crypto.subtle` (unavailable on plain `http://` LAN IPs and `.local` hosts). Enforces single-flight `/sec2/cmd` requests and discard-on-error (`PC-17`). Once signed in, supports `info`, `identify`, and `configure` (including Wi-Fi fields when `features` includes `"wifi"`, hidden on `p4-eth`).
 6. **Strict scope ceiling (`FW-1`, `LS-1`, `INV-36`):**
    - The local HTTP server exposes **only** provisioning. There is **no** local firmware/OTA upload, **no** AT-command HTTP endpoint, **no** local log viewer, **no** `/api/reboot` or `/api/factory-reset` HTTP endpoint, and **no** Wi-Fi SoftAP fallback.
@@ -674,7 +675,7 @@ Legacy error codes `server_host_not_allowed`, `provisioning_window_closed`, `ide
 | `help` | Both (`p4-eth`, `p4-wifi6`) | Lists commands available on this compiled board variant |
 | `id` | Both | Prints `Bridge ID: xxxx-xxxx-xxxx-xxxx` |
 | `claim-code` | Both | Prints active `RTC_NOINIT_ATTR` Crockford Base32 `XXXX-XXXX` claim code while `linked == 0`, or linked notice when `linked == 1` (`CC-13`) |
-| `status` | Both | Prints firmware, `boardVariant`, `chipRev`, `keySource`, `linked`, uptime, reset reason, identity-init reason (`D-6`), active link, IPv4 mode/address, `serverUrl` and stage, `server.state`, serial ready and fixed `19200` baud, USB VID:PID, `radio` state, profile verified flag, internal/PSRAM heap minimums, crash summary if present (`AD-26`, auto-erased after display), and held-back log line count (`AD-37`) |
+| `status` | Both | Prints firmware, `boardVariant`, `chipRev`, `keySource`, `linked`, uptime, reset reason, identity-init reason (`D-6`), active link, IPv4 mode/address, server host/stage/state, serial ready and fixed `19200` baud, USB VID:PID, `radio` state, profile verified flag, internal/PSRAM heap minimums, crash summary if present (`AD-26`, auto-erased after display), and held-back log line count (`AD-37`) |
 | `net` | Both | Shows Ethernet IPv4 mode (`dhcp` or `static`), static IPv4 parameters, and `hostname` |
 | `net dhcp` | Both | Saves DHCP mode; prints `Saved. Restarting in 2 s.` and restarts via `dks_restart()` |
 | `net static <ip> <netmask> [<gateway> [<dns>]]` | Both | Validates static IPv4 values (`dks_ipv4_validate_static`); saves; prints `Saved. Restarting in 2 s.` and restarts |
@@ -683,9 +684,9 @@ Legacy error codes `server_host_not_allowed`, `provisioning_window_closed`, `ide
 | `wifi off` | `p4-wifi6` only | Clears Wi-Fi credentials in `bridge_cfg` (driver holds no flash copy, `WIFI_STORAGE_RAM`); restarts (hidden on `p4-eth`) |
 | `setup-wifi` | `p4-wifi6` only | Interactive dual-band 2.4/5 GHz scan and RAM-only test join (`CC-7`; hidden on `p4-eth`) |
 | `ble start` | `p4-wifi6` only | Starts BLE immediately when `linked == 1` and offline, Security 2 required (`CC-13`; hidden on `p4-eth`) |
-| `server` | Both | Prints configured `serverUrl` or `(not set)` |
-| `server set <url>` | Both | Validates `DC-1` `wss://<host>[:443]/api/bridge/v1` URL (`UD-F12`); saves `serverUrl`; restarts |
-| `server clear` | Both | Resets `serverUrl` to `CONFIG_DKS_DEFAULT_SERVER_URL` (`""` by default, `UD-F13`); restarts |
+| `server` | Both | Prints configured server host or `(not configured)` |
+| `server set <host[:443]>` | Both | Stages the `DC-1` server host. Save and restart to apply. |
+| `server clear` | Both | Stages replacing the server host with `CONFIG_DKS_DEFAULT_SERVER_HOST` (empty by default). Save and restart to apply. |
 | `radio` | Both | Prints `radio` state (`ok`, `busy`, `unknown`), fixed serial speed (`19200`), and `profile: verified\|unverified` |
 | `radio at <cmd> [<cmd> ...]` | Both | Runs one Radio Command Transaction (RCT) with `1..8` grammar-checked commands fitting the `20,000 ms` budget (`CC-8`, `RC-9`) |
 | `radio recover` | Both | Runs one RCT with `0` commands (`+++\r\n` entry + `AT+EXIT\r\n` exit) to recover from `"unknown"` / `radio_command_mode` |
@@ -713,7 +714,7 @@ Legacy error codes `server_host_not_allowed`, `provisioning_window_closed`, `ide
 - Every prompt times out after `60 s` with `Cancelled.`, and both the `60 s` input waits and `20 s` join wait are sliced into `<= 5 s` intervals to feed the 30 s Task Watchdog (`D-7`).
 
 ### `CC-8` — `radio` Console Output and Refusal Messages
-When `CONFIG_DKS_RADIO_PROFILE_VERIFIED=y` and a Radio Command Transaction succeeds:
+When `s_default_profile` in `components/dks_core/src/at_profile.c` is verified and a Radio Command Transaction succeeds:
 ```text
 Entering command mode... confirmed.
 > AT+PWR=22
@@ -722,7 +723,7 @@ Leaving command mode... confirmed. Radio back in stream mode.
 ```
 - Stick replies are printed verbatim (up to `256` bytes per command, or `1,024` bytes for `AT+HELP`).
 - Refusal and failure lines follow exact canonical wording:
-  - **Profile unverified (default `CONFIG_DKS_RADIO_PROFILE_VERIFIED=n`, `AD-17`):**
+  - **Profile unverified (default `s_default_profile.verified = false`, `AD-17`):**
     `error: radio_profile_unverified: AT control is disabled until the radio's replies are verified on the bench.`
   - **Quiet-line pre-check failed (`Section 2.5`):**
     `error: radio_line_busy: The serial line is not quiet, or a board session was cut short less than a minute ago. Nothing was written. Try again in a minute.`
@@ -777,7 +778,7 @@ Leaving command mode... confirmed. Radio back in stream mode.
 Replace the legacy 5 s and 15 s BOOT button holds on Waveshare ESP32-P4 boards where `GPIO35` (`BOOT`) is shared with Ethernet RMII `TXD1`. Both commands check the restart gate first (`AD-38`, failing with `session_open` or `busy` before prompting or erasing NVS) and either prompt interactively with a `60 s` watchdog-safe timeout (`<= 5 s` slices) or accept `--yes` for scripted bench use:
 - **`reset-settings` [`--yes`]:**
   - Interactive prompt: `Type RESET to erase settings (keeps identity key): `
-  - On confirmation, erases NVS namespace `bridge_cfg` (clearing `configured`, `linked`, `lu_*` local user credentials, certificate clock floor, trial state, and persisted backoff wait, restoring `serverUrl` to `CONFIG_DKS_DEFAULT_SERVER_URL`), clears the `RTC_NOINIT_ATTR` record (generating a fresh Local Claim Code on next boot), preserves the P-256 identity key (`bridge_id` on bench or `BLOCK_KEY5` on locked production), prints `Settings erased. Restarting.`, and reboots via `dks_restart()`.
+  - On confirmation, erases NVS namespace `bridge_cfg`, restores the host to `CONFIG_DKS_DEFAULT_SERVER_HOST`, and generates a fresh Local Claim Code on next boot. Preserves the device identity key, prints `Settings erased. Restarting.`, and reboots.
 - **`factory-reset` [`--yes`]:**
   - Interactive prompt: `Type FACTORY-RESET to erase settings and software identity key: `
   - On confirmation, erases NVS namespaces `bridge_cfg` and `bridge_id`, clears the `RTC_NOINIT_ATTR` record, and reboots via `dks_restart()`.
@@ -805,11 +806,11 @@ Replace the legacy 5 s and 15 s BOOT button holds on Waveshare ESP32-P4 boards w
   - If the server sends `{"type":"session","state":"open","id":<int>}` while `s_owner == RCT` (or while the stick is latched in update mode or a restart is pending), the bridge replies `{"type":"session_ack","id":<int>,"state":"busy","reason":"radio_command"|"radio_update_mode"|"restarting"}`.
 
 ### 7.2 Fail-Closed AT Profile Gate (`AD-17`)
-- Stick reply strings (`entry_reply`, `already_in_at_reply`, `ok_reply`, `err_prefix`, `exit_reply`) and the bitmask of supported query commands live in `components/dks_core/src/at_profile.c` behind `CONFIG_DKS_RADIO_PROFILE_VERIFIED` (default `n`).
-- While `CONFIG_DKS_RADIO_PROFILE_VERIFIED=n` (until bench check `B-2` verifies the stick's exact replies at `19200 8N1` and sets `DKS_AT_PROFILE_BENCH_ID`):
+- Stick reply strings (`entry_reply`, `already_in_at_reply`, `ok_reply`, `err_reply`, `exit_reply`), supported query names (`query_names`, `query_count`), `verified`, and `bench_id` live in `s_default_profile` in `components/dks_core/src/at_profile.c` (default `verified = false`, `bench_id = NULL`).
+- Until bench check `B-2` verifies the stick's exact replies at `19200 8N1`, populates `s_default_profile` with the replies, `.verified = true`, and `.bench_id`:
   - `"radio_at"` is omitted from `hello.features` (`DC-6`);
   - Every `radio at`, `radio recover`, `radio_at`, and `radio_recover` request fails closed in pre-check step 1 with `radio_profile_unverified` before acquiring the serial port or writing any byte.
-- Setting `CONFIG_DKS_RADIO_PROFILE_VERIFIED=y` while the placeholder profile or empty `entry_reply` / echo-only `entry_reply` is present fails at compile time (`#error`).
+- `dks_at_profile_validate()` rejects any profile where `verified` is false, `bench_id` is empty, `entry_reply` (or a non-empty `already_in_at_reply`) is empty or echoes `+++`, `ok_reply`/`err_reply`/`exit_reply` is empty, or `query_names`/`query_count` is invalid.
 
 ### 7.3 20,000 ms Time Budget (`Section 2.4`, `RC-4`)
 Checked before acquiring the serial port or writing any byte:
@@ -830,7 +831,7 @@ Checked before acquiring the serial port or writing any byte:
 Why pre-checks are mandatory: in stream mode, every byte written to the stick goes over the air to the gate DIN radio and into the Series 30 board. A Series 30 relay command is a single ASCII letter (`M`, `P`, `R`, or `T`) followed by 3 mask bytes (`packRelays`), requiring no handshake or master code. Every `AT+<X>...\r\n` command contains `T` followed by 3 bytes (for example, `AT+PWR=22\r\n` contains `T`, `+`, `P`, `W`), and if a prior session was cut short right after sending a relay letter (`M`/`P`/`R`/`T`), even `+++\r\n` (`2B 2B 2B 0D 0A`, where third byte `0x2B` has bit `0x20` = relay 0 set) could complete an unfinished relay command.
 
 Every RCT evaluates these pre-checks in order before writing a single byte:
-1. **Profile verified (`AD-17`):** `CONFIG_DKS_RADIO_PROFILE_VERIFIED=y`, else `radio_profile_unverified`.
+1. **Profile verified (`AD-17`):** `dks_at_profile_validate(dks_at_profile_default())` returns `true` (`s_default_profile.verified = true`, replies populated, and `bench_id` set), else `radio_profile_unverified`.
 2. **Stick present:** USB serial device (`1A86:55D3`) is enumerated and open, else `serial_unavailable`.
 3. **Grammar allow-list (`RC-9`):** All commands (`0` for `radio recover` / `radio_recover`, `1..8` for `radio at` / `radio_at`) pass `dks_at_grammar_check`, else `radio_command_rejected` (with `index`).
 4. **20,000 ms budget (`Section 7.3`):** Total worst-case time `<= 20,000 ms`, else `radio_command_rejected` (with `index`).
@@ -940,8 +941,8 @@ Every `admin` op requires the authenticated server state to be `unassigned` or `
 | Op | Request Fields | Result (`ok: true`) | No Session | Restarts |
 |---|---|---|---|---|
 | `status_get` | — | `RC-6` fields | No | No |
-| `config_get` | — | `hostname`, `ethUseStatic`, `ethIp`, `ethNetmask`, `ethGateway`, `ethDns`, `serverUrl`, `configured` (plus `wifiSsid`, `wifiPassSet` on `p4-wifi6` only) | No | No |
-| `config_set` | Any of `hostname`, `ethUseStatic`, `ethIp`, `ethNetmask`, `ethGateway`, `ethDns`, `serverUrl` (`DC-1` form) | `{"restarting":true,"trialSeconds":300}` or `{"restarting":false}` when nothing changed | Yes | Yes |
+| `config_get` | — | `hostname`, `ethUseStatic`, `ethIp`, `ethNetmask`, `ethGateway`, `ethDns`, `serverHost`, `configured` (plus `wifiSsid`, `wifiPassSet` on wireless variants) | No | No |
+| `config_set` | Any of `hostname`, `ethUseStatic`, `ethIp`, `ethNetmask`, `ethGateway`, `ethDns`, `serverHost` (`DC-1` form) | `{"restarting":true,"trial":true,"trialSeconds":300}` or `{"applied":true,"restarting":false,"trial":false}` | Yes | Yes |
 | `radio_at` | `{"commands":["AT+...", ...]}` | `{"entered":true,"results":[{"command","reply","ok"}],"exitConfirmed":<bool>,"radio":"ok"\|"unknown"}` | Yes | No |
 | `radio_recover` | — | `{"entered":true,"exitConfirmed":<bool>,"radio":"ok"\|"unknown"}` | Yes | No |
 | `restart` | — | `{"restarting":true}`, then restarts after `500 ms` | Yes | Yes |
@@ -953,19 +954,20 @@ Every `admin` op requires the authenticated server state to be `unassigned` or `
 | `ota_abort` *(Wave F12, `RC-25`)* | `{"releaseId"?}` | `{"aborted":true}` | No | No |
 
 - **Failed radio ops:** An `admin_result` with `ok: false` for `radio_at` or `radio_recover` still includes `radio` (post-attempt state), `exitConfirmed` (when exit was attempted), and `results` collected up to the failure (`radio_at`). A failed AT entry returns `ok: false` with `radio_no_entry_reply`.
+- **E220 write confirmation:** `e220_write` returns the read-back settings, or `e220_readback_failed` if the radio accepted the write but could not confirm its settings. The write may have taken effect.
 
 ### `RC-6` — `status_get` Fields
 - **Device & security:** `firmware`, `idf`, `boardVariant` (`"p4-eth"` \| `"p4-wifi6"`), `chipRev`, `keySource` (`"ecdsa_efuse"` \| `"nvs_sw"`), `features`, `flashEncryptionEnabled` (`bool`), `nvsEncrypted` (`bool`), `uptimeS`, `resetReason`, `crash` (`null` or `{"task","pc"}` from the core dump summary, auto-erased after first display).
 - **Memory & stacks:** `heap {"internalFree","internalMinFree","psramFree"}` and `stacks {<task>: <high-water bytes>}`.
 - **Network:** `network {"link","ethLinkUp","ipv4Mode","ipv4","gateway","dns"}` plus `wifiSsid` and `wifiRssi` on `p4-wifi6` (`CONFIG_DKS_ENABLE_WIRELESS=y`) only.
-- **Server & serial:** `server {"url","state"}` and `serial {"ready","baud":19200,"usbVid","usbPid","rxBytes","txBytes","dropped"}`.
+- **Server & serial:** `server {"host","state"}` and `serial {"ready","baud":19200,"usbVid","usbPid","rxBytes","txBytes","dropped"}`. USB IDs are hexadecimal strings when connected and `null` when disconnected. `hello`, `status_get`, and local `info` advertise `serverHost` in `features`.
 - **Radio, config & clock:** `radio {"state","profileVerified","lastResult"}`, `config {"configured","linked","lastChange":"none"|"committed"|"reverted"}`, and `clock {"floorSet","lastServerTimeAt"}`.
 
 ### `RC-7` — `config_set` 300 s Auto-Revert Trial (`AD-20`, `UD-F5`)
-Covers network settings, `hostname`, and `serverUrl`:
-1. The device saves the previous network values and `serverUrl` in NVS (`prev_net`), sets `trial=1`, replies `{"ok":true,"restarting":true,"trialSeconds":300}`, and restarts.
+Covers network settings, `hostname`, and `serverHost`:
+1. The device saves the previous network values and host in NVS (`prev_net`), sets `trial=1`, replies `{"ok":true,"restarting":true,"trial":true,"trialSeconds":300}`, and restarts.
 2. After booting with `trial=1`, receiving `welcome` within **300 s** commits the change (`lastChange="committed"`).
-3. Otherwise, the device restores `prev_net` (including the previous `serverUrl`), sets `lastChange="reverted"`, and restarts through the restart gate.
+3. Otherwise, the device restores `prev_net` (including the previous host), sets `lastChange="reverted"`, and restarts.
 - A power loss during the trial restarts the 300 s timer. Local provisioning changes (`BLE`, `LAN`, `UART0`) do not run as a trial.
 
 ### `RC-8` — Retired (`UD-F4 = A`)

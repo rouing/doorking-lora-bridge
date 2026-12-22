@@ -5,7 +5,7 @@
 
 static bool is_common_field(const char *field_name)
 {
-    return strcmp(field_name, "serverUrl") == 0 ||
+    return strcmp(field_name, "serverHost") == 0 ||
            strcmp(field_name, "ethUseStatic") == 0 ||
            strcmp(field_name, "ethIp") == 0 ||
            strcmp(field_name, "ethNetmask") == 0 ||

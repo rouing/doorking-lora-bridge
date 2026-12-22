@@ -91,7 +91,7 @@ bool dks_ota_is_valid_release_id(const char *release_id)
 }
 
 dks_ota_err_t dks_ota_build_url(
-    const char *server_url,
+    const char *server_host,
     const char *release_id,
     char *out,
     size_t out_cap)
@@ -105,18 +105,12 @@ dks_ota_err_t dks_ota_build_url(
     out[0] = '\0';
 
     dks_wss_url_t parsed;
-    if (!dks_url_parse_wss(server_url, &parsed)) {
+    if (!dks_url_parse_host(server_host, &parsed)) {
         return DKS_OTA_ERR_INVALID_FIELD;
     }
 
-    int n = 0;
-    if (parsed.has_port) {
-        n = snprintf(out, out_cap, "https://%s:%u/api/bridge/v1/ota/%s",
-                     parsed.host, (unsigned)parsed.port, release_id);
-    } else {
-        n = snprintf(out, out_cap, "https://%s/api/bridge/v1/ota/%s",
-                     parsed.host, release_id);
-    }
+    int n = snprintf(out, out_cap, "https://%s%s" BRIDGE_DEFAULT_PATH "/ota/%s",
+                     parsed.host, parsed.has_port ? ":443" : "", release_id);
     if (n <= 0 || (size_t)n >= out_cap) {
         out[0] = '\0';
         return DKS_OTA_ERR_INVALID_FIELD;

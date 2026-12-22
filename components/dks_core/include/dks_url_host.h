@@ -9,12 +9,17 @@ extern "C" {
 #endif
 
 #define DKS_URL_HOST_MAX 128
+#define DKS_URL_AUTHORITY_MAX (DKS_URL_HOST_MAX + sizeof(":443") - 1U)
+#define BRIDGE_DEFAULT_PATH "/api/bridge/v1"
 
 typedef struct {
     char host[DKS_URL_HOST_MAX];
     uint16_t port;
     bool has_port;
 } dks_wss_url_t;
+
+/* Validate a bare bridge host with optional :443, without scheme or path. */
+bool dks_url_parse_host(const char *authority, dks_wss_url_t *out);
 
 /*
  * Parse and validate a bridge server URL:

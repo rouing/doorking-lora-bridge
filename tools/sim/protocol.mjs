@@ -48,41 +48,27 @@ export const HTTP_STATUS_BACKOFF_S = Object.freeze({
   503: 60,
 });
 
-export function parseWssUrl(rawUrl) {
-  if (typeof rawUrl !== 'string' || rawUrl.length === 0) return null;
-  if (/[\x00-\x20\x7f@?#]/.test(rawUrl)) return null;
-  if (!rawUrl.startsWith('wss://')) return null;
-
-  const rest = rawUrl.slice('wss://'.length);
-  const slashIdx = rest.indexOf('/');
-  if (slashIdx <= 0) return null;
-
-  const authority = rest.slice(0, slashIdx);
-  const path = rest.slice(slashIdx);
-  if (path !== BRIDGE_WS_PATH) return null;
-
-  let host = authority;
-  let hasPort = false;
-  const colonIdx = authority.indexOf(':');
-  if (colonIdx !== -1) {
-    if (authority.indexOf(':', colonIdx + 1) !== -1) return null;
-    host = authority.slice(0, colonIdx);
-    const portStr = authority.slice(colonIdx + 1);
-    if (portStr !== '443') return null;
-    hasPort = true;
-  }
+export function parseBridgeHost(authority) {
+  if (typeof authority !== 'string') return null;
+  const hasPort = authority.endsWith(':443');
+  const host = hasPort ? authority.slice(0, -4) : authority;
+  if (host.length === 0 || host.length > 127 || /[^A-Za-z0-9.-]/.test(host)) return null;
 
   const lowerHost = host.toLowerCase();
-  const signedHost = lowerHost.replace(/\.+$/, '');
-  if (signedHost.length === 0 || lowerHost.length >= 128) return null;
-
+  const signedHost = lowerHost.endsWith('.') ? lowerHost.slice(0, -1) : lowerHost;
+  if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(signedHost) || signedHost.includes('..')) return null;
   return {
     host: lowerHost,
     signedHost,
     port: 443,
     hasPort,
-    path: BRIDGE_WS_PATH,
   };
+}
+
+export function parseWssUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.startsWith('wss://') || !rawUrl.endsWith(BRIDGE_WS_PATH)) return null;
+  const parsed = parseBridgeHost(rawUrl.slice('wss://'.length, -BRIDGE_WS_PATH.length));
+  return parsed ? { ...parsed, path: BRIDGE_WS_PATH } : null;
 }
 
 export function isValidWssUrl(rawUrl) {
@@ -230,7 +216,7 @@ export function buildHello({
   linked = false,
   localUserGen = 0,
   claimCodeHash,
-  features = ['local_setup_page', 'admin', 'local_auth', 'console_auth', 'ota'],
+  features = ['local_setup_page', 'admin', 'local_auth', 'console_auth', 'ota', 'serverHost'],
 }) {
   const board = BOARD_FOR_VARIANT[boardVariant];
   if (!board) {

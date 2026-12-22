@@ -44,7 +44,7 @@ void wifi_mgr_tick(void);
 static inline esp_err_t wifi_mgr_init(const bridge_config_t *cfg)
 {
     (void)cfg;
-    return ESP_ERR_NOT_SUPPORTED;
+    return ESP_OK;
 }
 
 static inline void wifi_mgr_get_status(wifi_status_t *out)
@@ -55,6 +55,11 @@ static inline void wifi_mgr_get_status(wifi_status_t *out)
 }
 
 static inline void wifi_mgr_apply_dns(const bridge_config_t *cfg)
+{
+    (void)cfg;
+}
+
+static inline void wifi_mgr_restore_from_config(const bridge_config_t *cfg)
 {
     (void)cfg;
 }

@@ -37,12 +37,7 @@
 #include "radio_txn.h"
 #include "sec2_mgr.h"
 #include "syslog_sink.h"
-#ifdef CONFIG_DKS_ENABLE_WIRELESS
-#include "prov_ble.h"
-#endif
-#if defined(CONFIG_DKS_C6_AUTO_OTA) && CONFIG_DKS_C6_AUTO_OTA
 #include "c6_ota.h"
-#endif
 #include "restart_gate.h"
 #include "usb_serial_host.h"
 #include "wifi_mgr.h"
@@ -50,6 +45,7 @@
 
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
 #include "esp_hosted_bt_host_stack.h"
+#include "prov_ble.h"
 #endif
 
 /* Compile-time reserved GPIO guard for optional external button / LED (C-18, C-30) */
@@ -370,7 +366,7 @@ static void supervisor_task(void *arg)
             eth_mgr_get_status(&eth);
             ws_bridge_get_status(&ws);
 
-            bool ws_configured = (cfg.server_url[0] != '\0');
+            bool ws_configured = (cfg.server_host[0] != '\0');
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
             bool net_expected = eth.link_up || (cfg.wifi_ssid[0] != '\0');
 #else
@@ -459,18 +455,16 @@ void app_main(void)
     /* Start UART0 console before wireless/coprocessor init so dks> never locks up */
     ESP_ERROR_CHECK(console_init());
 
-#if defined(CONFIG_DKS_C6_AUTO_OTA) && CONFIG_DKS_C6_AUTO_OTA
     esp_err_t c6_err = c6_ota_ensure_updated();
     if (c6_err != ESP_OK) {
         ESP_LOGW(TAG, "ESP32-C6 auto-OTA check returned %s; continuing", esp_err_to_name(c6_err));
     }
-#endif
 
-#ifdef CONFIG_DKS_ENABLE_WIRELESS
     esp_err_t wifi_err = wifi_mgr_init(&cfg);
     if (wifi_err != ESP_OK) {
         ESP_LOGE(TAG, "Wi-Fi init failed (%s); continuing on Ethernet", esp_err_to_name(wifi_err));
     }
+#ifdef CONFIG_DKS_ENABLE_WIRELESS
     {
         esp_hosted_bt_host_stack_cfg_t bt = ESP_HOSTED_BT_HOST_STACK_CONFIG_DEFAULT();
         esp_err_t bt_err = esp_hosted_bt_host_stack_setup(&bt);

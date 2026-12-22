@@ -31,7 +31,7 @@ static const char *TAG = "ota_mgr";
 #define OTA_TASK_STACK_BYTES   8192
 #define OTA_TASK_PRIO          5
 #define OTA_HTTP_SLICE_MS      5000
-#define OTA_MAX_STALL_SLICES   12   /* 12 * 5 s = 60 s stall timeout */
+#define OTA_STALL_TIMEOUT_MS   60000ULL
 #define OTA_MAX_DOWNLOAD_MS    900000ULL /* 15-minute total download deadline */
 #define OTA_CHUNK_BUF_BYTES    4096
 
@@ -81,7 +81,7 @@ static struct {
     int64_t last_activity_us;
 } s_local;
 
-static bool partition_is_pending_verify(void)
+bool ota_mgr_is_pending_verify(void)
 {
     const esp_partition_t *running = esp_ota_get_running_partition();
     esp_ota_img_states_t st = ESP_OTA_IMG_UNDEFINED;
@@ -144,6 +144,39 @@ static bool is_abort_requested(void)
         xSemaphoreGive(s_ota_mutex);
     }
     return aborted;
+}
+
+/* Return one chunk or EOF, retrying transport timeouts within the stall and total deadlines. */
+static int ota_http_read_chunk(esp_http_client_handle_t client, void *buf, int len,
+                               uint64_t download_start_ms, bool wdt_subscribed, bool *aborted)
+{
+    uint64_t read_start_ms = now_ms();
+    for (;;) {
+        if (wdt_subscribed) {
+            (void)esp_task_wdt_reset();
+        }
+        if (is_abort_requested()) {
+            *aborted = true;
+            return -1;
+        }
+        uint64_t current_ms = now_ms();
+        if (current_ms - download_start_ms >= OTA_MAX_DOWNLOAD_MS) {
+            ESP_LOGW(TAG, "OTA total download deadline (15 min) exceeded");
+            return -1;
+        }
+        if (current_ms - read_start_ms >= OTA_STALL_TIMEOUT_MS) {
+            ESP_LOGW(TAG, "OTA download stalled");
+            return -1;
+        }
+        int r = esp_http_client_read(client, buf, len);
+        if (r == -ESP_ERR_HTTP_EAGAIN) {
+            continue;
+        }
+        if (r < 0) {
+            ESP_LOGW(TAG, "OTA read error: %d", r);
+        }
+        return r;
+    }
 }
 
 static void update_progress_state(
@@ -271,34 +304,11 @@ static void ota_task(void *arg)
     /* G-4 / C-13: accumulate >= 288 bytes in RAM and verify magic + project_name BEFORE esp_ota_begin */
     uint64_t download_start_ms = now_ms();
     size_t hdr_len = 0U;
-    int stall_slices = 0;
     while (hdr_len < DKS_OTA_APP_DESC_MIN_LEN) {
-        if (wdt_subscribed) {
-            (void)esp_task_wdt_reset();
-        }
-        if ((now_ms() - download_start_ms) >= OTA_MAX_DOWNLOAD_MS) {
-            ESP_LOGW(TAG, "OTA total download deadline (15 min) exceeded");
-            final_err = DKS_OTA_ERR_DOWNLOAD_FAILED;
-            goto cleanup;
-        }
-        if (is_abort_requested()) {
-            aborted_by_req = true;
-            final_err = DKS_OTA_ERR_DOWNLOAD_FAILED;
-            goto cleanup;
-        }
-
-        int r = esp_http_client_read(
-            client, (char *)(s_hdr_buf + hdr_len), (int)(DKS_OTA_APP_DESC_MIN_LEN - hdr_len));
-        if (r == -ESP_ERR_HTTP_EAGAIN) {
-            if (++stall_slices >= OTA_MAX_STALL_SLICES) {
-                ESP_LOGW(TAG, "OTA header read stalled");
-                final_err = DKS_OTA_ERR_DOWNLOAD_FAILED;
-                goto cleanup;
-            }
-            continue;
-        }
+        int r = ota_http_read_chunk(client, s_hdr_buf + hdr_len,
+                                    (int)(DKS_OTA_APP_DESC_MIN_LEN - hdr_len),
+                                    download_start_ms, wdt_subscribed, &aborted_by_req);
         if (r < 0) {
-            ESP_LOGW(TAG, "OTA header read error: %d", r);
             final_err = DKS_OTA_ERR_DOWNLOAD_FAILED;
             goto cleanup;
         }
@@ -307,7 +317,6 @@ static void ota_task(void *arg)
             final_err = DKS_OTA_ERR_DOWNLOAD_FAILED;
             goto cleanup;
         }
-        stall_slices = 0;
         hdr_len += (size_t)r;
     }
 
@@ -354,38 +363,14 @@ static void ota_task(void *arg)
     dks_ota_progress_init(&throttle);
     update_progress_state(&throttle, release_id, total_written, expected_size);
 
-    stall_slices = 0;
     while (total_written < expected_size) {
-        if (wdt_subscribed) {
-            (void)esp_task_wdt_reset();
-        }
-        if ((now_ms() - download_start_ms) >= OTA_MAX_DOWNLOAD_MS) {
-            ESP_LOGW(TAG, "OTA total download deadline (15 min) exceeded");
-            final_err = DKS_OTA_ERR_DOWNLOAD_FAILED;
-            goto cleanup;
-        }
-        if (is_abort_requested()) {
-            aborted_by_req = true;
-            final_err = DKS_OTA_ERR_DOWNLOAD_FAILED;
-            goto cleanup;
-        }
-
         uint32_t remaining = expected_size - total_written;
         int to_read = (remaining > (uint32_t)sizeof(s_chunk_buf))
                           ? (int)sizeof(s_chunk_buf)
                           : (int)remaining;
-        int r = esp_http_client_read(client, (char *)s_chunk_buf, to_read);
-        if (r == -ESP_ERR_HTTP_EAGAIN) {
-            if (++stall_slices >= OTA_MAX_STALL_SLICES) {
-                ESP_LOGW(TAG, "OTA download stalled at %" PRIu32 "/%" PRIu32,
-                         total_written, expected_size);
-                final_err = DKS_OTA_ERR_DOWNLOAD_FAILED;
-                goto cleanup;
-            }
-            continue;
-        }
+        int r = ota_http_read_chunk(client, s_chunk_buf, to_read, download_start_ms,
+                                    wdt_subscribed, &aborted_by_req);
         if (r < 0) {
-            ESP_LOGW(TAG, "OTA body read error: %d", r);
             final_err = DKS_OTA_ERR_DOWNLOAD_FAILED;
             goto cleanup;
         }
@@ -394,8 +379,6 @@ static void ota_task(void *arg)
             final_err = DKS_OTA_ERR_DOWNLOAD_FAILED;
             goto cleanup;
         }
-        stall_slices = 0;
-
         if (psa_hash_update(&hash_op, s_chunk_buf, (size_t)r) != PSA_SUCCESS) {
             final_err = DKS_OTA_ERR_VERIFY_FAILED;
             goto cleanup;
@@ -534,7 +517,7 @@ void ota_mgr_init(void)
         s_ota_mutex = xSemaphoreCreateMutex();
         configASSERT(s_ota_mutex != NULL);
     }
-    bool pending = partition_is_pending_verify();
+    bool pending = ota_mgr_is_pending_verify();
     dks_rollback_deadline_init(&s_rollback_deadline, pending, now_ms());
     s_rollback_triggered = false;
     if (pending) {
@@ -604,8 +587,11 @@ esp_err_t ota_mgr_local_begin(ota_local_transport_t transport,
         local_set_err(err_out, err_cap, "restart_pending");
         return ESP_ERR_INVALID_STATE;
     }
-    if (!board_variant || strcmp(board_variant, CONFIG_DKS_BOARD_VARIANT) != 0) {
-        local_set_err(err_out, err_cap, "variant_mismatch");
+    dks_ota_err_t variant_err = dks_ota_validate_variant(board_variant, CONFIG_DKS_BOARD_VARIANT);
+    if (variant_err != DKS_OTA_OK) {
+        local_set_err(err_out, err_cap, variant_err == DKS_OTA_ERR_VARIANT_MISMATCH
+                                           ? "variant_mismatch"
+                                           : dks_ota_err_code(variant_err));
         return ESP_ERR_INVALID_ARG;
     }
     const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
@@ -617,7 +603,7 @@ esp_err_t ota_mgr_local_begin(ota_local_transport_t transport,
 
     xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
     dks_ota_err_t can_err = dks_ota_can_start_local(
-        s_active, s_local.active, partition_is_pending_verify(), total_size, part ? part->size : 0U);
+        s_active, s_local.active, ota_mgr_is_pending_verify(), total_size, part ? part->size : 0U);
     if (can_err != DKS_OTA_OK) {
         xSemaphoreGive(s_ota_mutex);
         const char *msg = (can_err == DKS_OTA_ERR_IN_PROGRESS) ? "ota_busy" : dks_ota_err_code(can_err);
@@ -917,11 +903,6 @@ bool ota_mgr_local_is_active(void)
     return a;
 }
 
-bool ota_mgr_is_rollback_pending(void)
-{
-    return partition_is_pending_verify();
-}
-
 dks_ota_err_t ota_mgr_start(
     const char *release_id,
     const char *version,
@@ -988,7 +969,7 @@ dks_ota_err_t ota_mgr_start(
         .rct_active = usb_serial_host_txn_active(),
         .stick_update_active = radio_txn_is_update_mode(),
         .ota_in_progress = s_active || s_local.active,
-        .rollback_pending = partition_is_pending_verify(),
+        .rollback_pending = ota_mgr_is_pending_verify(),
     };
     dks_ota_err_t gerr = dks_ota_check_start_guards(&guards);
     if (gerr == DKS_OTA_OK && dks_restart_gate_is_pending()) {
@@ -1001,11 +982,11 @@ dks_ota_err_t ota_mgr_start(
 
     bridge_config_t cfg;
     config_store_get(&cfg);
-    dks_ota_err_t uerr = dks_ota_build_url(cfg.server_url, release_id, s_ota_url, sizeof(s_ota_url));
+    dks_ota_err_t uerr = dks_ota_build_url(cfg.server_host, release_id, s_ota_url, sizeof(s_ota_url));
     mbedtls_platform_zeroize(&cfg, sizeof(cfg));
     if (uerr != DKS_OTA_OK) {
         if (uerr == DKS_OTA_ERR_INVALID_FIELD && invalid_field_out) {
-            *invalid_field_out = "serverUrl";
+            *invalid_field_out = "serverHost";
         }
         xSemaphoreGive(s_ota_mutex);
         return uerr;

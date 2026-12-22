@@ -221,7 +221,7 @@ test("setup_page 3072-bit SRP6a handshake + encrypted /sec2/cmd works end-to-end
   const ids = [
     "deviceId", "claimRow", "claimCode", "boardVariant", "chipRev", "network", "server",
     "loginCard", "loginForm", "loginUser", "loginPass", "loginBtn", "loginMsg",
-    "setupCard", "setupTitle", "setupForm", "serverUrl", "targetHost", "hostname",
+    "setupCard", "setupTitle", "setupForm", "serverHost", "targetHost", "hostname",
     "wifiFields", "wifiSsid", "wifiPass", "wifiClear",
     "ethUseStatic", "staticFields", "ethIp", "ethNetmask", "ethGateway", "ethDns",
     "saveBtn", "identBtn", "logoutBtn", "statusMsg",
@@ -292,7 +292,7 @@ test("setup_page 3072-bit SRP6a handshake + encrypted /sec2/cmd works end-to-end
             linked: true,
             features: ["wifi"],
             network: { link: "ethernet", ipv4Mode: "dhcp", hostname: "dks-bridge" },
-            server: { url: "wss://prod.example.com/api/bridge/v1", stage: "connected", state: "assigned" },
+            server: { host: "prod.example.com", stage: "connected", state: "assigned" },
           }),
         });
       }

@@ -12,6 +12,7 @@ test('RC-6 & DC-21: hello.features includes admin and status_get returns full RC
     connectPort: info.port,
     ca: info.certPem,
     boardVariant: 'p4-wifi6',
+    serialReady: false,
     keySource: 'ecdsa_efuse',
     flashEncryptionEnabled: true,
     nvsEncrypted: true,
@@ -24,6 +25,7 @@ test('RC-6 & DC-21: hello.features includes admin and status_get returns full RC
     await device.waitFor('welcome');
     const conn = await server.waitForDevice(device.deviceId);
     assert.equal(conn.hello.features.includes('admin'), true);
+    assert.equal(conn.hello.features.filter((feature) => feature === 'serverHost').length, 1);
 
     const res = await server.requestAdmin(device.deviceId, 1, 'status_get');
     assert.equal(res.type, 'admin_result');
@@ -33,6 +35,9 @@ test('RC-6 & DC-21: hello.features includes admin and status_get returns full RC
     assert.equal(res.chipRev, '3.0');
     assert.equal(res.keySource, 'ecdsa_efuse');
     assert.equal(res.features.includes('admin'), true);
+    assert.equal(res.features.includes('serverHost'), true);
+    assert.equal(res.server.host, new URL(info.url).host);
+    assert.equal(res.server.url, undefined);
     assert.equal(res.flashEncryptionEnabled, true);
     assert.equal(res.nvsEncrypted, true);
     assert.equal(res.config.lastChange, 'committed');
@@ -41,6 +46,8 @@ test('RC-6 & DC-21: hello.features includes admin and status_get returns full RC
     assert.equal(typeof res.clock.lastServerTimeAt, 'number');
     assert.ok(res.clock.lastServerTimeAt > 0);
     assert.equal(res.serial.baud, 19200);
+    assert.equal(res.serial.usbVid, null);
+    assert.equal(res.serial.usbPid, null);
     assert.equal(typeof res.network.wifiSsid, 'string');
     assert.equal(typeof res.heap.internalFree, 'number');
     assert.equal(typeof res.stacks.admin, 'number');
@@ -70,36 +77,42 @@ test('RC-5 & RC-7: config_get and config_set (unchanged vs 300s trial vs invalid
     const cfg = await server.requestAdmin(device.deviceId, 10, 'config_get');
     assert.equal(cfg.ok, true);
     assert.equal(cfg.hostname, 'dks-bridge-1234');
-    assert.equal(cfg.serverUrl, info.url);
+    const host = new URL(info.url).host;
+    assert.equal(cfg.serverHost, host);
+    assert.equal(cfg.serverUrl, undefined);
     assert.equal(cfg.wifiSsid, undefined);
     assert.equal(cfg.wifiPassSet, undefined);
 
     const unchanged = await server.requestAdmin(device.deviceId, 11, 'config_set', {
       hostname: 'dks-bridge-1234',
-      serverUrl: info.url,
+      serverHost: host,
     });
     assert.equal(unchanged.ok, true);
     assert.equal(unchanged.restarting, false);
+    assert.equal(unchanged.trial, false);
     assert.equal(unchanged.trialSeconds, undefined);
 
     const bad = await server.requestAdmin(device.deviceId, 12, 'config_set', {
-      serverUrl: 'https://bridge.example.test:8443/api/bridge/v1',
+      serverHost: 'wss://bridge.example.test/api/bridge/v1',
     });
     assert.equal(bad.ok, false);
     assert.equal(bad.error, 'invalid_field');
-    assert.equal(bad.field, 'serverUrl');
+    assert.equal(bad.field, 'serverHost');
 
     const changed = await server.requestAdmin(device.deviceId, 13, 'config_set', {
+      serverHost: 'next.example.test:443',
       hostname: 'dks-bridge-new',
       ethUseStatic: true,
       ethIp: '192.0.2.55',
     });
     assert.equal(changed.ok, true);
     assert.equal(changed.restarting, true);
+    assert.equal(changed.trial, true);
     assert.equal(changed.trialSeconds, 300);
 
     const after = await server.requestAdmin(device.deviceId, 14, 'status_get');
     assert.equal(after.config.lastChange, 'committed');
+    assert.equal(after.server.host, 'next.example.test:443');
   } finally {
     await device.disconnect();
     await server.close();

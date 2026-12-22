@@ -83,7 +83,7 @@ Therefore, for **`B-2`**, **`B-3`**, **`B-4`**, **`B-14`** (`radio_at` with hard
 | `B-33` | ESP32-P4 Wireless | `p4-wifi6` ESP32-C5 SDIO bring-up (antenna attached, ECO2+, Wi-Fi 6 + VHCI BLE, C5 NVS zero-credential check) | Wave F3 / F10 | `[ ] Pass` `[ ] Fail` |
 | `B-34` | ESP32-P4 Isolation | `p4-eth` wireless-off verification & sustained 100 Mbps RMII `TXD1` (`GPIO35`) traffic isolation | Wave F1 / F5 | `[ ] Pass` `[ ] Fail` |
 | `B-35` | ESP32-P4 Identity | Local Claim Code (`XXXX-XXXX`), `claimCodeHash` lifecycle, `reset-settings` & `factory-reset` behavior | Wave F2 / F5 / F10 | `[ ] Pass` `[ ] Fail` |
-| `B-36` | ESP32-P4 Setup UI | Embedded `GET /` local setup page across browsers: hash CSP, `?serverUrl=`, pure-JS Security 2 (`subtle === undefined`) | Wave F10 | `[ ] Pass` `[ ] Fail` |
+| `B-36` | ESP32-P4 Setup UI | Embedded `GET /` local setup page across browsers: hash CSP, `?serverHost=`, pure-JS Security 2 (`subtle === undefined`) | Wave F10 | `[ ] Pass` `[ ] Fail` |
 | `B-37` | ESP32-P4 OTA Safety | Cross-variant OTA refusal (`p4-eth` vs `p4-wifi6`) & signed OTA boot on both bench (`nvs_sw`) and locked (`ecdsa_efuse`) | Wave F12 / F13 | `[ ] Pass` `[ ] Fail` |
 | `B-38` | ESP32-P4 Lockdown | *[Hardware-gated, owner go-ahead only]* Locked ESP32-P4 station verification (`BLOCK_KEY5` first, Secure Boot v2, XTS-AES-256) | Wave F13 | `[ ] Pass` `[ ] Fail` |
 | `B-39` | ESP32-P4 Console | USB-C CH343P `DTR`/`RTS` reset and `GPIO35` RMII `TXD1` transmit-error verification on both boards | Wave F1 / F5 | `[ ] Pass` `[ ] Fail` |
@@ -121,7 +121,7 @@ Therefore, for **`B-2`**, **`B-3`**, **`B-4`**, **`B-14`** (`radio_at` with hard
      - (b) the entry reply is not a mere echo of `+++\r\n`;
      - (c) every `RC-9` command leaves the stick in AT mode;
      - (d) the accepted `AT+NETID` range (`0..255` vs `0..65535`);
-     - (e) populate `components/dks_core/src/at_profile.c`, set `DKS_AT_PROFILE_BENCH_ID`, and verify compilation with `CONFIG_DKS_RADIO_PROFILE_VERIFIED=y`.
+     - (e) edit `s_default_profile` in `components/dks_core/src/at_profile.c` with the measured replies (`entry_reply`, `already_in_at_reply`, `ok_reply`, `err_reply`, `exit_reply`, `query_names`/`query_count`), set `.verified = true` and `.bench_id`, and confirm `dks_at_profile_validate(dks_at_profile_default())` passes.
 - **Result:** `[ ] Pass` / `[ ] Fail`
 - **Notes (exact entry/exit strings, `ATE` default, `AT+NETID` range, `TXCH`/`RXCH` formula):**
 
@@ -170,7 +170,7 @@ Therefore, for **`B-2`**, **`B-3`**, **`B-4`**, **`B-14`** (`radio_at` with hard
 #### `B-6` — LAN HTTP Endpoints, Request Guards & Dual-Bridge mDNS
 - **References:** `PC-4`, `PC-14`, `PC-21`, `AD-25`, `UD-F5`
 - **Procedure:**
-  1. Verify `GET /` (embedded setup page), `GET /api/prov/info`, and `POST /api/prov/cmd` (including setting `serverUrl` on an unlinked bridge without any button press) from a browser and native client.
+  1. Verify `GET /` (embedded setup page), `GET /api/prov/info`, and `POST /api/prov/cmd` (including setting `serverHost` on an unlinked bridge without any button press) from a browser and native client.
   2. Verify `AD-25` request guards:
      - Refuses requests with an unrecognised `Host` header (`403 host_not_allowed`);
      - Accepts absent `Origin` or exact same-origin `http://<validated Host>` (`:80` optional), and refuses any cross-origin, `https://`, or `null` `Origin` (`403 origin_not_allowed`);
@@ -286,7 +286,7 @@ Therefore, for **`B-2`**, **`B-3`**, **`B-4`**, **`B-14`** (`radio_at` with hard
   2. Connect the bridge to `sim-server.mjs` and exercise:
      - `status_get`: verify `boardVariant`, `chipRev`, `keySource`, `features`, `flashEncryptionEnabled`, `nvsEncrypted`, stack high-water marks, heap, USB, Ethernet, and (`p4-wifi6`) Wi-Fi status;
      - `config_get`: verify `wifiSsid`/`wifiPassSet` are omitted on `p4-eth`;
-     - `config_set`: verify 300 s trial commit on `welcome` and automatic revert after 300 s when the new IP/DNS or new `serverUrl` cannot reach `welcome`;
+     - `config_set`: verify `trial: true` on a 300 s trial, commit on `welcome`, and automatic revert after 300 s when the new IP/DNS or `serverHost` cannot reach `welcome`;
      - `restart`: verify clean restart through `dks_restart`;
      - `logs_get`: verify sequence paging (`since`, `next`, `lost`) and confirm zero secrets (`wifi_pass`, `claim_code`, `ota_token`, private keys, nonces) appear in log entries;
      - `radio_at` and `radio_recover`.
@@ -436,7 +436,7 @@ Therefore, for **`B-2`**, **`B-3`**, **`B-4`**, **`B-14`** (`radio_at` with hard
 - **References:** `U-32`, `D-57`, Section `2.5`
 - **Procedure:**
   1. Directly on a Series 30 test board RS-232 port at `19200 8N1`, send a relay command letter (`T`), wait `N` seconds (`N = 1..120 s`), and then send the 3 mask bytes.
-  2. Record the longest `N` for which the board still switches the relay, and verify/adjust the bridge's `60 s` post-cut-short-session RCT hold-off before enabling `CONFIG_DKS_RADIO_PROFILE_VERIFIED=y`.
+  2. Record the longest `N` for which the board still switches the relay, and verify/adjust the bridge's `60 s` post-cut-short-session RCT hold-off before setting `.verified = true` on `s_default_profile` in `components/dks_core/src/at_profile.c`.
 - **Result:** `[ ] Pass` / `[ ] Fail`
 - **Notes (maximum `N` seconds before board times out incomplete relay command):**
 
@@ -445,7 +445,7 @@ Therefore, for **`B-2`**, **`B-3`**, **`B-4`**, **`B-14`** (`radio_at` with hard
 #### `B-25` — [Wave F10] LAN HTTP Protocomm Security 2 End-to-End
 - **References:** `PC-16..PC-20`, `DC-23`, `RC-22`, `RC-23`, `AD-39`
 - **Procedure:**
-  1. **Unlinked (`linked == 0`):** Confirm plain `POST /api/prov/cmd` (with `X-DKS-Bridge: 1`) succeeds for `serverUrl` and refuses `wifiPass` (`field_not_allowed` / requires Security 2).
+  1. **Unlinked (`linked == 0`):** Confirm plain `POST /api/prov/cmd` (with `X-DKS-Bridge: 1`) succeeds for `serverHost` and refuses `wifiPass` (`field_not_allowed` / requires Security 2).
   2. **Linked (`linked == 1`, after `local_user_set`):** Confirm plain `POST /api/prov/cmd` returns `401` (`auth_required`).
   3. **Security 2 session:** Complete `POST /api/prov/sec2/session` (`Content-Type: application/octet-stream`, `X-DKS-Bridge: 1`) + `POST /api/prov/sec2/cmd` using an online `local_auth_grant`; confirm `wifiPass` is accepted on `p4-wifi6` and refused with `field_not_allowed` on `p4-eth`.
   4. **Expiry & lockout:** Confirm the session expires after `300 s` idle, cookie rotation prevents cross-client clobbering while active, and `5` failed `Cmd1` proof attempts trigger a `60 s` transport lockout.
@@ -593,9 +593,9 @@ Therefore, for **`B-2`**, **`B-3`**, **`B-4`**, **`B-14`** (`radio_at` with hard
 - **Procedure:**
   1. Open `http://<bridge-ip>/`, `http://<bridge-ip>:80/`, and `http://<hostname>.local/` across desktop and mobile **Chrome**, **Safari**, and **Firefox**.
   2. Verify response headers: hash-based `Content-Security-Policy` (no `'unsafe-inline'`; confirm inline script and styles execute with zero CSP console violations in every browser), `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and zero CORS headers.
-  3. Verify `?serverUrl=` handoff: visiting `http://<bridge-ip>/?serverUrl=wss://...` prefills the input without auto-submitting, removes the query string via `history.replaceState`, requires clicking Save, and ignores invalid `serverUrl` values.
+  3. Verify `?serverHost=` handoff: visiting `http://<bridge-ip>/?serverHost=bridge.example.test` prefills the input without auto-submitting, removes the query string, requires clicking Save, and ignores invalid host values.
   4. Verify `Origin` enforcement: same-origin `Origin` (including via `:80`) is accepted; cross-origin `Origin` returns `403`.
-  5. **Unlinked view (`linked == 0`):** Confirm `deviceId` and `claimCode` are displayed, network/serverUrl fields save cleanly, and Wi-Fi credential fields are hidden on plain HTTP (`PC-7`).
+  5. **Unlinked view (`linked == 0`):** Confirm `deviceId` and `claimCode` are displayed, network and server host fields save cleanly, and Wi-Fi credential fields are hidden on plain HTTP (`PC-7`).
   6. **Linked view (`linked == 1`):** Confirm `window.crypto.subtle === undefined` on plain `http://`, and verify the embedded pure-JS SHA-512 + AES-256-GCM + `BigInt` 3072-bit SRP6a client completes Security 2 sign-in and `configure` on both desktop and mobile browsers. Record SRP6a handshake duration in ms on desktop and phone.
 - **Result:** `[ ] Pass` / `[ ] Fail`
 - **Notes (desktop & mobile Chrome/Safari/Firefox results, pure-JS SRP6a ms on desktop & phone):**

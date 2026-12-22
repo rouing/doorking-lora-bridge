@@ -23,7 +23,6 @@ typedef struct {
 
 /**
  * Returns the compiled-in default radio AT profile.
- * verified is false unless CONFIG_DKS_RADIO_PROFILE_VERIFIED is defined and non-zero.
  */
 const dks_at_profile_t *dks_at_profile_default(void);
 

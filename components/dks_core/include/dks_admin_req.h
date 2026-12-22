@@ -8,6 +8,7 @@
 #include "dks_e220.h"
 #include "dks_ota_policy.h"
 #include "dks_sec2_session.h"
+#include "dks_url_host.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -17,7 +18,6 @@ extern "C" {
 #define DKS_ADMIN_MAX_RADIO_CMDS    8U
 #define DKS_ADMIN_MAX_RADIO_CMD_LEN 48U
 #define DKS_ADMIN_MAX_LOGS_LEN      2048U
-#define DKS_ADMIN_SERVER_URL_MAX    192U
 #define DKS_ADMIN_SEC2_TTL_DEFAULT  300U
 #define DKS_ADMIN_SEC2_TTL_MIN      30U
 #define DKS_ADMIN_SEC2_TTL_MAX      600U
@@ -68,8 +68,8 @@ typedef struct {
     char eth_gateway[16];
     bool has_eth_dns;
     char eth_dns[16];
-    bool has_server_url;
-    char server_url[DKS_ADMIN_SERVER_URL_MAX];
+    bool has_server_host;
+    char server_host[DKS_URL_AUTHORITY_MAX];
     bool has_mdns_enabled;
     bool mdns_enabled;
     bool has_mdns_hostname;

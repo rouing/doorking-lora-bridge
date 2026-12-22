@@ -1,18 +1,6 @@
 #include "dks_radio_state.h"
+#include "dks_crc32.h"
 #include <stddef.h>
-
-static uint32_t ieee_crc32(const uint8_t *data, size_t len)
-{
-    uint32_t crc = 0xFFFFFFFFU;
-    for (size_t i = 0; i < len; i++) {
-        crc ^= (uint32_t)data[i];
-        for (int b = 0; b < 8; b++) {
-            uint32_t mask = (uint32_t)(-(int32_t)(crc & 1U));
-            crc = (crc >> 1U) ^ (0xEDB88320U & mask);
-        }
-    }
-    return ~crc;
-}
 
 void dks_radio_rtc_clear(dks_radio_rtc_record_t *rec)
 {
@@ -37,7 +25,7 @@ void dks_radio_rtc_encode(
     rec->rct_in_progress = rct_in_progress ? 1U : 0U;
     rec->update_mode_marked = update_mode_marked ? 1U : 0U;
     rec->reserved = 0U;
-    rec->crc32 = ieee_crc32((const uint8_t *)rec, offsetof(dks_radio_rtc_record_t, crc32));
+    rec->crc32 = dks_crc32_ieee((const uint8_t *)rec, offsetof(dks_radio_rtc_record_t, crc32));
 }
 
 bool dks_radio_rtc_decode(
@@ -66,7 +54,7 @@ bool dks_radio_rtc_decode(
         return false;
     }
 
-    uint32_t expected_crc = ieee_crc32((const uint8_t *)rec, offsetof(dks_radio_rtc_record_t, crc32));
+    uint32_t expected_crc = dks_crc32_ieee((const uint8_t *)rec, offsetof(dks_radio_rtc_record_t, crc32));
     if (rec->crc32 != expected_crc ||
         rec->rct_in_progress > 1U ||
         rec->update_mode_marked > 1U ||

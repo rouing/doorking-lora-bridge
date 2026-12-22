@@ -30,7 +30,7 @@ static uint8_t s_lu_salt[DKS_SEC2_SALT_LEN];
 static uint8_t s_lu_ver[DKS_SEC2_VERIFIER_LEN];
 static uint32_t s_lu_gen = 0;
 
-#define CONFIG_PREV_NET_VERSION 1
+#define CONFIG_PREV_NET_VERSION 2
 
 typedef struct {
     uint8_t version;
@@ -40,7 +40,7 @@ typedef struct {
     char eth_netmask[16];
     char eth_gateway[16];
     char eth_dns[16];
-    char server_url[CONFIG_SERVER_URL_MAX];
+    char server_host[DKS_URL_AUTHORITY_MAX];
 } config_prev_net_t;
 
 static esp_err_t clear_trial_keys(nvs_handle_t h);
@@ -60,6 +60,13 @@ static void fill_default_hostname(char *out, size_t out_size)
         snprintf(out, out_size, "doorking-%02x%02x%02x", mac[3], mac[4], mac[5]);
     } else {
         snprintf(out, out_size, "doorking-bridge");
+    }
+}
+
+static void fill_default_server_host(char out[DKS_URL_AUTHORITY_MAX])
+{
+    if (dks_url_parse_host(CONFIG_DKS_DEFAULT_SERVER_HOST, NULL)) {
+        strlcpy(out, CONFIG_DKS_DEFAULT_SERVER_HOST, DKS_URL_AUTHORITY_MAX);
     }
 }
 
@@ -85,8 +92,7 @@ void config_store_defaults(bridge_config_t *cfg)
     cfg->syslog_port = 514;
     cfg->net_wdt_enabled = true;
     cfg->net_wdt_timeout_s = 600;
-    strncpy(cfg->server_url, CONFIG_DKS_DEFAULT_SERVER_URL, sizeof(cfg->server_url) - 1);
-    cfg->server_url[sizeof(cfg->server_url) - 1] = '\0';
+    fill_default_server_host(cfg->server_host);
     cfg->ntp_server[0] = '\0';
     cfg->ntp_enabled = true;
     strlcpy(cfg->timezone, "UTC0", sizeof(cfg->timezone));
@@ -97,9 +103,9 @@ void config_store_defaults(bridge_config_t *cfg)
     cfg->linked = false;
 }
 
-bool config_store_is_host_allowed(const char *server_url)
+bool config_store_is_host_allowed(const char *server_host)
 {
-    return dks_url_is_valid_wss(server_url);
+    return dks_url_parse_host(server_host, NULL);
 }
 
 static bool is_valid_ntp_server(const char *s)
@@ -160,7 +166,7 @@ bool config_store_validate(const bridge_config_t *cfg)
         .eth_netmask = cfg->eth_netmask,
         .eth_gateway = cfg->eth_gateway,
         .eth_dns = cfg->eth_dns,
-        .server_url = cfg->server_url,
+        .server_host = cfg->server_host,
         .baud_rate = DKS_FIXED_BAUD_RATE,
         .data_bits = cfg->data_bits,
         .parity = cfg->parity,
@@ -279,7 +285,7 @@ esp_err_t config_store_load(void)
         }
     }
 
-    read_nvs_str(h, "server_url", loaded.server_url, sizeof(loaded.server_url));
+    read_nvs_str(h, "server_host", loaded.server_host, sizeof(loaded.server_host));
     read_nvs_str(h, "ntp_srv", loaded.ntp_server, sizeof(loaded.ntp_server));
     uint8_t ntp_en = 1;
     if (nvs_get_u8(h, "ntp_en", &ntp_en) == ESP_OK) {
@@ -356,9 +362,8 @@ esp_err_t config_store_load(void)
         }
     }
 
-    if (loaded.server_url[0] == '\0') {
-        strncpy(loaded.server_url, CONFIG_DKS_DEFAULT_SERVER_URL, sizeof(loaded.server_url) - 1);
-        loaded.server_url[sizeof(loaded.server_url) - 1] = '\0';
+    if (loaded.server_host[0] == '\0') {
+        fill_default_server_host(loaded.server_host);
     }
 
     if (!config_store_validate(&loaded)) {
@@ -391,7 +396,7 @@ esp_err_t config_store_load(void)
 
     ESP_LOGI(TAG, "Config loaded: host=%s server=%s baud=%u %u%c%u configured=%d linked=%d",
              loaded.hostname,
-             loaded.server_url[0] ? loaded.server_url : "(unset)",
+             loaded.server_host[0] ? loaded.server_host : "(unset)",
              (unsigned)DKS_FIXED_BAUD_RATE,
              loaded.data_bits,
              loaded.parity == 0 ? 'N' : (loaded.parity == 1 ? 'O' : 'E'),
@@ -423,7 +428,7 @@ static esp_err_t write_cfg_keys(nvs_handle_t h, const bridge_config_t *cfg)
         (err = nvs_set_u16(h, "sys_port", cfg->syslog_port)) != ESP_OK ||
         (err = nvs_set_u8(h, "nwdt_en", cfg->net_wdt_enabled ? 1 : 0)) != ESP_OK ||
         (err = nvs_set_u32(h, "nwdt_s", cfg->net_wdt_timeout_s)) != ESP_OK ||
-        (err = nvs_set_str(h, "server_url", cfg->server_url)) != ESP_OK ||
+        (err = nvs_set_str(h, "server_host", cfg->server_host)) != ESP_OK ||
         (err = nvs_set_str(h, "ntp_srv", cfg->ntp_server)) != ESP_OK ||
         (err = nvs_set_u8(h, "ntp_en", cfg->ntp_enabled ? 1 : 0)) != ESP_OK ||
         (err = nvs_set_str(h, "tz", cfg->timezone)) != ESP_OK ||
@@ -455,8 +460,8 @@ static esp_err_t save_to_nvs_locked(const bridge_config_t *cfg, bool clear_trial
     if (!cfg) {
         return ESP_ERR_INVALID_ARG;
     }
-    if (cfg->server_url[0] != '\0' && !config_store_is_host_allowed(cfg->server_url)) {
-        ESP_LOGW(TAG, "Rejected disallowed server_url host");
+    if (cfg->server_host[0] != '\0' && !config_store_is_host_allowed(cfg->server_host)) {
+        ESP_LOGW(TAG, "Rejected invalid server_host");
         return ESP_ERR_INVALID_ARG;
     }
     if (!config_store_validate(cfg)) {
@@ -704,8 +709,8 @@ esp_err_t config_store_begin_trial(const bridge_config_t *new_cfg)
     if (!new_cfg) {
         return ESP_ERR_INVALID_ARG;
     }
-    if (new_cfg->server_url[0] != '\0' && !config_store_is_host_allowed(new_cfg->server_url)) {
-        ESP_LOGW(TAG, "Rejected disallowed server_url host in trial");
+    if (new_cfg->server_host[0] != '\0' && !config_store_is_host_allowed(new_cfg->server_host)) {
+        ESP_LOGW(TAG, "Rejected invalid server_host in trial");
         return ESP_ERR_INVALID_ARG;
     }
     if (!config_store_validate(new_cfg)) {
@@ -727,7 +732,7 @@ esp_err_t config_store_begin_trial(const bridge_config_t *new_cfg)
     memcpy(prev.eth_netmask, s_cfg.eth_netmask, sizeof(prev.eth_netmask));
     memcpy(prev.eth_gateway, s_cfg.eth_gateway, sizeof(prev.eth_gateway));
     memcpy(prev.eth_dns, s_cfg.eth_dns, sizeof(prev.eth_dns));
-    memcpy(prev.server_url, s_cfg.server_url, sizeof(prev.server_url));
+    memcpy(prev.server_host, s_cfg.server_host, sizeof(prev.server_host));
 
     nvs_handle_t h;
     esp_err_t err = nvs_open(CONFIG_NVS_NAMESPACE, NVS_READWRITE, &h);
@@ -847,8 +852,8 @@ static esp_err_t revert_trial_locked(void)
     reverted.eth_gateway[sizeof(reverted.eth_gateway) - 1] = '\0';
     memcpy(reverted.eth_dns, prev.eth_dns, sizeof(reverted.eth_dns));
     reverted.eth_dns[sizeof(reverted.eth_dns) - 1] = '\0';
-    memcpy(reverted.server_url, prev.server_url, sizeof(reverted.server_url));
-    reverted.server_url[sizeof(reverted.server_url) - 1] = '\0';
+    memcpy(reverted.server_host, prev.server_host, sizeof(reverted.server_host));
+    reverted.server_host[sizeof(reverted.server_host) - 1] = '\0';
 
     if ((err = write_cfg_keys(h, &reverted)) == ESP_OK &&
         (err = clear_trial_keys(h)) == ESP_OK &&

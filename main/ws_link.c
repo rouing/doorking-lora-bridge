@@ -159,7 +159,7 @@ static void ws_link_net_wdt_tick(void)
     net_watchdog_tick(eth.link_up || wifi.connected,
                       eth.has_ip || wifi.connected,
                       ws_ok,
-                      s_server_url[0] != '\0' && config_store_is_host_allowed(s_server_url));
+                      dks_url_is_valid_wss(s_server_url));
 }
 
 /* ---- OTA request / ack rendezvous (console `ota update`) ---- */
@@ -697,15 +697,31 @@ static uint32_t compute_reconnect_backoff_s(uint16_t close_code, int http_status
     return dks_backoff_compute(close_code, (int32_t)http_status, exp_backoff_s, esp_rand_u32_cb, NULL);
 }
 
-/* Bounded (5 s) take loop so the TWDT-subscribed supervisor keeps feeding the watchdog while
- * waiting for a sender that holds s_ws_send_mutex. */
-static void take_send_mutex_wdt(bool wdt_subscribed)
+/* Bound the wait to 15 s without starving the supervisor's watchdog. */
+static bool take_send_mutex_wdt(bool wdt_subscribed)
 {
-    while (xSemaphoreTake(s_ws_send_mutex, pdMS_TO_TICKS(5000)) != pdTRUE) {
+    for (int slice = 0; slice < 15; slice++) {
+        if (xSemaphoreTake(s_ws_send_mutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
+            return true;
+        }
         if (wdt_subscribed) {
             (void)esp_task_wdt_reset();
         }
     }
+    ESP_LOGE(TAG, "WebSocket send mutex still held after 15 s");
+    return false;
+}
+
+static bool unpublish_client(bool wdt_subscribed)
+{
+    if (!take_send_mutex_wdt(wdt_subscribed)) {
+        /* A sender may still be using the published client. Only a restart can reclaim it safely. */
+        dks_restart_force_now(DKS_RESTART_REASON_AUTO_RECOVERY);
+        return false;
+    }
+    s_client = NULL;
+    xSemaphoreGive(s_ws_send_mutex);
+    return true;
 }
 
 static void ws_supervisor_task(void *arg)
@@ -713,8 +729,8 @@ static void ws_supervisor_task(void *arg)
     (void)arg;
     bool wdt_subscribed = (esp_task_wdt_add(NULL) == ESP_OK);
 
-    if (s_server_url[0] == '\0' || !config_store_is_host_allowed(s_server_url)) {
-        ESP_LOGW(TAG, "server_url not configured or host not allowed; WebSocket bridge idle");
+    if (!dks_url_is_valid_wss(s_server_url)) {
+        ESP_LOGW(TAG, "No valid server host configured; WebSocket bridge idle");
         while (true) {
             if (wdt_subscribed) {
                 (void)esp_task_wdt_reset();
@@ -822,16 +838,19 @@ static void ws_supervisor_task(void *arg)
 
         esp_websocket_register_events(client, WEBSOCKET_EVENT_ANY, ws_event_handler, NULL);
 
-        take_send_mutex_wdt(wdt_subscribed);
+        if (!take_send_mutex_wdt(wdt_subscribed)) {
+            dks_restart_force_now(DKS_RESTART_REASON_AUTO_RECOVERY);
+            return;
+        }
         s_client = client;
         xSemaphoreGive(s_ws_send_mutex);
 
         esp_err_t err = esp_websocket_client_start(client);
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "esp_websocket_client_start failed: %s", esp_err_to_name(err));
-            take_send_mutex_wdt(wdt_subscribed);
-            s_client = NULL;
-            xSemaphoreGive(s_ws_send_mutex);
+            if (!unpublish_client(wdt_subscribed)) {
+                return;
+            }
             watchdog_safe_destroy_client(client, wdt_subscribed);
             sleep_backoff(compute_reconnect_backoff_s(0, 0, &exp_backoff_s), wdt_subscribed);
             continue;
@@ -982,9 +1001,9 @@ static void ws_supervisor_task(void *arg)
 
         tx_rb_clear();
 
-        take_send_mutex_wdt(wdt_subscribed);
-        s_client = NULL;
-        xSemaphoreGive(s_ws_send_mutex);
+        if (!unpublish_client(wdt_subscribed)) {
+            return;
+        }
 
         watchdog_safe_destroy_client(client, wdt_subscribed);
         clock_trust_on_disconnect();
@@ -1018,8 +1037,12 @@ esp_err_t ws_bridge_init(const bridge_config_t *cfg)
         return ESP_ERR_INVALID_ARG;
     }
 
-    strncpy(s_server_url, cfg->server_url, sizeof(s_server_url) - 1);
-    s_server_url[sizeof(s_server_url) - 1] = '\0';
+    _Static_assert(CONFIG_SERVER_URL_MAX >= sizeof("wss://" BRIDGE_DEFAULT_PATH)
+                                          + DKS_URL_AUTHORITY_MAX - 1U,
+                   "WebSocket URL buffer cannot hold the longest server host");
+    if (dks_url_parse_host(cfg->server_host, NULL)) {
+        snprintf(s_server_url, sizeof(s_server_url), "wss://%s" BRIDGE_DEFAULT_PATH, cfg->server_host);
+    }
 
     s_state_mutex = xSemaphoreCreateMutex();
     s_ws_send_mutex = xSemaphoreCreateMutex();

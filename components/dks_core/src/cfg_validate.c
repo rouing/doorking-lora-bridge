@@ -102,8 +102,8 @@ bool dks_cfg_validate(const dks_cfg_fields_t *cfg)
         }
     }
 
-    if (cfg->server_url && cfg->server_url[0] != '\0') {
-        if (!dks_url_is_valid_wss(cfg->server_url)) {
+    if (cfg->server_host && cfg->server_host[0] != '\0') {
+        if (!dks_url_parse_host(cfg->server_host, NULL)) {
             return false;
         }
     }

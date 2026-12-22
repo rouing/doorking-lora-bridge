@@ -243,22 +243,25 @@ static bool handle_status_get(int32_t id)
 
     cJSON *srv_obj = cJSON_AddObjectToObject(root, "server");
     if (srv_obj) {
-        cJSON_AddStringToObject(srv_obj, "url", cfg.server_url);
+        cJSON_AddStringToObject(srv_obj, "host", cfg.server_host);
         cJSON_AddStringToObject(srv_obj, "state", ws_bridge_get_server_state());
     }
 
     cJSON *ser_obj = cJSON_AddObjectToObject(root, "serial");
     if (ser_obj) {
-        char vid_str[8] = "";
-        char pid_str[8] = "";
-        if (usb.connected || usb.vid != 0 || usb.pid != 0) {
-            snprintf(vid_str, sizeof(vid_str), "%04x", (unsigned)usb.vid);
-            snprintf(pid_str, sizeof(pid_str), "%04x", (unsigned)usb.pid);
-        }
         cJSON_AddBoolToObject(ser_obj, "ready", usb.connected ? 1 : 0);
         cJSON_AddNumberToObject(ser_obj, "baud", (double)DKS_FIXED_BAUD_RATE);
-        cJSON_AddStringToObject(ser_obj, "usbVid", vid_str);
-        cJSON_AddStringToObject(ser_obj, "usbPid", pid_str);
+        if (usb.connected) {
+            char vid_str[8];
+            char pid_str[8];
+            snprintf(vid_str, sizeof(vid_str), "%04x", (unsigned)usb.vid);
+            snprintf(pid_str, sizeof(pid_str), "%04x", (unsigned)usb.pid);
+            cJSON_AddStringToObject(ser_obj, "usbVid", vid_str);
+            cJSON_AddStringToObject(ser_obj, "usbPid", pid_str);
+        } else {
+            cJSON_AddNullToObject(ser_obj, "usbVid");
+            cJSON_AddNullToObject(ser_obj, "usbPid");
+        }
         cJSON_AddNumberToObject(ser_obj, "rxBytes", (double)ws.rx_bytes);
         cJSON_AddNumberToObject(ser_obj, "txBytes", (double)ws.tx_bytes);
         cJSON_AddNumberToObject(ser_obj, "dropped", (double)ws.dropped);
@@ -313,7 +316,7 @@ static bool handle_config_get(int32_t id)
     cJSON_AddStringToObject(root, "ethNetmask", cfg.eth_netmask);
     cJSON_AddStringToObject(root, "ethGateway", cfg.eth_gateway);
     cJSON_AddStringToObject(root, "ethDns", cfg.eth_dns);
-    cJSON_AddStringToObject(root, "serverUrl", cfg.server_url);
+    cJSON_AddStringToObject(root, "serverHost", cfg.server_host);
     cJSON_AddBoolToObject(root, "configured", cfg.configured ? 1 : 0);
     cJSON_AddBoolToObject(root, "mdnsEnabled", cfg.mdns_enabled ? 1 : 0);
     cJSON_AddStringToObject(root, "mdnsHostname", cfg.mdns_hostname);
@@ -432,8 +435,8 @@ static bool merge_config_set(bridge_config_t *merged, bool *needs_trial, live_ch
         str_changed(merged->eth_gateway, sizeof(merged->eth_gateway), s_req.eth_gateway)) {
         trial = true;
     }
-    if (s_req.has_server_url &&
-        str_changed(merged->server_url, sizeof(merged->server_url), s_req.server_url)) {
+    if (s_req.has_server_host &&
+        str_changed(merged->server_host, sizeof(merged->server_host), s_req.server_host)) {
         trial = true;
     }
 
@@ -524,8 +527,8 @@ static const char *config_invalid_field(const bridge_config_t *m)
     if (m->eth_dns[0] != '\0' && !dks_ipv4_parse(m->eth_dns, NULL)) {
         return "ethDns";
     }
-    if (!config_store_is_host_allowed(m->server_url)) {
-        return "serverUrl";
+    if (!config_store_is_host_allowed(m->server_host)) {
+        return "serverHost";
     }
     if (s_req.has_ntp_server) {
         return "ntpServer";
@@ -555,8 +558,8 @@ static bool handle_config_set(int32_t id, bool *commit_restart_out)
     }
 
     if (any_changed) {
-        if (merged.server_url[0] != '\0' && !config_store_is_host_allowed(merged.server_url)) {
-            return build_error_resp(id, "invalid_field", "serverUrl", -1);
+        if (merged.server_host[0] != '\0' && !config_store_is_host_allowed(merged.server_host)) {
+            return build_error_resp(id, "invalid_field", "serverHost", -1);
         }
         if (!config_store_validate(&merged)) {
             return build_error_resp(id, "invalid_field", config_invalid_field(&merged), -1);
@@ -612,6 +615,7 @@ static bool handle_config_set(int32_t id, bool *commit_restart_out)
         return false;
     }
     cJSON_AddBoolToObject(root, "restarting", 1);
+    cJSON_AddBoolToObject(root, "trial", 1);
     cJSON_AddNumberToObject(root, "trialSeconds", (double)DKS_TRIAL_TIMEOUT_S);
     bool ok = dks_admin_serialize_trimmed(root, s_resp_buf, sizeof(s_resp_buf));
     cJSON_Delete(root);

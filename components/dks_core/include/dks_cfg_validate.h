@@ -19,7 +19,7 @@ typedef struct {
     const char *eth_netmask;
     const char *eth_gateway;
     const char *eth_dns;
-    const char *server_url;
+    const char *server_host;
     uint32_t baud_rate;
     uint8_t data_bits;
     uint8_t parity;

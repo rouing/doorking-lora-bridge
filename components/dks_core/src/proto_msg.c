@@ -163,6 +163,7 @@ cJSON *dks_proto_build_hello(const dks_hello_params_t *p)
         cJSON_AddItemToArray(features, cJSON_CreateString("wifi"));
         cJSON_AddItemToArray(features, cJSON_CreateString("ble"));
     }
+    cJSON_AddItemToArray(features, cJSON_CreateString("serverHost"));
     if (p->local_auth_enabled) {
         cJSON_AddItemToArray(features, cJSON_CreateString("local_auth"));
     }

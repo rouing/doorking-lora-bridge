@@ -1,4 +1,5 @@
 #include "dks_claim_code.h"
+#include "dks_crc32.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -13,19 +14,6 @@ static bool is_crockford_upper(char c)
         }
     }
     return false;
-}
-
-static uint32_t crc32_ieee(const uint8_t *data, size_t len)
-{
-    uint32_t crc = 0xFFFFFFFFU;
-    for (size_t i = 0; i < len; i++) {
-        crc ^= (uint32_t)data[i];
-        for (int b = 0; b < 8; b++) {
-            uint32_t mask = (crc & 1U) ? 0xEDB88320U : 0U;
-            crc = (crc >> 1U) ^ mask;
-        }
-    }
-    return ~crc;
 }
 
 bool dks_claim_code_encode(const uint8_t rand5[5], char out[DKS_CLAIM_CODE_BUF_SIZE])
@@ -125,8 +113,8 @@ bool dks_claim_rtc_encode(const char claim_code[DKS_CLAIM_CODE_BUF_SIZE],
     memset(out_rec, 0, sizeof(*out_rec));
     out_rec->magic = DKS_CLAIM_RTC_MAGIC;
     memcpy(out_rec->code, claim_code, DKS_CLAIM_CODE_BUF_SIZE);
-    out_rec->crc32 = crc32_ieee((const uint8_t *)out_rec,
-                                offsetof(dks_claim_rtc_record_t, crc32));
+    out_rec->crc32 = dks_crc32_ieee((const uint8_t *)out_rec,
+                                    offsetof(dks_claim_rtc_record_t, crc32));
     return true;
 }
 
@@ -139,8 +127,8 @@ bool dks_claim_rtc_decode(const dks_claim_rtc_record_t *rec,
     if (rec->magic != DKS_CLAIM_RTC_MAGIC) {
         return false;
     }
-    uint32_t expected_crc = crc32_ieee((const uint8_t *)rec,
-                                       offsetof(dks_claim_rtc_record_t, crc32));
+    uint32_t expected_crc = dks_crc32_ieee((const uint8_t *)rec,
+                                           offsetof(dks_claim_rtc_record_t, crc32));
     if (rec->crc32 != expected_crc) {
         return false;
     }

@@ -51,7 +51,8 @@ cJSON *dks_info_build_json(const dks_info_params_t *p)
         cJSON_Delete(root);
         return NULL;
     }
-    if (!cJSON_AddItemToArray(features, cJSON_CreateString("local_setup_page"))) {
+    if (!cJSON_AddItemToArray(features, cJSON_CreateString("local_setup_page")) ||
+        !cJSON_AddItemToArray(features, cJSON_CreateString("serverHost"))) {
         cJSON_Delete(root);
         return NULL;
     }
@@ -92,7 +93,7 @@ cJSON *dks_info_build_json(const dks_info_params_t *p)
 
     cJSON *server = cJSON_AddObjectToObject(root, "server");
     if (!server ||
-        !cJSON_AddStringToObject(server, "url", p->server_url ? p->server_url : "") ||
+        !cJSON_AddStringToObject(server, "host", p->server_host ? p->server_host : "") ||
         !cJSON_AddStringToObject(server, "stage", p->server_stage ? p->server_stage : "no_network") ||
         !cJSON_AddStringToObject(server, "state", p->server_state ? p->server_state : "unknown")) {
         cJSON_Delete(root);

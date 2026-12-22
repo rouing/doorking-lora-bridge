@@ -87,11 +87,11 @@ dks_ota_err_t dks_ota_validate_variant(const char *req_variant, const char *comp
 bool dks_ota_is_valid_release_id(const char *release_id);
 
 /*
- * Build "https://<host[:port]>/api/bridge/v1/ota/<releaseId>" from server_url.
- * Strictly requires valid wss:// serverUrl and valid releaseId.
+ * Build "https://<host[:port]>/api/bridge/v1/ota/<releaseId>" from server_host.
+ * Strictly requires valid serverHost and releaseId.
  */
 dks_ota_err_t dks_ota_build_url(
-    const char *server_url,
+    const char *server_host,
     const char *release_id,
     char *out,
     size_t out_cap);

@@ -26,7 +26,7 @@ typedef struct {
     const char *net_link;       /* "ethernet" | "wifi" | "none" */
     bool eth_use_static;
     const char *hostname;
-    const char *server_url;
+    const char *server_host;
     const char *server_stage;   /* "no_network"|"dns"|"tls"|"upgrade"|"auth"|"connected" */
     const char *server_state;   /* "pending"|"unassigned"|"assigned"|"unknown" */
     bool serial_ready;

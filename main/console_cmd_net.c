@@ -63,15 +63,17 @@ static void print_rtc_usage(void)
 static void print_server_usage(void)
 {
     write_str(
-        "server - View or configure the cloud WebSocket server URL\r\n\r\n"
+        "server - View or configure the cloud WebSocket server host\r\n\r\n"
         "USAGE\r\n"
         "  server\r\n"
-        "  server set <wss://...>\r\n"
+        "  server set <host[:443]>\r\n"
         "  server clear\r\n\r\n"
         "EXAMPLES\r\n"
         "  server\r\n"
-        "  server set wss://gate.example.com/api/bridge/v1\r\n"
+        "  server set gate.example.com\r\n"
         "  server clear\r\n");
+    snprintf(s_out_buf, sizeof(s_out_buf), "The bridge connects to wss://<host>%s.\r\n", BRIDGE_DEFAULT_PATH);
+    write_str(s_out_buf);
 }
 
 
@@ -244,7 +246,6 @@ static void cmd_net_dns_show(void)
                        cfg.dns_backup[0] ? cfg.dns_backup : "-",
                        eth_d1, eth_d2);
 
-#ifdef CONFIG_DKS_ENABLE_WIRELESS
     esp_netif_t *wn = wifi_mgr_get_netif();
     if (wn && pos > 0 && (size_t)pos < sizeof(s_out_buf)) {
         char wifi_d1[16], wifi_d2[16];
@@ -254,9 +255,6 @@ static void cmd_net_dns_show(void)
                  "WiFi Active: primary=%s, backup=%s\r\n",
                  wifi_d1, wifi_d2);
     }
-#else
-    (void)pos;
-#endif
 
     write_str(s_out_buf);
     mbedtls_platform_zeroize(&cfg, sizeof(cfg));
@@ -539,13 +537,13 @@ static int cmd_net_test(void)
     bridge_config_t cfg;
     console_get_effective_cfg(&cfg);
     dks_wss_url_t url;
-    bool valid_url = (cfg.server_url[0] != '\0' && dks_url_parse_wss(cfg.server_url, &url));
+    bool valid_host = dks_url_parse_host(cfg.server_host, &url);
     mbedtls_platform_zeroize(&cfg, sizeof(cfg));
-    if (!valid_url) {
-        write_str("error: no_server: configure a valid server first (server set wss://...)\r\n");
+    if (!valid_host) {
+        write_str("error: no_server: configure a valid server host first (server set <host>)\r\n");
         return 1;
     }
-    const uint16_t port = url.has_port ? url.port : 443U;
+    const uint16_t port = url.port;
 
     /* 1) DNS */
     int64_t t0 = esp_timer_get_time();
@@ -935,11 +933,11 @@ static int cmd_net_fn(int argc, char **argv)
 
 static esp_err_t mut_server_set(bridge_config_t *cfg, void *ctx)
 {
-    const char *url = (const char *)ctx;
-    if (strlen(url) >= sizeof(cfg->server_url)) {
-        return ESP_ERR_INVALID_SIZE;
+    const char *host = (const char *)ctx;
+    if (!config_store_is_host_allowed(host)) {
+        return ESP_ERR_INVALID_ARG;
     }
-    strlcpy(cfg->server_url, url, sizeof(cfg->server_url));
+    strlcpy(cfg->server_host, host, sizeof(cfg->server_host));
     cfg->configured = true;
     return ESP_OK;
 }
@@ -947,13 +945,16 @@ static esp_err_t mut_server_set(bridge_config_t *cfg, void *ctx)
 static esp_err_t mut_server_clear(bridge_config_t *cfg, void *ctx)
 {
     (void)ctx;
-    strlcpy(cfg->server_url, CONFIG_DKS_DEFAULT_SERVER_URL, sizeof(cfg->server_url));
+    cfg->server_host[0] = '\0';
+    if (config_store_is_host_allowed(CONFIG_DKS_DEFAULT_SERVER_HOST)) {
+        strlcpy(cfg->server_host, CONFIG_DKS_DEFAULT_SERVER_HOST, sizeof(cfg->server_host));
+    }
     return ESP_OK;
 }
 
 static struct {
     struct arg_str *sub;
-    struct arg_str *url;
+    struct arg_str *host;
     struct arg_end *end;
 } s_server_args;
 
@@ -973,8 +974,8 @@ static int cmd_server_fn(int argc, char **argv)
         bridge_config_t cfg;
         console_get_effective_cfg(&cfg);
         snprintf(s_out_buf, sizeof(s_out_buf),
-                 "Server URL: %s\r\nStage:      %s\r\nState:      %s\r\n",
-                 cfg.server_url[0] ? cfg.server_url : "(not configured)",
+                 "Server host: %s\r\nStage:       %s\r\nState:       %s\r\n",
+                 cfg.server_host[0] ? cfg.server_host : "(not configured)",
                  ws_bridge_get_server_stage(),
                  ws_bridge_get_server_state());
         write_str(s_out_buf);
@@ -984,31 +985,31 @@ static int cmd_server_fn(int argc, char **argv)
 
     const char *sub = s_server_args.sub->sval[0];
     if (strcasecmp(sub, "set") == 0) {
-        if (s_server_args.url->count == 0) {
+        if (s_server_args.host->count == 0) {
             print_server_usage();
             return 1;
         }
-        const char *url = s_server_args.url->sval[0];
-        if (!stage_config_mutation(mut_server_set, (void *)url, true,
-                                   "invalid_server_url", "Invalid or disallowed server URL.")) {
+        const char *host = s_server_args.host->sval[0];
+        if (!stage_config_mutation(mut_server_set, (void *)host, true,
+                                   "invalid_server_host", "Enter a host with optional :443, without a scheme or path.")) {
             return 1;
         }
         snprintf(s_out_buf, sizeof(s_out_buf),
-                 "Staged server URL: %s (restart required on save).\r\n", url);
+                 "Staged server host: %s (restart required on save).\r\n", host);
         write_str(s_out_buf);
         console_print_save_reminder();
         return 0;
     }
     if (strcasecmp(sub, "clear") == 0) {
-        if (s_server_args.url->count > 0) {
+        if (s_server_args.host->count > 0) {
             print_server_usage();
             return 1;
         }
         if (!stage_config_mutation(mut_server_clear, NULL, true,
-                                   "config_save_failed", "Failed to stage server URL clear.")) {
+                                   "config_save_failed", "Failed to clear staged server host.")) {
             return 1;
         }
-        write_str("Staged server URL: cleared to default (restart required on save).\r\n");
+        write_str("Staged server host: cleared to default (restart required on save).\r\n");
         console_print_save_reminder();
         return 0;
     }
@@ -1766,7 +1767,7 @@ static const dks_cmd_desc_t k_net_cmds[] = {
     { "net",    "Network", "Ethernet, DNS, mDNS, syslog, watchdog, and tests", print_net_usage,    cmd_net_fn,    &s_net_args,    false },
     { "ntp",    "Network", "SNTP time sync and timezone",                      print_ntp_usage,    cmd_ntp_fn,    &s_ntp_args,    false },
     { "rtc",    "Network", "Hardware clock and manual time",                   print_rtc_usage,    cmd_rtc_fn,    &s_rtc_args,    false },
-    { "server", "Network", "Cloud WebSocket server URL",                       print_server_usage, cmd_server_fn, &s_server_args, false },
+    { "server", "Network", "Cloud WebSocket server host",                      print_server_usage, cmd_server_fn, &s_server_args, false },
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
     { "wifi",   "Network", "Wi-Fi setup and 802.1X EAP",                       print_wifi_usage,   cmd_wifi_fn,   &s_wifi_args,   true  },
 #endif
@@ -1787,7 +1788,7 @@ void console_net_register_commands(void)
     s_rtc_args.end = arg_end(2);
 
     s_server_args.sub = arg_str0(NULL, NULL, "<set|clear>", "Subcommand");
-    s_server_args.url = arg_str0(NULL, NULL, "[wss://...]", "Server WebSocket URL");
+    s_server_args.host = arg_str0(NULL, NULL, "[host[:443]]", "Server host");
     s_server_args.end = arg_end(2);
 
     s_ntp_args.sub = arg_str0(NULL, NULL, "<status|server|set|clear|enable|disable|sync|tz>", "Subcommand");

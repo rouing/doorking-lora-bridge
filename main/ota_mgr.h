@@ -26,7 +26,7 @@ typedef struct {
 
 void ota_mgr_init(void);
 bool ota_mgr_is_active(void);
-bool ota_mgr_is_rollback_pending(void);
+bool ota_mgr_is_pending_verify(void);
 
 dks_ota_err_t ota_mgr_start(
     const char *release_id,

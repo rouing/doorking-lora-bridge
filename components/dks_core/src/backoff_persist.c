@@ -1,20 +1,8 @@
 #include "dks_backoff_persist.h"
+#include "dks_crc32.h"
 
 #include <stddef.h>
 #include <string.h>
-
-static uint32_t crc32_ieee(const uint8_t *data, size_t len)
-{
-    uint32_t crc = 0xFFFFFFFFU;
-    for (size_t i = 0; i < len; i++) {
-        crc ^= (uint32_t)data[i];
-        for (int b = 0; b < 8; b++) {
-            uint32_t mask = (crc & 1U) ? 0xEDB88320U : 0U;
-            crc = (crc >> 1U) ^ mask;
-        }
-    }
-    return ~crc;
-}
 
 uint32_t dks_backoff_persist_url_hash(const char *url)
 {
@@ -53,7 +41,7 @@ bool dks_backoff_persist_encode(uint32_t server_url_hash,
     out_rec->server_url_hash = server_url_hash;
     out_rec->wait_remaining_s = wait_s;
     out_rec->pending_btn_remaining_s = btn_s;
-    out_rec->crc32 = crc32_ieee((const uint8_t *)out_rec, offsetof(dks_backoff_rtc_record_t, crc32));
+    out_rec->crc32 = dks_crc32_ieee((const uint8_t *)out_rec, offsetof(dks_backoff_rtc_record_t, crc32));
     return true;
 }
 
@@ -72,7 +60,7 @@ bool dks_backoff_persist_decode(const dks_backoff_rtc_record_t *rec,
         return false;
     }
 
-    uint32_t calc = crc32_ieee((const uint8_t *)rec, offsetof(dks_backoff_rtc_record_t, crc32));
+    uint32_t calc = dks_crc32_ieee((const uint8_t *)rec, offsetof(dks_backoff_rtc_record_t, crc32));
     if (calc != rec->crc32) {
         return false;
     }
