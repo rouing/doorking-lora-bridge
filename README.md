@@ -471,7 +471,7 @@ This repository enforces strict privacy rules so private deployment details neve
 |---|---|
 | [`rouing/doorking-lora-bridge`](https://github.com/rouing/doorking-lora-bridge) | Multi-variant ESP-IDF v6.1.1 firmware for Waveshare ESP32-P4 PoE Ethernet and Wi-Fi 6 RS-232/LoRa bridges (this repository) |
 | [`rouing/doorking-api`](https://github.com/rouing/doorking-api) | Headless Fastify 5 REST API, DKS Cloud sync engine, Serial Bridge WebSocket hub, and PostgreSQL 18 backend |
-| [`rouing/doorking-webui`](https://github.com/rouing/doorking-webui) | React 19 + Material UI v9 Progressive Web App for administrators and residents |
+| [`rouing/doorking-webui`](https://github.com/rouing/doorking-webui) | React 19 + Material 3 Progressive Web App for administrators and residents |
 | [`rouing/doorking-mcp`](https://github.com/rouing/doorking-mcp) | Model Context Protocol (MCP) server for AI assistants (Streamable HTTP, stdio, OAuth 2.1 + PKCE) |
 | [`rouing/doorking-android`](https://github.com/rouing/doorking-android) | Native Kotlin / Jetpack Compose Android & Wear OS app with Glance widgets, Quick Settings tiles, and Android Auto |
 | [`rouing/doorking-win`](https://github.com/rouing/doorking-win) | Native Windows 11 desktop client built with WinUI 3 / Windows App SDK and .NET 10 |
