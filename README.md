@@ -95,7 +95,7 @@ DKS_OTA_SIGN_KEYS=/path/to/rsa3072-key.pem ./tools/release.sh
 
 By default, `CONFIG_DKS_DEFAULT_SERVER_HOST` is empty, so a newly flashed or reset bridge does not dial until configured locally (`PC-11`). Provision a bare host with optional `:443`, without a scheme or path. All local provisioning carriers share one JSON command contract (`info`, `identify`, `configure`, `ota_begin`, `ota_finish`, `ota_abort`) documented in [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
 
-**Upgrading from firmware that stored a server URL:** Do not install this transition as an OTA update. Use an app-only USB-C flash, then reprovision the server host (for example, `server set bridge.example.test` and `save`). The older setting is not read or migrated and remains available to the older firmware if you roll back without erasing NVS.
+**Upgrading from firmware that stored a server URL:** Do not install this upgrade as an OTA update. Use an app-only USB-C flash, then reprovision the server host (for example, `server set bridge.example.test` and `save`). Legacy server-URL settings are not read or migrated, and there is no rollback path to the older firmware.
 
 ### 1. Minimal Embedded Local Setup Page (`GET /`, `PC-21`)
 
@@ -486,4 +486,4 @@ This is an independent open-source project and is not affiliated with, endorsed 
 
 Licensed under the [MIT License](LICENSE).
 
-*Last reviewed: 2026-12-22*
+*Last reviewed: 2026-12-23*
