@@ -1,11 +1,11 @@
 <div align="center">
   <img src="docs/icon.png" alt="DoorKing Gate Manager" width="96" />
   <h1>DoorKing Gate Manager — LoRa &amp; RS-232 Network Bridge</h1>
-  <p><em>Multi-variant ESP-IDF v6.1.1 firmware (<code>v1.18.1</code>) for Waveshare ESP32-P4 PoE Ethernet and Wi-Fi 6 bridges connecting DoorKing Series-30 gate controllers to <a href="https://github.com/rouing/doorking-api"><code>doorking-api</code></a> over outbound TLS WebSockets.</em></p>
+  <p><em>Multi-variant ESP-IDF v6.1.1 firmware (<code>v1.21.0</code>) for Waveshare ESP32-P4 PoE Ethernet and Wi-Fi 6 bridges connecting DoorKing Series-30 gate controllers to <a href="https://github.com/rouing/doorking-api"><code>doorking-api</code></a> over outbound TLS WebSockets.</em></p>
   <p>
     <a href="https://github.com/rouing/doorking-lora-bridge/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/rouing/doorking-lora-bridge/ci.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=CI%20build" alt="CI Build" /></a>
     <a href="https://github.com/rouing/doorking-lora-bridge/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/rouing/doorking-lora-bridge/release.yml?style=flat-square&logo=githubactions&logoColor=white&label=release%20build" alt="Release Build" /></a>
-    <a href="https://github.com/rouing/doorking-lora-bridge/releases/tag/v1.18.1"><img src="https://img.shields.io/badge/release-v1.18.1-0078D4?style=flat-square" alt="Release v1.18.1" /></a>
+    <a href="https://github.com/rouing/doorking-lora-bridge/releases/tag/v1.21.0"><img src="https://img.shields.io/badge/release-v1.21.0-0078D4?style=flat-square" alt="Release v1.21.0" /></a>
     <a href="https://github.com/rouing/doorking-lora-bridge"><img src="https://img.shields.io/github/languages/top/rouing/doorking-lora-bridge?style=flat-square&logo=c&logoColor=white&color=A8B9CC" alt="Top Language: C" /></a>
     <a href="https://github.com/rouing/doorking-lora-bridge/commits/main"><img src="https://img.shields.io/github/last-commit/rouing/doorking-lora-bridge?style=flat-square&color=2EA44F" alt="Last Commit" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/github/license/rouing/doorking-lora-bridge?style=flat-square&color=blue" alt="License: MIT" /></a>
@@ -22,7 +22,7 @@
 
 ## About
 
-`doorking-lora-bridge` (`DKS-RS232-USB-BRIDGE`) is the embedded ESP-IDF v6.1.1 firmware (`v1.18.1`) for Waveshare ESP32-P4 Rev 3.x (`ESP32-P4NRW32X`) network bridges in the **[DoorKing Gate Manager](https://github.com/rouing/doorking-api)** ecosystem.
+`doorking-lora-bridge` (`DKS-RS232-USB-BRIDGE`) is the embedded ESP-IDF v6.1.1 firmware (`v1.21.0`) for Waveshare ESP32-P4 Rev 3.x (`ESP32-P4NRW32X`) network bridges in the **[DoorKing Gate Manager](https://github.com/rouing/doorking-api)** ecosystem.
 
 The bridge hosts a DSD TECH `SH-L1A` USB-to-LoRa adapter (`0x10C4:0xEA60`, Silicon Labs CP210x, paired with a DSD TECH `SH-LM10A` DIN-rail DTU at the gate) or a Waveshare `USB-TO-LoRa-HF` stick (`0x1A86:0x55D3`, CH343, paired with an `SX1262-LoRa-DTU-HF`) on its USB 2.0 High-Speed OTG port at a fixed **19200 8N1** serial rate, dials out to [`doorking-api`](https://github.com/rouing/doorking-api) over an ECDSA P-256 authenticated `wss://` WebSocket on port `443`, and forwards DoorKing Series-30 RS-232 bytes between the server and the gate radio link (`serial_bridge`) without requiring site VPNs, static public IPs, or inbound port forwarding.
 
@@ -85,7 +85,7 @@ docker run --rm -u "$(id -u):$(id -g)" \
   -e HOME=/tmp -v "$PWD":/project -w /project "$IMAGE" \
   idf.py -B "build/$VARIANT" -p "$PORT" flash -a
 
-# 4. Build signed release artifacts + manifests in dist/1.18.1/
+# 4. Build signed release artifacts + manifests in dist/1.21.0/
 DKS_OTA_SIGN_KEYS=/path/to/rsa3072-key.pem ./tools/release.sh
 ```
 
@@ -257,7 +257,7 @@ Because `GPIO35` (`BOOT`) is shared with Ethernet RMII `TXD1` on all three ESP32
   - A **short tap** after boot cycles the DTU's physical serial interface through `RS485 -> RS232 -> RS422`, moving it off `RS-232`.
   - A **long hold** (> 3 s after boot) factory-resets the DTU to `RS485 9600 8N1`.
   - Either action immediately cuts RS-232 communication with the DoorKing gate board until reconfigured on site.
-- **Stick firmware updates (not supported through the bridge in this release):** **This release (`v1.18.1`) does not update USB LoRa stick firmware.** The DSD TECH `SH-L1A` has no `KEY` bootloader button, and Waveshare stick updates (Wave F9) remain conditional on listen-only bench check `B-16` in [`docs/BENCH.md`](docs/BENCH.md) proving that the stick emits `3F 3E 01 0A` unprompted without writing a probe byte (`INV-20`). Update radio hardware on a computer away from the gate before installation. In [`docs/PROTOCOL.md`](docs/PROTOCOL.md), `DC-22` and `RC-15` through `RC-21` (and `CC-10`) are listed as reserved.
+- **Stick firmware updates (not supported through the bridge in this release):** **This release (`v1.21.0`) does not update USB LoRa stick firmware.** The DSD TECH `SH-L1A` has no `KEY` bootloader button, and Waveshare stick updates (Wave F9) remain conditional on listen-only bench check `B-16` in [`docs/BENCH.md`](docs/BENCH.md) proving that the stick emits `3F 3E 01 0A` unprompted without writing a probe byte (`INV-20`). Update radio hardware on a computer away from the gate before installation. In [`docs/PROTOCOL.md`](docs/PROTOCOL.md), `DC-22` and `RC-15` through `RC-21` (and `CC-10`) are listed as reserved.
 
 ---
 
@@ -385,7 +385,7 @@ Pure-C protocol, URL, IPv4, backoff, and NVS-policy modules live in `components/
 DKS_OTA_SIGN_KEYS=/path/to/rsa3072-key1.pem[:/path/to/key2.pem] ./tools/release.sh
 ```
 
-`tools/release.sh` runs a clean build of `p4-eth`, `p4-wifi6`, and `p4-nano`, verifies `build/<variant>/sdkconfig` against `tools/release-flags.txt` (rejecting any bench test-CA overrides), merges flash images, signs all three `ota.bin` images with RSA-3072 via `tools/sign-release.sh` (refusing unsigned builds when `CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y` unless `--allow-unsigned-dev` is passed), and writes flat release outputs to `dist/1.18.1/`:
+`tools/release.sh` runs a clean build of `p4-eth`, `p4-wifi6`, and `p4-nano`, verifies `build/<variant>/sdkconfig` against `tools/release-flags.txt` (rejecting any bench test-CA overrides), merges flash images, signs all three `ota.bin` images with RSA-3072 via `tools/sign-release.sh` (refusing unsigned builds when `CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y` unless `--allow-unsigned-dev` is passed), and writes flat release outputs to `dist/1.21.0/`:
 
 - `dks-bridge-p4-eth-merged.bin` and `dks-bridge-p4-eth-ota.bin`
 - `dks-bridge-p4-wifi6-merged.bin` and `dks-bridge-p4-wifi6-ota.bin`
