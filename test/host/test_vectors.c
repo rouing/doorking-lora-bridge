@@ -99,15 +99,23 @@ static cJSON *load_vector_json(const char *filename)
 
     TEST_ASSERT_EQUAL_INT(0, fseek(fp, 0, SEEK_END));
     long sz = ftell(fp);
-    TEST_ASSERT_TRUE(sz > 0 && sz < 1048576L);
+    if (sz <= 0 || sz >= 1048576L) {
+        fclose(fp);
+        TEST_FAIL_MESSAGE("invalid vector file size");
+        return NULL;
+    }
+    size_t len = (size_t)sz;
     TEST_ASSERT_EQUAL_INT(0, fseek(fp, 0, SEEK_SET));
 
-    char *buf = (char *)malloc((size_t)sz + 1U);
-    TEST_ASSERT_NOT_NULL(buf);
-    size_t rd = fread(buf, 1U, (size_t)sz, fp);
+    char *buf = (char *)calloc(len + 1U, 1U);
+    if (buf == NULL) {
+        fclose(fp);
+        TEST_FAIL_MESSAGE("out of memory reading vector file");
+        return NULL;
+    }
+    size_t rd = fread(buf, 1U, len, fp);
     fclose(fp);
-    TEST_ASSERT_EQUAL_UINT((size_t)sz, rd);
-    buf[sz] = '\0';
+    TEST_ASSERT_EQUAL_UINT(len, rd);
 
     cJSON *root = cJSON_Parse(buf);
     free(buf);

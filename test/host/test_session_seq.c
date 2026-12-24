@@ -1,5 +1,6 @@
 #include "dks_session_seq.h"
 #include "unity.h"
+#include <stdio.h>
 #include <string.h>
 
 typedef struct {
@@ -12,10 +13,11 @@ typedef struct {
 
 static void append_log(mock_seq_ctx_t *c, const char *step)
 {
-    if (c->log[0] != '\0') {
-        strcat(c->log, "->");
+    size_t used = strlen(c->log);
+    if (used >= sizeof(c->log) - 1U) {
+        return;
     }
-    strcat(c->log, step);
+    (void)snprintf(c->log + used, sizeof(c->log) - used, "%s%s", used > 0U ? "->" : "", step);
 }
 
 static bool mock_acquire(void *ctx, dks_session_owner_t *owner_out)

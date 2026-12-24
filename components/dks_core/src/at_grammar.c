@@ -86,7 +86,7 @@ bool dks_at_validate_cmd(const char *raw_cmd, const dks_at_profile_t *profile, c
     norm[len] = '\0';
 
     /* Refuse +++, ATE*, and anything not starting with AT+ */
-    if (strncmp(norm, "+++", 3) == 0 || strncmp(norm, "ATE", 3) == 0) {
+    if (len < 3U || strncmp(norm, "+++", 3) == 0 || strncmp(norm, "ATE", 3) == 0) {
         return false;
     }
     if (strncmp(norm, "AT+", 3) != 0) {
