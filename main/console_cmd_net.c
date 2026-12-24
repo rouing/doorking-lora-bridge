@@ -556,8 +556,13 @@ static int cmd_net_test(void)
     int err_no = 0;
     t0 = esp_timer_get_time();
     int fd = socket(res->ai_family, SOCK_STREAM, 0);
-    if (fd < 0) {
-        err_no = errno;
+    if (fd < 0 || fd >= FD_SETSIZE) {
+        if (fd >= 0) {
+            close(fd);
+            err_no = EMFILE;
+        } else {
+            err_no = errno;
+        }
     } else {
         if (res->ai_family == AF_INET) {
             ((struct sockaddr_in *)res->ai_addr)->sin_port = htons(port);
@@ -570,6 +575,8 @@ static int cmd_net_test(void)
         if (rc != 0 && errno == EINPROGRESS) {
             fd_set wset;
             FD_ZERO(&wset);
+            /* fd is already bounded to [0, FD_SETSIZE) above; clang-analyzer tracks socket() return as tainted. */
+            /* NOLINTNEXTLINE(clang-analyzer-security.ArrayBound) */
             FD_SET(fd, &wset);
             struct timeval tv = {.tv_sec = 5, .tv_usec = 0};
             (void)esp_task_wdt_reset();

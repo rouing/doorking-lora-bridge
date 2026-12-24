@@ -31,8 +31,8 @@ static const char *TAG = "prov_ble";
 
 static uint16_t mbuf_pktlen(const struct os_mbuf *om)
 {
-    /* NOLINTNEXTLINE(bugprone-casting-through-void,performance-no-int-to-ptr) -- NimBLE OS_MBUF_PKTLEN macro casts
-     * header via void* and uintptr_t */
+    /* NimBLE OS_MBUF_PKTLEN macro computes packet header pointer via void* and uintptr_t past om_data. */
+    /* NOLINTNEXTLINE(bugprone-casting-through-void,performance-no-int-to-ptr,clang-analyzer-security.ArrayBound) */
     return OS_MBUF_PKTLEN(om);
 }
 

@@ -65,7 +65,9 @@ for e in db:
                 args += shlex.split(rf.read())
         else:
             args.append(x)
+    f = remap(e["file"])
     keep, skip = [], False
+    use_picolibc = False
     for x in args:
         if skip:
             skip = False
@@ -73,11 +75,23 @@ for e in db:
         if x in ("-o", "-MF", "-MT"):
             skip = True
             continue
+        if x.startswith(("-specs=", "--specs=")):
+            if "picolibc" in x:
+                use_picolibc = True
+            continue
         if x in ("-MD", "-MMD", "-c") or DROP.match(x):
             continue
-        keep.append(remap(x))
-    f = remap(e["file"])
-    extra = [f"-resource-dir={a.resource_dir}"] if a.resource_dir and os.path.isdir(a.resource_dir) else []
+        rx = remap(x)
+        if rx == f:
+            continue
+        keep.append(rx)
+    extra = []
+    if use_picolibc and keep:
+        pico_inc = os.path.join(os.path.dirname(os.path.dirname(keep[0])), "picolibc", "include")
+        if os.path.isdir(pico_inc):
+            extra += ["-isystem", pico_inc]
+    if a.resource_dir and os.path.isdir(a.resource_dir):
+        extra.append(f"-resource-dir={a.resource_dir}")
     out.append({"directory": build, "file": f, "arguments": keep + extra + ["-c", f]})
 
 missing = [o["file"] for o in out if not os.path.exists(o["file"])]
