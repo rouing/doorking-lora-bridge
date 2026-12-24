@@ -38,40 +38,35 @@ static dks_console_gate_assign_result_t s_console_assign_result;
 static dks_menu_gate_t s_menu_gates[DKS_MENU_MAX_GATES];
 static char s_menu_render_buf[4096];
 
-
 static void print_radio_usage(void)
 {
-    write_str(
-        "radio - Inspect USB radio stick or run AT commands\r\n\r\n"
-        "USAGE\r\n"
-        "  radio\r\n"
-        "  radio at <cmd...>\r\n"
-        "  radio recover\r\n"
-        "  radio e220 read\r\n"
-        "  radio e220 preset doorking [channel] [key]\r\n\r\n"
-        "E220 (DSD TECH SH-L1A) commands need the stick's switch in Config mode.\r\n"
-        "Preset doorking: 19200 8N1, 19.2 Kbps air rate, 200 B packets, max power,\r\n"
-        "transparent mode, no RSSI. Key is kept unless [key] (0..65535) is given.\r\n\r\n"
-        "EXAMPLES\r\n"
-        "  radio\r\n"
-        "  radio at ATI\r\n"
-        "  radio recover\r\n"
-        "  radio e220 read\r\n"
-        "  radio e220 preset doorking 23\r\n");
+    write_str("radio - Inspect USB radio stick or run AT commands\r\n\r\n"
+              "USAGE\r\n"
+              "  radio\r\n"
+              "  radio at <cmd...>\r\n"
+              "  radio recover\r\n"
+              "  radio e220 read\r\n"
+              "  radio e220 preset doorking [channel] [key]\r\n\r\n"
+              "E220 (DSD TECH SH-L1A) commands need the stick's switch in Config mode.\r\n"
+              "Preset doorking: 19200 8N1, 19.2 Kbps air rate, 200 B packets, max power,\r\n"
+              "transparent mode, no RSSI. Key is kept unless [key] (0..65535) is given.\r\n\r\n"
+              "EXAMPLES\r\n"
+              "  radio\r\n"
+              "  radio at ATI\r\n"
+              "  radio recover\r\n"
+              "  radio e220 read\r\n"
+              "  radio e220 preset doorking 23\r\n");
 }
-
 
 static void print_login_usage(void)
 {
-    write_str(
-        "login - Sign in via device code and assign bridge to a gate\r\n\r\n"
-        "USAGE\r\n"
-        "  login\r\n\r\n"
-        "EXAMPLES\r\n"
-        "  login\r\n"
-        "  server\r\n");
+    write_str("login - Sign in via device code and assign bridge to a gate\r\n\r\n"
+              "USAGE\r\n"
+              "  login\r\n\r\n"
+              "EXAMPLES\r\n"
+              "  login\r\n"
+              "  server\r\n");
 }
-
 
 /* ---------------- radio ---------------- */
 
@@ -88,13 +83,8 @@ static void cmd_radio_show(void)
              "Profile:          %s\r\n"
              "USB Connected:    %s (VID:PID=%04X:%04X)\r\n"
              "Line Rate:        %" PRIu32 " 8N1\r\n",
-             radio_txn_get_state_str(),
-             radio_txn_is_update_mode() ? "yes" : "no",
-             prof_ver,
-             usb.connected ? "yes" : "no",
-             (unsigned)usb.vid,
-             (unsigned)usb.pid,
-             usb.baud_rate);
+             radio_txn_get_state_str(), radio_txn_is_update_mode() ? "yes" : "no", prof_ver,
+             usb.connected ? "yes" : "no", (unsigned)usb.vid, (unsigned)usb.pid, usb.baud_rate);
     write_str(s_out_buf);
 }
 
@@ -156,10 +146,7 @@ static void write_sanitized_reply(const char *reply)
 static void print_rct_results(const dks_at_txn_result_t *res)
 {
     for (size_t i = 0; i < res->results_count; i++) {
-        snprintf(s_out_buf, sizeof(s_out_buf),
-                 "[%s] %s%s\r\n",
-                 res->results[i].cmd,
-                 res->results[i].ok ? "OK" : "ERR",
+        snprintf(s_out_buf, sizeof(s_out_buf), "[%s] %s%s\r\n", res->results[i].cmd, res->results[i].ok ? "OK" : "ERR",
                  res->results[i].truncated ? " (truncated)" : "");
         write_str(s_out_buf);
         write_sanitized_reply(res->results[i].reply);
@@ -174,26 +161,20 @@ static void cmd_radio_txn(const char *const *cmds, size_t count)
     dks_rct_err_t err = radio_txn_run(cmds, count, true, &s_rct_res);
 
     if (err != DKS_RCT_OK) {
-        if ((err == DKS_RCT_ERR_NO_REPLY || err == DKS_RCT_ERR_BAD_REPLY) &&
-            s_rct_res.results_count > 0U) {
+        if ((err == DKS_RCT_ERR_NO_REPLY || err == DKS_RCT_ERR_BAD_REPLY) && s_rct_res.results_count > 0U) {
             print_rct_results(&s_rct_res);
         }
         if (err == DKS_RCT_ERR_COMMAND_REJECTED) {
-            snprintf(s_out_buf, sizeof(s_out_buf),
-                     "error: %s: %s (index=%u)\r\n",
-                     dks_rct_err_code(err), rct_err_sentence(err),
-                     (unsigned)s_rct_res.bad_index);
+            snprintf(s_out_buf, sizeof(s_out_buf), "error: %s: %s (index=%u)\r\n", dks_rct_err_code(err),
+                     rct_err_sentence(err), (unsigned)s_rct_res.bad_index);
         } else {
-            snprintf(s_out_buf, sizeof(s_out_buf),
-                     "error: %s: %s (radio=%s)\r\n",
-                     dks_rct_err_code(err), rct_err_sentence(err),
-                     dks_radio_state_str(s_rct_res.radio_state));
+            snprintf(s_out_buf, sizeof(s_out_buf), "error: %s: %s (radio=%s)\r\n", dks_rct_err_code(err),
+                     rct_err_sentence(err), dks_radio_state_str(s_rct_res.radio_state));
         }
         write_str(s_out_buf);
     } else {
         print_rct_results(&s_rct_res);
-        snprintf(s_out_buf, sizeof(s_out_buf), "Radio State: %s\r\n",
-                 dks_radio_state_str(s_rct_res.radio_state));
+        snprintf(s_out_buf, sizeof(s_out_buf), "Radio State: %s\r\n", dks_radio_state_str(s_rct_res.radio_state));
         write_str(s_out_buf);
     }
 
@@ -229,10 +210,10 @@ static const char *e220_err_sentence(const char *code)
 
 static void print_e220_cfg(const dks_e220_cfg_t *c)
 {
-    static const unsigned k_baud[8] = { 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200 };
-    static const char *const k_par[4] = { "8N1", "8O1", "8E1", "8N1" };
-    static const unsigned k_pkt[4] = { 200, 128, 64, 32 };
-    static const unsigned k_wor[8] = { 500, 1000, 1500, 2000, 2500, 3000, 3500, 4000 };
+    static const unsigned k_baud[8] = {1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200};
+    static const char *const k_par[4] = {"8N1", "8O1", "8E1", "8N1"};
+    static const unsigned k_pkt[4] = {200, 128, 64, 32};
+    static const unsigned k_wor[8] = {500, 1000, 1500, 2000, 2500, 3000, 3500, 4000};
     uint32_t khz = dks_e220_freq_khz(c->band_code, c->dev_type, c->channel);
     snprintf(s_out_buf, sizeof(s_out_buf),
              "Model:        %s (fw %s, v%u.%u, cap %u dBm)\r\n"
@@ -248,20 +229,12 @@ static void print_e220_cfg(const dks_e220_cfg_t *c)
              "LBT:          %s\r\n"
              "WOR:          %s, %u ms\r\n"
              "Key:          %s\r\n",
-             c->dev_type[0] ? c->dev_type : "unknown", c->fw_code[0] ? c->fw_code : "unknown",
-             (unsigned)c->ver_major, (unsigned)c->ver_minor, (unsigned)c->cap_dbm,
-             (unsigned)c->address,
-             k_baud[c->baud_idx & 7U], k_par[c->parity_idx & 3U],
-             (unsigned)c->air_rate_idx,
-             k_pkt[c->packet_size_idx & 3U],
-             (unsigned)c->channel, (unsigned)(khz / 1000U), (unsigned)(khz % 1000U),
-             (unsigned)c->power_idx,
-             c->channel_rssi ? "on" : "off",
-             c->rssi_byte ? "on" : "off",
-             c->fixed_mode ? "fixed" : "transparent",
-             c->lbt ? "on" : "off",
-             c->wor_tx ? "transmit" : "receive", k_wor[c->wor_cycle_idx & 7U],
-             c->key != 0U ? "set" : "not set");
+             c->dev_type[0] ? c->dev_type : "unknown", c->fw_code[0] ? c->fw_code : "unknown", (unsigned)c->ver_major,
+             (unsigned)c->ver_minor, (unsigned)c->cap_dbm, (unsigned)c->address, k_baud[c->baud_idx & 7U],
+             k_par[c->parity_idx & 3U], (unsigned)c->air_rate_idx, k_pkt[c->packet_size_idx & 3U], (unsigned)c->channel,
+             (unsigned)(khz / 1000U), (unsigned)(khz % 1000U), (unsigned)c->power_idx, c->channel_rssi ? "on" : "off",
+             c->rssi_byte ? "on" : "off", c->fixed_mode ? "fixed" : "transparent", c->lbt ? "on" : "off",
+             c->wor_tx ? "transmit" : "receive", k_wor[c->wor_cycle_idx & 7U], c->key != 0U ? "set" : "not set");
     write_str(s_out_buf);
 }
 
@@ -271,8 +244,8 @@ static int cmd_radio_e220(int nargs, const char *const *args)
     static dks_e220_cfg_t s_e220_out;
     char err[24];
     bool is_read = (nargs >= 1 && strcasecmp(args[0], "read") == 0);
-    bool is_preset = (nargs >= 2 && nargs <= 4 && strcasecmp(args[0], "preset") == 0 &&
-                      strcasecmp(args[1], "doorking") == 0);
+    bool is_preset =
+        (nargs >= 2 && nargs <= 4 && strcasecmp(args[0], "preset") == 0 && strcasecmp(args[1], "doorking") == 0);
     if ((is_read && nargs != 1) || (!is_read && !is_preset)) {
         print_radio_usage();
         return 1;
@@ -376,7 +349,7 @@ static int cmd_radio_fn(int argc, char **argv)
             print_radio_usage();
             return 1;
         }
-        const char *ptrs[DKS_AT_MAX_CMDS] = { NULL };
+        const char *ptrs[DKS_AT_MAX_CMDS] = {NULL};
         size_t cnt = (size_t)s_radio_args.cmds->count;
         if (cnt > DKS_AT_MAX_CMDS) {
             cnt = DKS_AT_MAX_CMDS;
@@ -388,11 +361,10 @@ static int cmd_radio_fn(int argc, char **argv)
         return 0;
     }
 
-    static const char *const k_radio_subs[] = { "at", "recover", "e220" };
+    static const char *const k_radio_subs[] = {"at", "recover", "e220"};
     print_unknown_subcmd("radio", sub, k_radio_subs, sizeof(k_radio_subs) / sizeof(k_radio_subs[0]));
     return 1;
 }
-
 
 /* ---------------- login (raw arrow-key gate menu) ---------------- */
 
@@ -433,22 +405,18 @@ void console_on_ws_console_auth_message(const char *msg_type, const char *json_s
         return;
     }
 
-    if (strcmp(msg_type, "console_auth_challenge") == 0 &&
-        s_login_expect == LOGIN_EXPECT_CHALLENGE) {
+    if (strcmp(msg_type, "console_auth_challenge") == 0 && s_login_expect == LOGIN_EXPECT_CHALLENGE) {
         if (dks_proto_parse_console_auth_challenge(json_str, &s_ws_rx_challenge) &&
             s_ws_rx_challenge.id == s_login_active_id) {
             s_login_event = LOGIN_EVT_CHALLENGE;
             xSemaphoreGive(s_login_sem);
         }
-    } else if (strcmp(msg_type, "console_auth_result") == 0 &&
-               s_login_expect == LOGIN_EXPECT_RESULT) {
-        if (dks_proto_parse_console_auth_result(json_str, &s_ws_rx_result) &&
-            s_ws_rx_result.id == s_login_active_id) {
+    } else if (strcmp(msg_type, "console_auth_result") == 0 && s_login_expect == LOGIN_EXPECT_RESULT) {
+        if (dks_proto_parse_console_auth_result(json_str, &s_ws_rx_result) && s_ws_rx_result.id == s_login_active_id) {
             s_login_event = LOGIN_EVT_RESULT;
             xSemaphoreGive(s_login_sem);
         }
-    } else if (strcmp(msg_type, "console_gate_assign_result") == 0 &&
-               s_login_expect == LOGIN_EXPECT_ASSIGN_RESULT) {
+    } else if (strcmp(msg_type, "console_gate_assign_result") == 0 && s_login_expect == LOGIN_EXPECT_ASSIGN_RESULT) {
         if (dks_proto_parse_console_gate_assign_result(json_str, &s_ws_rx_assign_result) &&
             s_ws_rx_assign_result.id == s_login_active_id) {
             s_login_event = LOGIN_EVT_ASSIGN_RESULT;
@@ -496,10 +464,7 @@ static bool take_login_event_locked(login_expect_t next_expect, login_evt_t *out
     return evt != LOGIN_EVT_NONE;
 }
 
-static login_wait_status_t wait_login_event(
-    uint32_t timeout_s,
-    login_expect_t next_expect,
-    login_evt_t *out_evt)
+static login_wait_status_t wait_login_event(uint32_t timeout_s, login_expect_t next_expect, login_evt_t *out_evt)
 {
     int64_t deadline_us = esp_timer_get_time() + ((int64_t)timeout_s * 1000000LL);
     *out_evt = LOGIN_EVT_NONE;
@@ -525,9 +490,8 @@ static login_wait_status_t wait_login_event(
         uint8_t ch = 0U;
         int n = uart_read_bytes(CONSOLE_UART, &ch, 1, pdMS_TO_TICKS(50));
         uint64_t now_ms = (uint64_t)(esp_timer_get_time() / 1000LL);
-        dks_menu_key_t key = (n > 0)
-            ? dks_menu_parser_feed(&parser, ch, now_ms)
-            : dks_menu_parser_tick(&parser, now_ms);
+        dks_menu_key_t key =
+            (n > 0) ? dks_menu_parser_feed(&parser, ch, now_ms) : dks_menu_parser_tick(&parser, now_ms);
         if (key == DKS_MENU_KEY_CANCEL) {
             return LOGIN_WAIT_CANCELLED;
         }
@@ -540,14 +504,11 @@ static login_wait_status_t wait_login_event(
 
 static void render_gate_menu(size_t gate_count, size_t selected, size_t hidden_gates)
 {
-    if (dks_menu_render(s_menu_gates, gate_count, selected,
-                        DKS_MENU_DEFAULT_WINDOW_ROWS,
-                        s_menu_render_buf, sizeof(s_menu_render_buf))) {
+    if (dks_menu_render(s_menu_gates, gate_count, selected, DKS_MENU_DEFAULT_WINDOW_ROWS, s_menu_render_buf,
+                        sizeof(s_menu_render_buf))) {
         write_str(s_menu_render_buf);
         if (hidden_gates > 0U) {
-            snprintf(s_out_buf, sizeof(s_out_buf),
-                     "(%u more gates not shown)\r\n",
-                     (unsigned)hidden_gates);
+            snprintf(s_out_buf, sizeof(s_out_buf), "(%u more gates not shown)\r\n", (unsigned)hidden_gates);
             write_str(s_out_buf);
         }
     }
@@ -580,9 +541,8 @@ static bool run_gate_menu(size_t gate_count, size_t hidden_gates, size_t *out_se
         int n = uart_read_bytes(CONSOLE_UART, &byte, 1, pdMS_TO_TICKS(50));
         uint64_t now_ms = (uint64_t)(esp_timer_get_time() / 1000LL);
 
-        dks_menu_key_t key = (n > 0)
-            ? dks_menu_parser_feed(&parser, byte, now_ms)
-            : dks_menu_parser_tick(&parser, now_ms);
+        dks_menu_key_t key =
+            (n > 0) ? dks_menu_parser_feed(&parser, byte, now_ms) : dks_menu_parser_tick(&parser, now_ms);
 
         switch (key) {
         case DKS_MENU_KEY_UP:
@@ -637,7 +597,8 @@ static int cmd_login_fn(int argc, char **argv)
         if (!has_server) {
             snprintf(s_out_buf, sizeof(s_out_buf),
                      "Offline: no server host configured. Run 'server set <host>' first"
-                     " (connects to wss://<host>%s).\r\n", BRIDGE_DEFAULT_PATH);
+                     " (connects to wss://<host>%s).\r\n",
+                     BRIDGE_DEFAULT_PATH);
             write_str(s_out_buf);
         } else {
             write_str("Offline: server sign-in unavailable (local settings still work without sign-in)\r\n");
@@ -690,9 +651,7 @@ static int cmd_login_fn(int argc, char **argv)
              "Open: %s\r\n"
              "Code: %s (expires in %" PRIu32 " s)\r\n"
              "Waiting for approval (press Esc, q, or Ctrl-C to cancel)...\r\n",
-             s_console_challenge.url,
-             s_console_challenge.code,
-             wait_s);
+             s_console_challenge.url, s_console_challenge.code, wait_s);
     write_str(s_out_buf);
 
     wst = wait_login_event(wait_s, LOGIN_EXPECT_NONE, &evt);
@@ -731,10 +690,9 @@ static int cmd_login_fn(int argc, char **argv)
     for (size_t i = 0U; i < gate_count; i++) {
         s_menu_gates[i] = s_console_result.gates[i];
     }
-    size_t hidden_gates = (s_console_result.gates_truncated &&
-                           s_console_result.total_gates > gate_count)
-        ? (s_console_result.total_gates - gate_count)
-        : 0U;
+    size_t hidden_gates = (s_console_result.gates_truncated && s_console_result.total_gates > gate_count)
+                              ? (s_console_result.total_gates - gate_count)
+                              : 0U;
     login_disarm();
 
     if (gate_count == 0U) {
@@ -778,13 +736,11 @@ static int cmd_login_fn(int argc, char **argv)
     }
 
     if (s_console_assign_result.ok) {
-        const char *gname = s_console_assign_result.gate_name[0]
-            ? s_console_assign_result.gate_name : s_menu_gates[selected].name;
-        const char *gphone = s_console_assign_result.gate_phone[0]
-            ? s_console_assign_result.gate_phone : s_menu_gates[selected].phone;
-        snprintf(s_out_buf, sizeof(s_out_buf),
-                 "Assigned to \"%s\" (%s). Audit logged.\r\n",
-                 gname, gphone);
+        const char *gname =
+            s_console_assign_result.gate_name[0] ? s_console_assign_result.gate_name : s_menu_gates[selected].name;
+        const char *gphone =
+            s_console_assign_result.gate_phone[0] ? s_console_assign_result.gate_phone : s_menu_gates[selected].phone;
+        snprintf(s_out_buf, sizeof(s_out_buf), "Assigned to \"%s\" (%s). Audit logged.\r\n", gname, gphone);
         write_str(s_out_buf);
     } else {
         snprintf(s_out_buf, sizeof(s_out_buf), "error: %s\r\n",
@@ -804,11 +760,10 @@ cleanup:
 
 /* ---------------- Registration & NDJSON / linenoise dual-mode task ---------------- */
 
-
-
 static const dks_cmd_desc_t k_radio_cmds[] = {
-    { "radio", "Radio & Cloud", "USB radio status and AT commands", print_radio_usage, cmd_radio_fn, &s_radio_args, false },
-    { "login", "Radio & Cloud", "Sign in and assign a gate",        print_login_usage, cmd_login_fn, &s_login_args, false },
+    {"radio", "Radio & Cloud", "USB radio status and AT commands", print_radio_usage, cmd_radio_fn, &s_radio_args,
+     false},
+    {"login", "Radio & Cloud", "Sign in and assign a gate", print_login_usage, cmd_login_fn, &s_login_args, false},
 };
 
 esp_err_t console_radio_init_sync(void)

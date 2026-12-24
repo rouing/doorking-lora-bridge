@@ -86,24 +86,15 @@ export function generateEphemeralTestCert({
   const keyPem = privateKey.export({ format: 'pem', type: 'pkcs8' });
 
   const now = Date.now();
-  const notBefore = expired
-    ? new Date(now - 365 * 86400_000)
-    : new Date(now - 60_000);
-  const notAfter = expired
-    ? new Date(now - 86400_000)
-    : new Date(now + 30 * 86400_000);
+  const notBefore = expired ? new Date(now - 365 * 86400_000) : new Date(now - 60_000);
+  const notAfter = expired ? new Date(now - 86400_000) : new Date(now + 30 * 86400_000);
 
   // OIDs: ecdsa-with-SHA256 (1.2.840.10045.4.3.2), CN (2.5.4.3),
   // basicConstraints (2.5.29.19), subjectAltName (2.5.29.17)
   const sigAlg = derSeq(derOid([0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02]));
   const serial = derInt(Buffer.concat([Buffer.from([0x01]), crypto.randomBytes(7)]));
   const name = derSeq(
-    derSet(
-      derSeq(
-        derOid([0x55, 0x04, 0x03]),
-        derTlv(0x0c, Buffer.from(commonName, 'utf8')),
-      ),
-    ),
+    derSet(derSeq(derOid([0x55, 0x04, 0x03]), derTlv(0x0c, Buffer.from(commonName, 'utf8')))),
   );
   const validity = derSeq(derUtcTime(notBefore), derUtcTime(notAfter));
 
@@ -133,7 +124,10 @@ export function generateEphemeralTestCert({
 
   const sig = crypto.sign('sha256', tbs, privateKey);
   const certDer = derSeq(tbs, sigAlg, derBitString(sig));
-  const b64 = certDer.toString('base64').match(/.{1,64}/g).join('\n');
+  const b64 = certDer
+    .toString('base64')
+    .match(/.{1,64}/g)
+    .join('\n');
   const certPem = `-----BEGIN CERTIFICATE-----\n${b64}\n-----END CERTIFICATE-----\n`;
   return { keyPem, certPem };
 }
@@ -719,8 +713,7 @@ export class SimServer {
     chunkSize = 0,
     chunkDelayMs = 0,
   }) {
-    const computedSha =
-      sha256 ?? crypto.createHash('sha256').update(data).digest('hex');
+    const computedSha = sha256 ?? crypto.createHash('sha256').update(data).digest('hex');
     const entry = {
       releaseId,
       boardVariant,
@@ -736,14 +729,24 @@ export class SimServer {
     return entry;
   }
 
-  async sendLocalAuthGrant(deviceId, id, { grantId, saltB64, verifierB64, ttlS, username }, timeoutMs = 5000) {
+  async sendLocalAuthGrant(
+    deviceId,
+    id,
+    { grantId, saltB64, verifierB64, ttlS, username },
+    timeoutMs = 5000,
+  ) {
     const fields = { grantId, saltB64, verifierB64 };
     if (ttlS !== undefined) fields.ttlS = ttlS;
     if (username !== undefined) fields.username = username;
     return this.requestAdmin(deviceId, id, 'local_auth_grant', fields, timeoutMs);
   }
 
-  async sendLocalUserSet(deviceId, id, { username, saltB64, verifierB64, generation }, timeoutMs = 5000) {
+  async sendLocalUserSet(
+    deviceId,
+    id,
+    { username, saltB64, verifierB64, generation },
+    timeoutMs = 5000,
+  ) {
     return this.requestAdmin(
       deviceId,
       id,

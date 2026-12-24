@@ -68,8 +68,7 @@ void dks_restart_force_now(dks_restart_reason_t reason);
  * dks_restart(reason, kind) after delay_ms (e.g. 1200 ms after configure).
  * Refuses if AD-38 refuses or a restart is already pending.
  */
-esp_err_t dks_restart_schedule_ms(dks_restart_reason_t reason, dks_restart_kind_t kind,
-                                  uint32_t delay_ms);
+esp_err_t dks_restart_schedule_ms(dks_restart_reason_t reason, dks_restart_kind_t kind, uint32_t delay_ms);
 
 /**
  * Optional pre-restart hook invoked right before esp_restart() (e.g. wipe NVS after RCT ends

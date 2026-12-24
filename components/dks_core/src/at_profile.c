@@ -29,10 +29,7 @@ static const dks_at_profile_t s_default_profile = {
     .bench_id = NULL,
 };
 
-const dks_at_profile_t *dks_at_profile_default(void)
-{
-    return &s_default_profile;
-}
+const dks_at_profile_t *dks_at_profile_default(void) { return &s_default_profile; }
 
 bool dks_at_profile_validate(const dks_at_profile_t *p)
 {

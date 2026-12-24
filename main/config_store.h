@@ -10,13 +10,13 @@
 extern "C" {
 #endif
 
-#define CONFIG_NVS_NAMESPACE       "bridge_cfg"
-#define CONFIG_DEFAULT_HOSTNAME    "dks-lora-bridge"
-#define CONFIG_DEFAULT_DATA_BITS   8
-#define CONFIG_DEFAULT_PARITY      0
-#define CONFIG_DEFAULT_STOP_BITS   0
+#define CONFIG_NVS_NAMESPACE "bridge_cfg"
+#define CONFIG_DEFAULT_HOSTNAME "dks-lora-bridge"
+#define CONFIG_DEFAULT_DATA_BITS 8
+#define CONFIG_DEFAULT_PARITY 0
+#define CONFIG_DEFAULT_STOP_BITS 0
 #define CONFIG_DEFAULT_ETH_NETMASK "255.255.255.0"
-#define CONFIG_SERVER_URL_MAX      192
+#define CONFIG_SERVER_URL_MAX 192
 
 typedef struct {
     char wifi_ssid[33];
@@ -41,11 +41,11 @@ typedef struct {
     char ntp_server[65];
     bool ntp_enabled;
     char timezone[65];
-    uint8_t data_bits;   /* 8 */
-    uint8_t parity;      /* 0=None */
-    uint8_t stop_bits;   /* 0=1 stop bit (USB CDC bCharFormat) */
-    bool configured;     /* explicit NVS flag set by first successful configure */
-    bool linked;         /* explicit NVS flag set once registered/linked */
+    uint8_t data_bits; /* 8 */
+    uint8_t parity;    /* 0=None */
+    uint8_t stop_bits; /* 0=1 stop bit (USB CDC bCharFormat) */
+    bool configured;   /* explicit NVS flag set by first successful configure */
+    bool linked;       /* explicit NVS flag set once registered/linked */
 } bridge_config_t;
 
 typedef esp_err_t (*config_store_mutator_t)(bridge_config_t *cfg, void *ctx);
@@ -55,15 +55,10 @@ bool config_store_is_host_allowed(const char *server_host);
 bool config_store_validate(const bridge_config_t *cfg);
 esp_err_t config_store_load(void);
 esp_err_t config_store_update(config_store_mutator_t fn, void *ctx);
-esp_err_t config_store_set_local_user(const char *username,
-                                      const uint8_t salt[16],
-                                      const uint8_t verifier[384],
+esp_err_t config_store_set_local_user(const char *username, const uint8_t salt[16], const uint8_t verifier[384],
                                       uint32_t generation);
 bool config_store_is_linked(void);
-bool config_store_get_local_user(char *out_username,
-                                 size_t user_cap,
-                                 uint8_t out_salt[16],
-                                 uint8_t out_verifier[384],
+bool config_store_get_local_user(char *out_username, size_t user_cap, uint8_t out_salt[16], uint8_t out_verifier[384],
                                  uint32_t *out_generation);
 uint32_t config_store_get_local_user_gen(void);
 esp_err_t config_store_reset(void);

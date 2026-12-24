@@ -179,24 +179,22 @@ static void test_dc24_proto_messages(void)
     TEST_ASSERT_FALSE(dks_proto_build_console_auth_start(1U, buf, 10U));
 
     TEST_ASSERT_TRUE(dks_proto_build_console_gate_assign(8U, "2145550102", buf, sizeof(buf)));
-    TEST_ASSERT_EQUAL_STRING(
-        "{\"type\":\"console_gate_assign\",\"id\":8,\"gatePhone\":\"2145550102\"}", buf);
+    TEST_ASSERT_EQUAL_STRING("{\"type\":\"console_gate_assign\",\"id\":8,\"gatePhone\":\"2145550102\"}", buf);
     TEST_ASSERT_FALSE(dks_proto_build_console_gate_assign(8U, "", buf, sizeof(buf)));
 
     dks_console_auth_challenge_t ch;
-    TEST_ASSERT_TRUE(dks_proto_parse_console_auth_challenge(
-        "{\"type\":\"console_auth_challenge\",\"id\":7,"
-        "\"code\":\"ABCD-EFGH\",\"url\":\"https://gate.example.com/approve\","
-        "\"expiresInS\":300}",
-        &ch));
+    TEST_ASSERT_TRUE(
+        dks_proto_parse_console_auth_challenge("{\"type\":\"console_auth_challenge\",\"id\":7,"
+                                               "\"code\":\"ABCD-EFGH\",\"url\":\"https://gate.example.com/approve\","
+                                               "\"expiresInS\":300}",
+                                               &ch));
     TEST_ASSERT_EQUAL_UINT32(7U, ch.id);
     TEST_ASSERT_EQUAL_STRING("ABCD-EFGH", ch.code);
     TEST_ASSERT_EQUAL_STRING("https://gate.example.com/approve", ch.url);
     TEST_ASSERT_EQUAL_UINT32(300U, ch.expires_in_s);
 
     TEST_ASSERT_FALSE(dks_proto_parse_console_auth_challenge(
-        "{\"type\":\"wrong\",\"id\":7,\"code\":\"ABCD-EFGH\",\"url\":\"https://x\",\"expiresInS\":10}",
-        &ch));
+        "{\"type\":\"wrong\",\"id\":7,\"code\":\"ABCD-EFGH\",\"url\":\"https://x\",\"expiresInS\":10}", &ch));
     TEST_ASSERT_FALSE(dks_proto_parse_console_auth_challenge(
         "{\"type\":\"console_auth_challenge\",\"id\":0,\"code\":\"ABCD-EFGH\",\"url\":\"https://x\",\"expiresInS\":10}",
         &ch));
@@ -219,30 +217,28 @@ static void test_dc24_proto_messages(void)
     TEST_ASSERT_TRUE(res.gates[0].is_current);
     TEST_ASSERT_FALSE(res.gates[1].is_current);
 
-    TEST_ASSERT_TRUE(dks_proto_parse_console_auth_result(
-        "{\"type\":\"console_auth_result\",\"id\":7,\"status\":\"denied\"}",
-        &res));
+    TEST_ASSERT_TRUE(
+        dks_proto_parse_console_auth_result("{\"type\":\"console_auth_result\",\"id\":7,\"status\":\"denied\"}", &res));
     TEST_ASSERT_FALSE(res.ok);
     TEST_ASSERT_EQUAL_STRING("denied", res.status);
     TEST_ASSERT_EQUAL_UINT(0U, res.gate_count);
 
     TEST_ASSERT_TRUE(dks_proto_parse_console_auth_result(
-        "{\"type\":\"console_auth_result\",\"id\":7,\"status\":\"expired\",\"error\":\"timed_out\"}",
-        &res));
+        "{\"type\":\"console_auth_result\",\"id\":7,\"status\":\"expired\",\"error\":\"timed_out\"}", &res));
     TEST_ASSERT_FALSE(res.ok);
     TEST_ASSERT_EQUAL_STRING("expired", res.status);
     TEST_ASSERT_EQUAL_STRING("timed_out", res.error);
 
     /* Unknown status rejected */
     TEST_ASSERT_FALSE(dks_proto_parse_console_auth_result(
-        "{\"type\":\"console_auth_result\",\"id\":7,\"status\":\"pending\"}",
-        &res));
+        "{\"type\":\"console_auth_result\",\"id\":7,\"status\":\"pending\"}", &res));
 
     /* VT100 control-char stripping & over-long display string truncation */
     TEST_ASSERT_TRUE(dks_proto_parse_console_auth_result(
         "{\"type\":\"console_auth_result\",\"id\":9,\"status\":\"approved\","
         "\"user\":\"al\\u001b[31mice\\r\\n\","
-        "\"gates\":[{\"name\":\"VeryLongGateName012345678901234567890123456789012345678901234567890123456789\\u001b[2J\","
+        "\"gates\":[{\"name\":\"VeryLongGateName012345678901234567890123456789012345678901234567890123456789\\u001b["
+        "2J\","
         "\"phone\":\"2145550101\",\"assigned\":true}]}",
         &res));
     TEST_ASSERT_TRUE(res.ok);
@@ -271,10 +267,8 @@ static void test_dc24_proto_messages(void)
         pos = (size_t)n;
         for (size_t i = 0U; i < 70U; i++) {
             size_t rem = sizeof(big) - pos;
-            n = snprintf(
-                big + pos, rem,
-                "%s{\"name\":\"G%zu\",\"phone\":\"555%04zu\",\"assigned\":false}",
-                (i > 0U) ? "," : "", i, i);
+            n = snprintf(big + pos, rem, "%s{\"name\":\"G%zu\",\"phone\":\"555%04zu\",\"assigned\":false}",
+                         (i > 0U) ? "," : "", i, i);
             TEST_ASSERT_TRUE(n > 0 && (size_t)n < rem);
             pos += (size_t)n;
         }
@@ -289,23 +283,21 @@ static void test_dc24_proto_messages(void)
 
     dks_console_gate_assign_result_t gres;
     TEST_ASSERT_TRUE(dks_proto_parse_console_gate_assign_result(
-        "{\"type\":\"console_gate_assign_result\",\"id\":8,\"ok\":true}",
-        &gres));
+        "{\"type\":\"console_gate_assign_result\",\"id\":8,\"ok\":true}", &gres));
     TEST_ASSERT_EQUAL_UINT32(8U, gres.id);
     TEST_ASSERT_TRUE(gres.ok);
     TEST_ASSERT_EQUAL_STRING("", gres.gate_name);
     TEST_ASSERT_EQUAL_STRING("", gres.gate_phone);
 
-    TEST_ASSERT_TRUE(dks_proto_parse_console_gate_assign_result(
-        "{\"type\":\"console_gate_assign_result\",\"id\":8,\"ok\":true,"
-        "\"gateName\":\"Main\\u001b[0m\",\"gatePhone\":\"2145550101\"}",
-        &gres));
+    TEST_ASSERT_TRUE(
+        dks_proto_parse_console_gate_assign_result("{\"type\":\"console_gate_assign_result\",\"id\":8,\"ok\":true,"
+                                                   "\"gateName\":\"Main\\u001b[0m\",\"gatePhone\":\"2145550101\"}",
+                                                   &gres));
     TEST_ASSERT_EQUAL_STRING("Main[0m", gres.gate_name);
     TEST_ASSERT_EQUAL_STRING("2145550101", gres.gate_phone);
 
     TEST_ASSERT_TRUE(dks_proto_parse_console_gate_assign_result(
-        "{\"type\":\"console_gate_assign_result\",\"id\":8,\"ok\":false,\"error\":\"forbidden\"}",
-        &gres));
+        "{\"type\":\"console_gate_assign_result\",\"id\":8,\"ok\":false,\"error\":\"forbidden\"}", &gres));
     TEST_ASSERT_FALSE(gres.ok);
     TEST_ASSERT_EQUAL_STRING("forbidden", gres.error);
 }

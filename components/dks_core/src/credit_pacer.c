@@ -24,16 +24,10 @@ void dks_credit_pacer_on_session_open(dks_credit_pacer_t *p, uint32_t session_id
     p->next_due_us = INT64_MAX;
 }
 
-void dks_credit_pacer_on_session_close(dks_credit_pacer_t *p)
-{
-    dks_credit_pacer_init(p);
-}
+void dks_credit_pacer_on_session_close(dks_credit_pacer_t *p) { dks_credit_pacer_init(p); }
 
-void dks_credit_pacer_on_write(dks_credit_pacer_t *p,
-                               uint32_t session_id,
-                               uint32_t total_written,
-                               size_t remaining_bytes,
-                               int64_t now_us)
+void dks_credit_pacer_on_write(dks_credit_pacer_t *p, uint32_t session_id, uint32_t total_written,
+                               size_t remaining_bytes, int64_t now_us)
 {
     if (!p || !p->active) {
         return;
@@ -76,12 +70,8 @@ int64_t dks_credit_pacer_next_due_us(const dks_credit_pacer_t *p, size_t remaini
     return INT64_MAX;
 }
 
-bool dks_credit_pacer_poll(dks_credit_pacer_t *p,
-                           size_t remaining_bytes,
-                           int64_t now_us,
-                           uint32_t *out_session_id,
-                           uint32_t *out_written,
-                           int64_t *out_next_due_us)
+bool dks_credit_pacer_poll(dks_credit_pacer_t *p, size_t remaining_bytes, int64_t now_us, uint32_t *out_session_id,
+                           uint32_t *out_written, int64_t *out_next_due_us)
 {
     if (!p || !p->active) {
         if (out_next_due_us) {

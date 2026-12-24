@@ -19,10 +19,7 @@ uint32_t dks_backoff_apply_jitter_20pct(uint32_t base_s, dks_rand_u32_fn rng, vo
  * Updates *exp_backoff_s in place (reset to DKS_BACKOFF_MIN_S on explicit codes, doubled up
  * to DKS_BACKOFF_MAX_S on exponential fallback).
  */
-uint32_t dks_backoff_compute(uint16_t close_code,
-                             int32_t http_status,
-                             uint32_t *exp_backoff_s,
-                             dks_rand_u32_fn rng,
+uint32_t dks_backoff_compute(uint16_t close_code, int32_t http_status, uint32_t *exp_backoff_s, dks_rand_u32_fn rng,
                              void *rng_ctx);
 
 #ifdef __cplusplus

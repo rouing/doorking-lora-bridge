@@ -9,16 +9,16 @@ extern "C" {
 
 #define DKS_SYSLOG_FACILITY_LOCAL0 16U
 
-#define DKS_SYSLOG_SEV_EMERG   0U
-#define DKS_SYSLOG_SEV_ALERT   1U
-#define DKS_SYSLOG_SEV_CRIT    2U
-#define DKS_SYSLOG_SEV_ERR     3U
+#define DKS_SYSLOG_SEV_EMERG 0U
+#define DKS_SYSLOG_SEV_ALERT 1U
+#define DKS_SYSLOG_SEV_CRIT 2U
+#define DKS_SYSLOG_SEV_ERR 3U
 #define DKS_SYSLOG_SEV_WARNING 4U
-#define DKS_SYSLOG_SEV_NOTICE  5U
-#define DKS_SYSLOG_SEV_INFO    6U
-#define DKS_SYSLOG_SEV_DEBUG   7U
+#define DKS_SYSLOG_SEV_NOTICE 5U
+#define DKS_SYSLOG_SEV_INFO 6U
+#define DKS_SYSLOG_SEV_DEBUG 7U
 
-#define DKS_SYSLOG_MAX_LINE    512U
+#define DKS_SYSLOG_MAX_LINE 512U
 #define DKS_SYSLOG_EPOCH_FLOOR 1700000000LL
 
 /*
@@ -45,15 +45,8 @@ uint8_t dks_syslog_severity_from_esp_line(const char *line);
  *   always NUL-terminated when `out != NULL && out_cap > 0`.
  * - Returns number of bytes written excluding the NUL terminator.
  */
-size_t dks_syslog_format(
-    char *out,
-    size_t out_cap,
-    uint8_t facility,
-    uint8_t severity,
-    int64_t epoch_s,
-    const char *hostname,
-    const char *app_name,
-    const char *msg);
+size_t dks_syslog_format(char *out, size_t out_cap, uint8_t facility, uint8_t severity, int64_t epoch_s,
+                         const char *hostname, const char *app_name, const char *msg);
 
 #ifdef __cplusplus
 }

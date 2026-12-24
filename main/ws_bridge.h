@@ -33,10 +33,10 @@ typedef struct {
     uint16_t last_close_code;
     int last_http_status;
     uint32_t backoff_s;
-    uint64_t rx_bytes;      /* Server -> Serial */
-    uint64_t tx_bytes;      /* Serial -> Server */
+    uint64_t rx_bytes; /* Server -> Serial */
+    uint64_t tx_bytes; /* Serial -> Server */
     uint64_t dropped;
-    size_t tx_buf_used;     /* Queued bytes in Server -> Serial ring buffer */
+    size_t tx_buf_used; /* Queued bytes in Server -> Serial ring buffer */
 } ws_bridge_status_t;
 
 esp_err_t ws_bridge_init(const bridge_config_t *cfg);
@@ -51,16 +51,9 @@ bool ws_bridge_is_mandated_wait(void);
 esp_err_t ws_bridge_send_admin_result(const char *json, size_t len);
 esp_err_t ws_bridge_send_console_auth_start(uint32_t id);
 esp_err_t ws_bridge_send_console_gate_assign(uint32_t id, const char *gate_phone);
-esp_err_t ws_bridge_send_ota_progress(
-    const char *release_id,
-    uint32_t bytes_written,
-    uint32_t total_bytes,
-    uint8_t percent);
-esp_err_t ws_bridge_send_ota_result(
-    const char *release_id,
-    bool ok,
-    const char *error,
-    bool restarting);
+esp_err_t ws_bridge_send_ota_progress(const char *release_id, uint32_t bytes_written, uint32_t total_bytes,
+                                      uint8_t percent);
+esp_err_t ws_bridge_send_ota_result(const char *release_id, bool ok, const char *error, bool restarting);
 
 /**
  * Ask the server to start an OTA update ("latest" or an explicit version).

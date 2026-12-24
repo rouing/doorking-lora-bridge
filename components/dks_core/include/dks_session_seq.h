@@ -39,12 +39,8 @@ typedef struct {
  *   - "busy"
  * On DKS_SESSION_OPEN_OK, *reason_out is set to NULL.
  */
-dks_session_open_status_t dks_session_open_decide(
-    bool restart_pending,
-    bool update_mode_marked,
-    bool acquire_ok,
-    dks_session_owner_t current_owner,
-    const char **reason_out);
+dks_session_open_status_t dks_session_open_decide(bool restart_pending, bool update_mode_marked, bool acquire_ok,
+                                                  dks_session_owner_t current_owner, const char **reason_out);
 
 /**
  * Execute the DC-11 session open sequence:
@@ -53,9 +49,7 @@ dks_session_open_status_t dks_session_open_decide(
  * 3. discard_rx() -> discard_tx() -> send_ack_open()
  * 4. If send_ack_open() fails, call release_owner() and return DKS_SESSION_OPEN_ACK_FAILED.
  */
-dks_session_open_status_t dks_session_open_exec(
-    const dks_session_open_params_t *params,
-    const char **reason_out);
+dks_session_open_status_t dks_session_open_exec(const dks_session_open_params_t *params, const char **reason_out);
 
 #ifdef __cplusplus
 }

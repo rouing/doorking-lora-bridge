@@ -71,8 +71,7 @@ static portMUX_TYPE s_claim_mux = portMUX_INITIALIZER_UNLOCKED;
 
 /* Publish a freshly computed code+hash (hash == NULL marks the code not ready). Then re-check
  * linked: zeroize may have run while we were hashing, so wipe again if the device got linked. */
-static void claim_publish(const char code[DKS_CLAIM_CODE_BUF_SIZE],
-                          const char hash[DKS_CLAIM_HASH_BUF_SIZE])
+static void claim_publish(const char code[DKS_CLAIM_CODE_BUF_SIZE], const char hash[DKS_CLAIM_HASH_BUF_SIZE])
 {
     portENTER_CRITICAL(&s_claim_mux);
     memcpy(s_claim_code, code, sizeof(s_claim_code));
@@ -129,8 +128,7 @@ void ws_msg_claim_init(void)
         return;
     }
     char code[DKS_CLAIM_CODE_BUF_SIZE];
-    if (esp_reset_reason() != ESP_RST_POWERON &&
-        dks_claim_rtc_decode(&s_claim_rtc, code)) {
+    if (esp_reset_reason() != ESP_RST_POWERON && dks_claim_rtc_decode(&s_claim_rtc, code)) {
         char hash[DKS_CLAIM_HASH_BUF_SIZE];
         bool hashed = dks_claim_code_hash(device_identity_get_id(), code, psa_sha256_cb, NULL, hash);
         if (!hashed) {
@@ -191,8 +189,7 @@ bool ws_send_text_locked(const char *text, size_t len)
     if (xSemaphoreTake(s_ws_send_mutex, pdMS_TO_TICKS(WS_SEND_TIMEOUT_MS)) == pdTRUE) {
         esp_websocket_client_handle_t client = s_client;
         if (client != NULL && esp_websocket_client_is_connected(client)) {
-            int sent = esp_websocket_client_send_text(
-                client, text, (int)len, pdMS_TO_TICKS(WS_SEND_TIMEOUT_MS));
+            int sent = esp_websocket_client_send_text(client, text, (int)len, pdMS_TO_TICKS(WS_SEND_TIMEOUT_MS));
             ok = (sent == (int)len);
         }
         xSemaphoreGive(s_ws_send_mutex);
@@ -210,8 +207,8 @@ bool ws_send_bin_locked(const uint8_t *data, size_t len)
     if (xSemaphoreTake(s_ws_send_mutex, pdMS_TO_TICKS(WS_SEND_TIMEOUT_MS)) == pdTRUE) {
         esp_websocket_client_handle_t client = s_client;
         if (client != NULL && esp_websocket_client_is_connected(client)) {
-            int sent = esp_websocket_client_send_bin(
-                client, (const char *)data, (int)len, pdMS_TO_TICKS(WS_SEND_TIMEOUT_MS));
+            int sent =
+                esp_websocket_client_send_bin(client, (const char *)data, (int)len, pdMS_TO_TICKS(WS_SEND_TIMEOUT_MS));
             ok = (sent == (int)len);
         }
         xSemaphoreGive(s_ws_send_mutex);
@@ -266,8 +263,8 @@ void ws_text_tx_task(void *arg)
         xSemaphoreGive(s_state_mutex);
 
         wdt_mutex_take(s_text_pacer_mutex, "s_text_pacer_mutex");
-        bool have_msg = dks_text_pacer_dequeue_gated(
-            &s_text_pacer, now_us, allow_app, tx_buf, sizeof(tx_buf), &len, &next_token_us);
+        bool have_msg = dks_text_pacer_dequeue_gated(&s_text_pacer, now_us, allow_app, tx_buf, sizeof(tx_buf), &len,
+                                                     &next_token_us);
         xSemaphoreGive(s_text_pacer_mutex);
 
         if (have_msg) {
@@ -296,10 +293,7 @@ void ws_text_tx_task(void *arg)
     }
 }
 
-void ws_msg_on_connected(void)
-{
-    s_pending_server_time = 0;
-}
+void ws_msg_on_connected(void) { s_pending_server_time = 0; }
 
 void ws_bridge_append_features(cJSON *features)
 {
@@ -375,11 +369,8 @@ esp_err_t ws_bridge_send_console_gate_assign(uint32_t id, const char *gate_phone
     return ESP_OK;
 }
 
-esp_err_t ws_bridge_send_ota_progress(
-    const char *release_id,
-    uint32_t bytes_written,
-    uint32_t total_bytes,
-    uint8_t percent)
+esp_err_t ws_bridge_send_ota_progress(const char *release_id, uint32_t bytes_written, uint32_t total_bytes,
+                                      uint8_t percent)
 {
     cJSON *root = dks_proto_build_ota_progress(release_id, bytes_written, total_bytes, percent);
     if (!root) {
@@ -390,11 +381,7 @@ esp_err_t ws_bridge_send_ota_progress(
     return ok ? ESP_OK : ESP_ERR_NO_MEM;
 }
 
-esp_err_t ws_bridge_send_ota_result(
-    const char *release_id,
-    bool ok,
-    const char *error,
-    bool restarting)
+esp_err_t ws_bridge_send_ota_result(const char *release_id, bool ok, const char *error, bool restarting)
 {
     cJSON *root = dks_proto_build_ota_result(release_id, ok, error, restarting);
     if (!root) {
@@ -416,8 +403,7 @@ void send_hello_msg(void)
     esp_chip_info_t chip_info;
     esp_chip_info(&chip_info);
     char chip_rev[16];
-    snprintf(chip_rev, sizeof(chip_rev), "%u.%u",
-             (unsigned)(chip_info.revision / 100U),
+    snprintf(chip_rev, sizeof(chip_rev), "%u.%u", (unsigned)(chip_info.revision / 100U),
              (unsigned)(chip_info.revision % 100U));
 
     bool linked = config_store_is_linked();
@@ -559,9 +545,7 @@ void report_data_loss(bridge_err_kind_t kind, uint64_t lost_bytes)
 
     if (should_send) {
         char msg[96];
-        int n = snprintf(msg, sizeof(msg),
-                         "{\"type\":\"error\",\"code\":\"%s\"}",
-                         k_err_codes[kind]);
+        int n = snprintf(msg, sizeof(msg), "{\"type\":\"error\",\"code\":\"%s\"}", k_err_codes[kind]);
         if (n > 0 && (size_t)n < sizeof(msg)) {
             (void)ws_msg_enqueue_text(DKS_TEXT_PRIO_4_TELEMETRY, msg, (size_t)n);
         }
@@ -661,9 +645,8 @@ static void handle_challenge_msg(const cJSON *root)
     const char *spki_b64 = device_identity_get_spki_b64();
 
     char signed_text[384];
-    int signed_len = snprintf(signed_text, sizeof(signed_text),
-                              "dks-bridge-auth-v1\n%s\n%s\n%s",
-                              host_hdr, device_id, nonce_item->valuestring);
+    int signed_len = snprintf(signed_text, sizeof(signed_text), "dks-bridge-auth-v1\n%s\n%s\n%s", host_hdr, device_id,
+                              nonce_item->valuestring);
     if (signed_len <= 0 || (size_t)signed_len >= sizeof(signed_text)) {
         ESP_LOGE(TAG, "Challenge signed_text buffer overflow");
         return;
@@ -671,8 +654,8 @@ static void handle_challenge_msg(const cJSON *root)
 
     uint8_t der_sig[80];
     size_t der_len = 0;
-    esp_err_t err = device_identity_sign_ecdsa_der(
-        (const uint8_t *)signed_text, (size_t)signed_len, der_sig, sizeof(der_sig), &der_len);
+    esp_err_t err = device_identity_sign_ecdsa_der((const uint8_t *)signed_text, (size_t)signed_len, der_sig,
+                                                   sizeof(der_sig), &der_len);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "ECDSA DER signing failed: %s", esp_err_to_name(err));
         wdt_mutex_take(s_state_mutex, "s_state_mutex");
@@ -683,8 +666,7 @@ static void handle_challenge_msg(const cJSON *root)
 
     char sig_b64[128];
     size_t b64_len = 0;
-    int ret = mbedtls_base64_encode((unsigned char *)sig_b64, sizeof(sig_b64),
-                                    &b64_len, der_sig, der_len);
+    int ret = mbedtls_base64_encode((unsigned char *)sig_b64, sizeof(sig_b64), &b64_len, der_sig, der_len);
     if (ret != 0 || b64_len >= sizeof(sig_b64)) {
         ESP_LOGE(TAG, "Signature base64 encode failed (-0x%04X)", (unsigned)(-ret));
         return;
@@ -788,8 +770,7 @@ static bool sess_send_ack_open_cb(void *ctx)
     bool ok = false;
     if (client != NULL && esp_websocket_client_is_connected(client)) {
         size_t plen = strlen(printed);
-        int sent = esp_websocket_client_send_text(client, printed, (int)plen,
-                                                  pdMS_TO_TICKS(WS_SEND_TIMEOUT_MS));
+        int sent = esp_websocket_client_send_text(client, printed, (int)plen, pdMS_TO_TICKS(WS_SEND_TIMEOUT_MS));
         ok = (sent == (int)plen);
     }
     cJSON_free(printed);
@@ -854,10 +835,9 @@ void handle_control_json(const char *json_str)
 
     if (strcmp(msg_type, "welcome") == 0) {
         const cJSON *state_item = cJSON_GetObjectItemCaseSensitive(root, "state");
-        bridge_server_state_t welcome_state =
-            (cJSON_IsString(state_item) && state_item->valuestring)
-                ? parse_server_state_str(state_item->valuestring)
-                : BRIDGE_SERVER_STATE_UNKNOWN;
+        bridge_server_state_t welcome_state = (cJSON_IsString(state_item) && state_item->valuestring)
+                                                  ? parse_server_state_str(state_item->valuestring)
+                                                  : BRIDGE_SERVER_STATE_UNKNOWN;
 
         uint32_t ping_sec = 0;
         bool has_ping_sec = false;
@@ -907,8 +887,7 @@ void handle_control_json(const char *json_str)
                     s_ota_marked_valid = true;
                     ota_mgr_cancel_rollback_timer();
                 } else {
-                    ESP_LOGW(TAG, "esp_ota_mark_app_valid_cancel_rollback failed: %s",
-                             esp_err_to_name(ota_err));
+                    ESP_LOGW(TAG, "esp_ota_mark_app_valid_cancel_rollback failed: %s", esp_err_to_name(ota_err));
                 }
             } else {
                 s_ota_marked_valid = true;
@@ -927,8 +906,7 @@ void handle_control_json(const char *json_str)
             ESP_LOGI(TAG, "Received welcome; bridge authenticated (state=%s, pingSec=%" PRIu32 ")",
                      ws_bridge_server_state_str(cur_state), ping_sec);
         } else {
-            ESP_LOGI(TAG, "Received welcome; bridge authenticated (state=%s)",
-                     ws_bridge_server_state_str(cur_state));
+            ESP_LOGI(TAG, "Received welcome; bridge authenticated (state=%s)", ws_bridge_server_state_str(cur_state));
         }
 
         if (!already_auth) {
@@ -1043,8 +1021,7 @@ void handle_control_json(const char *json_str)
                         (void)ws_msg_enqueue_cjson(DKS_TEXT_PRIO_1_AUTH_HELLO_ACK, ack);
                         cJSON_Delete(ack);
                     }
-                    ESP_LOGW(TAG, "Session open refused: %s (id=%" PRIu32 ")",
-                             reason ? reason : "busy", req_id);
+                    ESP_LOGW(TAG, "Session open refused: %s (id=%" PRIu32 ")", reason ? reason : "busy", req_id);
                 } else {
                     ESP_LOGW(TAG, "Session open ack failed (id=%" PRIu32 ")", req_id);
                 }
@@ -1067,18 +1044,16 @@ void handle_control_json(const char *json_str)
         const cJSON *ok_item = cJSON_GetObjectItemCaseSensitive(root, "ok");
         const cJSON *ver_item = cJSON_GetObjectItemCaseSensitive(root, "version");
         const cJSON *err_item = cJSON_GetObjectItemCaseSensitive(root, "error");
-        ws_link_on_ota_request_ack(
-            cJSON_IsTrue(ok_item),
-            (cJSON_IsString(ver_item) && ver_item->valuestring) ? ver_item->valuestring : NULL,
-            (cJSON_IsString(err_item) && err_item->valuestring) ? err_item->valuestring : NULL);
+        ws_link_on_ota_request_ack(cJSON_IsTrue(ok_item),
+                                   (cJSON_IsString(ver_item) && ver_item->valuestring) ? ver_item->valuestring : NULL,
+                                   (cJSON_IsString(err_item) && err_item->valuestring) ? err_item->valuestring : NULL);
     } else if (strcmp(msg_type, "admin") == 0) {
         wdt_mutex_take(s_state_mutex, "s_state_mutex");
-        bool is_registered = (s_server_state == BRIDGE_SERVER_STATE_UNASSIGNED ||
-                              s_server_state == BRIDGE_SERVER_STATE_ASSIGNED);
+        bool is_registered =
+            (s_server_state == BRIDGE_SERVER_STATE_UNASSIGNED || s_server_state == BRIDGE_SERVER_STATE_ASSIGNED);
         xSemaphoreGive(s_state_mutex);
         (void)admin_submit(json_str, strlen(json_str), is_registered);
-    } else if (strcmp(msg_type, "console_auth_challenge") == 0 ||
-               strcmp(msg_type, "console_auth_result") == 0 ||
+    } else if (strcmp(msg_type, "console_auth_challenge") == 0 || strcmp(msg_type, "console_auth_result") == 0 ||
                strcmp(msg_type, "console_gate_assign_result") == 0) {
         console_on_ws_console_auth_message(msg_type, json_str);
     } else {

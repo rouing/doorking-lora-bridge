@@ -8,11 +8,11 @@
 extern "C" {
 #endif
 
-#define DKS_E220_READ_REQ_LEN    3U
-#define DKS_E220_READ_REPLY_LEN  14U
-#define DKS_E220_WRITE_REQ_LEN   11U
+#define DKS_E220_READ_REQ_LEN 3U
+#define DKS_E220_READ_REPLY_LEN 14U
+#define DKS_E220_WRITE_REQ_LEN 11U
 #define DKS_E220_WRITE_REPLY_LEN 11U
-#define DKS_E220_STR_MAX         32U
+#define DKS_E220_STR_MAX 32U
 
 typedef struct {
     uint16_t address;
@@ -21,17 +21,17 @@ typedef struct {
     uint8_t air_rate_idx;    /* 0..7 */
     uint8_t packet_size_idx; /* 0..3: 200/128/64/32 B */
     bool channel_rssi;
-    uint8_t power_idx;       /* 0..3 */
+    uint8_t power_idx; /* 0..3 */
     uint8_t channel;
     bool rssi_byte;
     bool fixed_mode;
     bool lbt;
     bool wor_tx;
-    uint8_t wor_cycle_idx;   /* 0..7: 500 .. 4000 ms */
-    uint16_t key;            /* write-only secret: never log or return */
+    uint8_t wor_cycle_idx; /* 0..7: 500 .. 4000 ms */
+    uint16_t key;          /* write-only secret: never log or return */
     uint8_t ver_major;
     uint8_t ver_minor;
-    uint8_t band_code;       /* raw ENC byte: 10 = 400/470 MHz, 11 = 900/915 MHz */
+    uint8_t band_code; /* raw ENC byte: 10 = 400/470 MHz, 11 = 900/915 MHz */
     uint8_t cap_dbm;
     char fw_code[DKS_E220_STR_MAX];
     char dev_type[DKS_E220_STR_MAX];

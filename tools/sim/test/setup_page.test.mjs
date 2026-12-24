@@ -1,58 +1,62 @@
-import test from "node:test";
-import assert from "node:assert/strict";
-import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
-import vm from "node:vm";
-import { fileURLToPath } from "node:url";
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const HTML_PATH = path.resolve(__dirname, "../../../main/setup_page.html");
+const HTML_PATH = path.resolve(__dirname, '../../../main/setup_page.html');
 
 function extractScript(html) {
-  const openIdx = html.indexOf("<script>");
-  const closeIdx = html.indexOf("</script>");
-  assert.ok(openIdx !== -1 && closeIdx > openIdx, "expected exact 1 <script> in setup_page.html");
-  assert.equal(html.indexOf("<script>", openIdx + 8), -1, "expected exact 1 <script> in setup_page.html");
-  return html.slice(openIdx + "<script>".length, closeIdx);
+  const openIdx = html.indexOf('<script>');
+  const closeIdx = html.indexOf('</script>');
+  assert.ok(openIdx !== -1 && closeIdx > openIdx, 'expected exact 1 <script> in setup_page.html');
+  assert.equal(
+    html.indexOf('<script>', openIdx + 8),
+    -1,
+    'expected exact 1 <script> in setup_page.html',
+  );
+  return html.slice(openIdx + '<script>'.length, closeIdx);
 }
 
 function createStubDom(search, infoPayload, postResponse = { ok: true, restart: true }) {
   const elements = new Map();
   const ids = [
-    "deviceId",
-    "claimRow",
-    "claimCode",
-    "boardVariant",
-    "chipRev",
-    "network",
-    "server",
-    "loginCard",
-    "loginForm",
-    "loginUser",
-    "loginPass",
-    "loginBtn",
-    "loginMsg",
-    "setupCard",
-    "setupTitle",
-    "setupForm",
-    "serverHost",
-    "targetHost",
-    "hostname",
-    "wifiFields",
-    "wifiSsid",
-    "wifiPass",
-    "wifiClear",
-    "ethUseStatic",
-    "staticFields",
-    "ethIp",
-    "ethNetmask",
-    "ethGateway",
-    "ethDns",
-    "saveBtn",
-    "identBtn",
-    "logoutBtn",
-    "statusMsg",
+    'deviceId',
+    'claimRow',
+    'claimCode',
+    'boardVariant',
+    'chipRev',
+    'network',
+    'server',
+    'loginCard',
+    'loginForm',
+    'loginUser',
+    'loginPass',
+    'loginBtn',
+    'loginMsg',
+    'setupCard',
+    'setupTitle',
+    'setupForm',
+    'serverHost',
+    'targetHost',
+    'hostname',
+    'wifiFields',
+    'wifiSsid',
+    'wifiPass',
+    'wifiClear',
+    'ethUseStatic',
+    'staticFields',
+    'ethIp',
+    'ethNetmask',
+    'ethGateway',
+    'ethDns',
+    'saveBtn',
+    'identBtn',
+    'logoutBtn',
+    'statusMsg',
   ];
 
   let createdElements = 0;
@@ -60,16 +64,22 @@ function createStubDom(search, infoPayload, postResponse = { ok: true, restart: 
   for (const id of ids) {
     const listeners = {};
     const classes = new Set();
-    if (id === "loginCard" || id === "staticFields" || id === "wifiFields" || id === "identBtn" || id === "logoutBtn") {
-      classes.add("hidden");
+    if (
+      id === 'loginCard' ||
+      id === 'staticFields' ||
+      id === 'wifiFields' ||
+      id === 'identBtn' ||
+      id === 'logoutBtn'
+    ) {
+      classes.add('hidden');
     }
     const el = {
       id,
-      _textContent: "",
-      value: "",
+      _textContent: '',
+      value: '',
       checked: false,
       disabled: false,
-      className: "",
+      className: '',
       get textContent() {
         return this._textContent;
       },
@@ -77,12 +87,18 @@ function createStubDom(search, infoPayload, postResponse = { ok: true, restart: 
         this._textContent = String(v);
       },
       set innerHTML(_v) {
-        throw new Error("innerHTML must never be used");
+        throw new Error('innerHTML must never be used');
       },
       classList: {
-        add(c) { classes.add(c); },
-        remove(c) { classes.delete(c); },
-        contains(c) { return classes.has(c); },
+        add(c) {
+          classes.add(c);
+        },
+        remove(c) {
+          classes.delete(c);
+        },
+        contains(c) {
+          return classes.has(c);
+        },
         toggle(c, force) {
           if (force === undefined) {
             if (classes.has(c)) classes.delete(c);
@@ -110,7 +126,7 @@ function createStubDom(search, infoPayload, postResponse = { ok: true, restart: 
   const fetchCalls = [];
   const replaceStateCalls = [];
   const locationObj = {
-    pathname: "/",
+    pathname: '/',
     search,
   };
 
@@ -127,7 +143,7 @@ function createStubDom(search, infoPayload, postResponse = { ok: true, restart: 
       },
     },
     document: {
-      readyState: "complete",
+      readyState: 'complete',
       getElementById(id) {
         return elements.get(id) || null;
       },
@@ -141,12 +157,12 @@ function createStubDom(search, infoPayload, postResponse = { ok: true, restart: 
     history: {
       replaceState(_state, _title, url) {
         replaceStateCalls.push(url);
-        locationObj.search = "";
+        locationObj.search = '';
       },
     },
     fetch(url, opts = {}) {
       fetchCalls.push({ url, opts });
-      if (url === "/api/prov/info") {
+      if (url === '/api/prov/info') {
         return Promise.resolve({
           ok: true,
           json: () => Promise.resolve(infoPayload),
@@ -159,11 +175,18 @@ function createStubDom(search, infoPayload, postResponse = { ok: true, restart: 
     },
   };
 
-  return { sandbox, elements, fetchCalls, replaceStateCalls, locationObj, getCreatedElements: () => createdElements };
+  return {
+    sandbox,
+    elements,
+    fetchCalls,
+    replaceStateCalls,
+    locationObj,
+    getCreatedElements: () => createdElements,
+  };
 }
 
 async function runSetupPage(search, infoPayload, postResponse) {
-  const html = fs.readFileSync(HTML_PATH, "utf8");
+  const html = fs.readFileSync(HTML_PATH, 'utf8');
   const script = extractScript(html);
   const env = createStubDom(search, infoPayload, postResponse);
   vm.runInNewContext(script, env.sandbox);
@@ -171,139 +194,139 @@ async function runSetupPage(search, infoPayload, postResponse) {
   return env;
 }
 
-test("setup_page renders XSS payloads via textContent/value only with zero element creation", async () => {
-  const xss = "<img src=x onerror=alert(1)>";
-  const env = await runSetupPage(
-    `?serverHost=${encodeURIComponent(xss)}`,
-    {
-      ok: true,
-      deviceId: "0123456789abcdef",
-      firmware: "1.0.0",
-      boardVariant: "p4-eth",
-      chipRev: "3.1",
-      linked: false,
-      claimCode: "ABCD-EFGH",
-      network: { link: "ethernet", ipv4Mode: "dhcp", hostname: "dks-bridge" },
-      server: { host: xss, stage: "dns", state: "pending" },
-    }
-  );
+test('setup_page renders XSS payloads via textContent/value only with zero element creation', async () => {
+  const xss = '<img src=x onerror=alert(1)>';
+  const env = await runSetupPage(`?serverHost=${encodeURIComponent(xss)}`, {
+    ok: true,
+    deviceId: '0123456789abcdef',
+    firmware: '1.0.0',
+    boardVariant: 'p4-eth',
+    chipRev: '3.1',
+    linked: false,
+    claimCode: 'ABCD-EFGH',
+    network: { link: 'ethernet', ipv4Mode: 'dhcp', hostname: 'dks-bridge' },
+    server: { host: xss, stage: 'dns', state: 'pending' },
+  });
 
   assert.equal(env.getCreatedElements(), 0);
-  assert.equal(env.elements.get("server").textContent.includes(xss), true);
-  assert.equal(env.elements.get("serverHost").value, xss);
-  assert.equal(env.elements.get("claimCode").textContent, "ABCD-EFGH");
-  assert.deepEqual(env.replaceStateCalls, ["/"]);
-  assert.equal(env.locationObj.search, "");
+  assert.equal(env.elements.get('server').textContent.includes(xss), true);
+  assert.equal(env.elements.get('serverHost').value, xss);
+  assert.equal(env.elements.get('claimCode').textContent, 'ABCD-EFGH');
+  assert.deepEqual(env.replaceStateCalls, ['/']);
+  assert.equal(env.locationObj.search, '');
   assert.equal(env.fetchCalls.length, 1);
-  assert.equal(env.fetchCalls[0].url, "/api/prov/info");
+  assert.equal(env.fetchCalls[0].url, '/api/prov/info');
 });
 
-test("setup_page ignores invalid ?serverHost= values", async () => {
+test('setup_page ignores invalid ?serverHost= values', async () => {
   const invalidHosts = [
-    "bridge.example.test:8443",
-    "user@bridge.example.test",
-    "bridge.example.test?x=1",
-    "bridge.example.test/other/path",
-    "wss://bridge.example.test/api/bridge/v1",
-    "a".repeat(127) + ".:443",
-    "bridge..example.test",
+    'bridge.example.test:8443',
+    'user@bridge.example.test',
+    'bridge.example.test?x=1',
+    'bridge.example.test/other/path',
+    'wss://bridge.example.test/api/bridge/v1',
+    'a'.repeat(127) + '.:443',
+    'bridge..example.test',
   ];
 
   for (const bad of invalidHosts) {
     const env = await runSetupPage(`?serverHost=${encodeURIComponent(bad)}`, {
       ok: true,
-      deviceId: "0123456789abcdef",
-      boardVariant: "p4-eth",
-      chipRev: "3.1",
+      deviceId: '0123456789abcdef',
+      boardVariant: 'p4-eth',
+      chipRev: '3.1',
       linked: false,
-      claimCode: "ABCD-EFGH",
-      network: { link: "ethernet", ipv4Mode: "dhcp", hostname: "dks-bridge" },
-      server: { host: "", stage: "no_network", state: "unknown" },
+      claimCode: 'ABCD-EFGH',
+      network: { link: 'ethernet', ipv4Mode: 'dhcp', hostname: 'dks-bridge' },
+      server: { host: '', stage: 'no_network', state: 'unknown' },
     });
 
-    assert.equal(env.elements.get("serverHost").value, "", `should ignore ${bad}`);
-    assert.equal(env.elements.get("targetHost").textContent, "");
-    assert.equal(env.elements.get("statusMsg").textContent, "The link carried an invalid server address.");
-    assert.deepEqual(env.replaceStateCalls, ["/"]);
+    assert.equal(env.elements.get('serverHost').value, '', `should ignore ${bad}`);
+    assert.equal(env.elements.get('targetHost').textContent, '');
+    assert.equal(
+      env.elements.get('statusMsg').textContent,
+      'The link carried an invalid server address.',
+    );
+    assert.deepEqual(env.replaceStateCalls, ['/']);
     assert.equal(env.fetchCalls.length, 1);
   }
 });
 
-test("setup_page fills valid ?serverHost= into input.value + targetHost without auto-submitting", async () => {
-  const validHost = "bridge.example.com:443";
+test('setup_page fills valid ?serverHost= into input.value + targetHost without auto-submitting', async () => {
+  const validHost = 'bridge.example.com:443';
   const env = await runSetupPage(`?serverHost=${encodeURIComponent(validHost)}`, {
     ok: true,
-    deviceId: "0123456789abcdef",
-    boardVariant: "p4-wifi6",
-    chipRev: "3.1",
+    deviceId: '0123456789abcdef',
+    boardVariant: 'p4-wifi6',
+    chipRev: '3.1',
     linked: false,
-    claimCode: "WXYZ-2345",
-    network: { link: "ethernet", ipv4Mode: "dhcp", hostname: "dks-bridge" },
-    server: { host: "old.example.com", stage: "connected", state: "unassigned" },
+    claimCode: 'WXYZ-2345',
+    network: { link: 'ethernet', ipv4Mode: 'dhcp', hostname: 'dks-bridge' },
+    server: { host: 'old.example.com', stage: 'connected', state: 'unassigned' },
   });
 
-  assert.equal(env.elements.get("serverHost").value, validHost);
-  assert.match(env.elements.get("targetHost").textContent, /bridge\.example\.com/);
-  assert.deepEqual(env.replaceStateCalls, ["/"]);
-  assert.equal(env.locationObj.search, "");
-  assert.equal(env.fetchCalls.length, 1, "must NOT auto-submit POST /api/prov/cmd");
+  assert.equal(env.elements.get('serverHost').value, validHost);
+  assert.match(env.elements.get('targetHost').textContent, /bridge\.example\.com/);
+  assert.deepEqual(env.replaceStateCalls, ['/']);
+  assert.equal(env.locationObj.search, '');
+  assert.equal(env.fetchCalls.length, 1, 'must NOT auto-submit POST /api/prov/cmd');
 });
 
-test("setup_page ignores ?serverHost= when info.linked === true", async () => {
-  const validHost = "bridge.example.com";
+test('setup_page ignores ?serverHost= when info.linked === true', async () => {
+  const validHost = 'bridge.example.com';
   const env = await runSetupPage(`?serverHost=${encodeURIComponent(validHost)}`, {
     ok: true,
-    deviceId: "0123456789abcdef",
-    boardVariant: "p4-eth",
-    chipRev: "3.1",
+    deviceId: '0123456789abcdef',
+    boardVariant: 'p4-eth',
+    chipRev: '3.1',
     linked: true,
-    network: { link: "ethernet", ipv4Mode: "dhcp", hostname: "dks-bridge" },
-    server: { host: "prod.example.com", stage: "connected", state: "assigned" },
+    network: { link: 'ethernet', ipv4Mode: 'dhcp', hostname: 'dks-bridge' },
+    server: { host: 'prod.example.com', stage: 'connected', state: 'assigned' },
   });
 
-  assert.equal(env.elements.get("serverHost").value, "prod.example.com");
-  assert.equal(env.elements.get("setupCard").classList.contains("hidden"), true);
-  assert.equal(env.elements.get("loginCard").classList.contains("hidden"), false);
-  assert.deepEqual(env.replaceStateCalls, ["/"]);
+  assert.equal(env.elements.get('serverHost').value, 'prod.example.com');
+  assert.equal(env.elements.get('setupCard').classList.contains('hidden'), true);
+  assert.equal(env.elements.get('loginCard').classList.contains('hidden'), false);
+  assert.deepEqual(env.replaceStateCalls, ['/']);
   assert.equal(env.fetchCalls.length, 1);
 });
 
-test("setup_page only sends serverHost when changed and nonempty", async () => {
-  const loadedHost = "prod.example.com";
-  const env = await runSetupPage("", {
+test('setup_page only sends serverHost when changed and nonempty', async () => {
+  const loadedHost = 'prod.example.com';
+  const env = await runSetupPage('', {
     ok: true,
-    deviceId: "0123456789abcdef",
-    boardVariant: "p4-eth",
-    chipRev: "3.1",
+    deviceId: '0123456789abcdef',
+    boardVariant: 'p4-eth',
+    chipRev: '3.1',
     linked: false,
-    claimCode: "ABCD-EFGH",
-    network: { link: "ethernet", ipv4Mode: "dhcp", hostname: "dks-bridge" },
-    server: { host: loadedHost, stage: "connected", state: "unassigned" },
+    claimCode: 'ABCD-EFGH',
+    network: { link: 'ethernet', ipv4Mode: 'dhcp', hostname: 'dks-bridge' },
+    server: { host: loadedHost, stage: 'connected', state: 'unassigned' },
   });
 
   // Case 1: unchanged from loaded info.server.host
-  env.elements.get("hostname").value = "dks-bridge-2";
-  env.elements.get("setupForm").dispatch("submit");
+  env.elements.get('hostname').value = 'dks-bridge-2';
+  env.elements.get('setupForm').dispatch('submit');
   await new Promise((r) => setTimeout(r, 10));
 
   assert.equal(env.fetchCalls.length, 2);
   const body1 = JSON.parse(env.fetchCalls[1].opts.body);
-  assert.equal("serverHost" in body1, false, "unchanged serverHost must be omitted");
-  assert.equal(body1.hostname, "dks-bridge-2");
+  assert.equal('serverHost' in body1, false, 'unchanged serverHost must be omitted');
+  assert.equal(body1.hostname, 'dks-bridge-2');
 
   // Case 2: empty input
-  env.elements.get("serverHost").value = "";
-  env.elements.get("setupForm").dispatch("submit");
+  env.elements.get('serverHost').value = '';
+  env.elements.get('setupForm').dispatch('submit');
   await new Promise((r) => setTimeout(r, 10));
 
   assert.equal(env.fetchCalls.length, 3);
   const body2 = JSON.parse(env.fetchCalls[2].opts.body);
-  assert.equal("serverHost" in body2, false, "empty serverHost must be omitted");
+  assert.equal('serverHost' in body2, false, 'empty serverHost must be omitted');
 
   // Case 3: changed valid host
-  const newHost = "new.example.com:443";
-  env.elements.get("serverHost").value = newHost;
-  env.elements.get("setupForm").dispatch("submit");
+  const newHost = 'new.example.com:443';
+  env.elements.get('serverHost').value = newHost;
+  env.elements.get('setupForm').dispatch('submit');
   await new Promise((r) => setTimeout(r, 10));
 
   assert.equal(env.fetchCalls.length, 4);

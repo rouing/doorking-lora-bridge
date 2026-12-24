@@ -127,9 +127,7 @@ test('DC-24: console_auth denied and expired flows', async () => {
 test('DC-24: console_gate_assign rejects unknown gatePhone', async () => {
   const server = new SimServer({
     initialState: 'assigned',
-    consoleAuthGates: [
-      { phone: '+15550100100', name: 'Main Gate', assigned: true },
-    ],
+    consoleAuthGates: [{ phone: '+15550100100', name: 'Main Gate', assigned: true }],
   });
   const info = await server.listen();
   const device = new SimDevice({

@@ -19,19 +19,16 @@
 
 static const char *TAG = "device_identity";
 
-#define NVS_KEY_PRIV_D   "priv_d"
-#define P256_SCALAR_LEN  32
-#define P256_SEC1_LEN    65
-#define P256_SPKI_LEN    91
+#define NVS_KEY_PRIV_D "priv_d"
+#define P256_SCALAR_LEN 32
+#define P256_SEC1_LEN 65
+#define P256_SPKI_LEN 91
 #define P256_RAW_SIG_LEN 64
 
 /* ASN.1 DER SubjectPublicKeyInfo header for P-256 uncompressed EC public key (26 bytes). */
 static const uint8_t k_p256_spki_prefix[26] = {
-    0x30, 0x59,
-    0x30, 0x13,
-    0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01,
-    0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07,
-    0x03, 0x42, 0x00,
+    0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01,
+    0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00,
 };
 
 static SemaphoreHandle_t s_id_mutex = NULL;
@@ -66,8 +63,8 @@ static esp_err_t derive_public_artifacts_from_key(psa_key_id_t key_id)
     memcpy(s_pub_spki_der + sizeof(k_p256_spki_prefix), s_pub_sec1, P256_SEC1_LEN);
 
     size_t b64_len = 0;
-    int ret = mbedtls_base64_encode((unsigned char *)s_pub_spki_b64, sizeof(s_pub_spki_b64),
-                                    &b64_len, s_pub_spki_der, sizeof(s_pub_spki_der));
+    int ret = mbedtls_base64_encode((unsigned char *)s_pub_spki_b64, sizeof(s_pub_spki_b64), &b64_len, s_pub_spki_der,
+                                    sizeof(s_pub_spki_der));
     if (ret != 0 || b64_len >= sizeof(s_pub_spki_b64)) {
         ESP_LOGE(TAG, "SPKI base64 encode failed (-0x%04X)", (unsigned)(-ret));
         return ESP_FAIL;
@@ -76,9 +73,7 @@ static esp_err_t derive_public_artifacts_from_key(psa_key_id_t key_id)
 
     uint8_t digest[32];
     size_t digest_len = 0;
-    st = psa_hash_compute(PSA_ALG_SHA_256,
-                          s_pub_spki_der, sizeof(s_pub_spki_der),
-                          digest, sizeof(digest), &digest_len);
+    st = psa_hash_compute(PSA_ALG_SHA_256, s_pub_spki_der, sizeof(s_pub_spki_der), digest, sizeof(digest), &digest_len);
     if (st != PSA_SUCCESS || digest_len != sizeof(digest)) {
         ESP_LOGE(TAG, "psa_hash_compute(SPKI) failed (st=%d)", (int)st);
         return ESP_FAIL;
@@ -165,18 +160,15 @@ static esp_err_t init_sw_nvs_key(void)
             ESP_LOGI(TAG, "Stored key absent in NVS namespace '%s'; generating P-256 identity",
                      DEVICE_ID_NVS_NAMESPACE);
         } else {
-            ESP_LOGE(TAG, "nvs_get_blob(%s/%s) failed: %s",
-                     DEVICE_ID_NVS_NAMESPACE, NVS_KEY_PRIV_D, esp_err_to_name(err));
+            ESP_LOGE(TAG, "nvs_get_blob(%s/%s) failed: %s", DEVICE_ID_NVS_NAMESPACE, NVS_KEY_PRIV_D,
+                     esp_err_to_name(err));
             mbedtls_platform_zeroize(priv_d, sizeof(priv_d));
             return err;
         }
     } else if (err == ESP_ERR_NVS_NOT_FOUND) {
-        reason = s_nvs_erased_this_boot
-            ? DEVICE_ID_REASON_GENERATED_NVS_ERASED
-            : DEVICE_ID_REASON_GENERATED_FIRST_BOOT;
+        reason = s_nvs_erased_this_boot ? DEVICE_ID_REASON_GENERATED_NVS_ERASED : DEVICE_ID_REASON_GENERATED_FIRST_BOOT;
     } else {
-        ESP_LOGE(TAG, "nvs_open(%s, READONLY) failed: %s",
-                 DEVICE_ID_NVS_NAMESPACE, esp_err_to_name(err));
+        ESP_LOGE(TAG, "nvs_open(%s, READONLY) failed: %s", DEVICE_ID_NVS_NAMESPACE, esp_err_to_name(err));
         mbedtls_platform_zeroize(priv_d, sizeof(priv_d));
         return err;
     }
@@ -238,10 +230,7 @@ static esp_err_t init_sw_nvs_key(void)
     return ESP_OK;
 }
 
-void device_identity_note_nvs_erased(void)
-{
-    s_nvs_erased_this_boot = true;
-}
+void device_identity_note_nvs_erased(void) { s_nvs_erased_this_boot = true; }
 
 esp_err_t device_identity_init(void)
 {
@@ -280,15 +269,12 @@ esp_err_t device_identity_init(void)
     s_initialized = true;
     xSemaphoreGive(s_id_mutex);
 
-    ESP_LOGI(TAG, "Device identity ready: deviceId=%s keySource=%s reason=%s",
-             s_device_id, device_identity_get_key_source(), device_identity_get_init_reason_str());
+    ESP_LOGI(TAG, "Device identity ready: deviceId=%s keySource=%s reason=%s", s_device_id,
+             device_identity_get_key_source(), device_identity_get_init_reason_str());
     return ESP_OK;
 }
 
-device_identity_init_reason_t device_identity_get_init_reason(void)
-{
-    return s_init_reason;
-}
+device_identity_init_reason_t device_identity_get_init_reason(void) { return s_init_reason; }
 
 const char *device_identity_get_init_reason_str(void)
 {
@@ -308,25 +294,13 @@ const char *device_identity_get_init_reason_str(void)
     }
 }
 
-const char *device_identity_get_id(void)
-{
-    return s_initialized ? s_device_id : "";
-}
+const char *device_identity_get_id(void) { return s_initialized ? s_device_id : ""; }
 
-const char *device_identity_get_key_source(void)
-{
-    return s_hw_ecdsa ? "ecdsa_efuse" : "nvs_sw";
-}
+const char *device_identity_get_key_source(void) { return s_hw_ecdsa ? "ecdsa_efuse" : "nvs_sw"; }
 
-const char *device_identity_get_spki_b64(void)
-{
-    return s_initialized ? s_pub_spki_b64 : "";
-}
+const char *device_identity_get_spki_b64(void) { return s_initialized ? s_pub_spki_b64 : ""; }
 
-const char *device_identity_get_pubkey_spki_b64(void)
-{
-    return device_identity_get_spki_b64();
-}
+const char *device_identity_get_pubkey_spki_b64(void) { return device_identity_get_spki_b64(); }
 
 void device_identity_get_short_suffix(char out[5])
 {
@@ -344,8 +318,7 @@ void device_identity_get_short_suffix(char out[5])
     out[4] = '\0';
 }
 
-esp_err_t device_identity_sign_ecdsa_der(const uint8_t *msg, size_t msg_len,
-                                         uint8_t *der_out, size_t der_cap,
+esp_err_t device_identity_sign_ecdsa_der(const uint8_t *msg, size_t msg_len, uint8_t *der_out, size_t der_cap,
                                          size_t *der_len_out)
 {
     if (!msg || !der_out || !der_len_out || der_cap == 0) {
@@ -369,16 +342,13 @@ esp_err_t device_identity_sign_ecdsa_der(const uint8_t *msg, size_t msg_len,
     size_t raw_len = 0;
     esp_err_t res = ESP_FAIL;
 
-    psa_status_t st = psa_hash_compute(PSA_ALG_SHA_256, msg, msg_len,
-                                       hash, sizeof(hash), &hash_len);
+    psa_status_t st = psa_hash_compute(PSA_ALG_SHA_256, msg, msg_len, hash, sizeof(hash), &hash_len);
     if (st != PSA_SUCCESS || hash_len != sizeof(hash)) {
         ESP_LOGE(TAG, "psa_hash_compute failed (st=%d)", (int)st);
         goto cleanup;
     }
 
-    st = psa_sign_hash(s_key_id, PSA_ALG_ECDSA(PSA_ALG_SHA_256),
-                       hash, hash_len,
-                       raw_sig, sizeof(raw_sig), &raw_len);
+    st = psa_sign_hash(s_key_id, PSA_ALG_ECDSA(PSA_ALG_SHA_256), hash, hash_len, raw_sig, sizeof(raw_sig), &raw_len);
     if (st != PSA_SUCCESS || raw_len != P256_RAW_SIG_LEN) {
         ESP_LOGE(TAG, "psa_sign_hash failed (st=%d, len=%u)", (int)st, (unsigned)raw_len);
         goto cleanup;

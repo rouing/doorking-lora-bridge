@@ -70,8 +70,7 @@ static void format_utc_timestamp(int64_t epoch_s, char *out, size_t out_cap)
     int m = (int)(mp + (mp < 10LL ? 3LL : -9LL));
     y += (m <= 2) ? 1LL : 0LL;
 
-    (void)snprintf(out, out_cap, "%04lld-%02d-%02dT%02d:%02d:%02dZ",
-                   (long long)y, m, d, hh, mm, ss);
+    (void)snprintf(out, out_cap, "%04lld-%02d-%02dT%02d:%02d:%02dZ", (long long)y, m, d, hh, mm, ss);
 }
 
 static bool has_non_newline_after(const char *s, size_t idx)
@@ -136,15 +135,8 @@ uint8_t dks_syslog_severity_from_esp_line(const char *line)
     return DKS_SYSLOG_SEV_INFO;
 }
 
-size_t dks_syslog_format(
-    char *out,
-    size_t out_cap,
-    uint8_t facility,
-    uint8_t severity,
-    int64_t epoch_s,
-    const char *hostname,
-    const char *app_name,
-    const char *msg)
+size_t dks_syslog_format(char *out, size_t out_cap, uint8_t facility, uint8_t severity, int64_t epoch_s,
+                         const char *hostname, const char *app_name, const char *msg)
 {
     if (!out || out_cap == 0U) {
         return 0U;
@@ -168,8 +160,7 @@ size_t dks_syslog_format(
     char app_buf[49];
     sanitize_header_token(app_name, app_buf, sizeof(app_buf));
 
-    int hdr_len = snprintf(out, cap, "<%u>1 %s %s %s - - - ",
-                           pri, ts_buf, host_buf, app_buf);
+    int hdr_len = snprintf(out, cap, "<%u>1 %s %s %s - - - ", pri, ts_buf, host_buf, app_buf);
     if (hdr_len < 0) {
         out[0] = '\0';
         return 0U;

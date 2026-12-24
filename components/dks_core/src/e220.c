@@ -2,10 +2,7 @@
 
 #include <string.h>
 
-static uint8_t clamp_u8(uint8_t v, uint8_t max)
-{
-    return (v > max) ? max : v;
-}
+static uint8_t clamp_u8(uint8_t v, uint8_t max) { return (v > max) ? max : v; }
 
 bool dks_e220_decode_read_reply(const uint8_t buf[14], dks_e220_cfg_t *out)
 {
@@ -51,17 +48,13 @@ void dks_e220_encode_write_req(const dks_e220_cfg_t *cfg, uint8_t out[11])
     if (cfg == NULL || out == NULL) {
         return;
     }
-    uint8_t sp1 = (uint8_t)((clamp_u8(cfg->baud_idx, 7U) << 5) |
-                            (clamp_u8(cfg->parity_idx, 3U) << 3) |
+    uint8_t sp1 = (uint8_t)((clamp_u8(cfg->baud_idx, 7U) << 5) | (clamp_u8(cfg->parity_idx, 3U) << 3) |
                             clamp_u8(cfg->air_rate_idx, 7U));
-    uint8_t sp2 = (uint8_t)((clamp_u8(cfg->packet_size_idx, 3U) << 6) |
-                            ((cfg->channel_rssi ? 1U : 0U) << 5) |
+    uint8_t sp2 = (uint8_t)((clamp_u8(cfg->packet_size_idx, 3U) << 6) | ((cfg->channel_rssi ? 1U : 0U) << 5) |
                             clamp_u8(cfg->power_idx, 3U));
-    uint8_t opt = (uint8_t)(((cfg->rssi_byte ? 1U : 0U) << 7) |
-                            ((cfg->fixed_mode ? 1U : 0U) << 6) |
-                            ((cfg->lbt ? 1U : 0U) << 4) |
-                            ((cfg->wor_tx ? 1U : 0U) << 3) |
-                            clamp_u8(cfg->wor_cycle_idx, 7U));
+    uint8_t opt =
+        (uint8_t)(((cfg->rssi_byte ? 1U : 0U) << 7) | ((cfg->fixed_mode ? 1U : 0U) << 6) | ((cfg->lbt ? 1U : 0U) << 4) |
+                  ((cfg->wor_tx ? 1U : 0U) << 3) | clamp_u8(cfg->wor_cycle_idx, 7U));
 
     out[0] = 0xC0U;
     out[1] = 0x00U;

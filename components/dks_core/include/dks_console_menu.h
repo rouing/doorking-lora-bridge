@@ -8,8 +8,8 @@
 extern "C" {
 #endif
 
-#define DKS_MENU_ESC_TIMEOUT_MS     80ULL
-#define DKS_MENU_MAX_GATES          64U
+#define DKS_MENU_ESC_TIMEOUT_MS 80ULL
+#define DKS_MENU_MAX_GATES 64U
 #define DKS_MENU_DEFAULT_WINDOW_ROWS 10U
 
 typedef enum {
@@ -66,13 +66,8 @@ size_t dks_menu_move_down(size_t selected, size_t count);
  * around `selected` with `... (N above)` / `... (N below)` indicators.
  * Returns false if `out` is NULL, `out_cap == 0`, `count > 0 && !gates`, or truncated.
  */
-bool dks_menu_render(
-    const dks_menu_gate_t *gates,
-    size_t count,
-    size_t selected,
-    size_t window_rows,
-    char *out,
-    size_t out_cap);
+bool dks_menu_render(const dks_menu_gate_t *gates, size_t count, size_t selected, size_t window_rows, char *out,
+                     size_t out_cap);
 
 #ifdef __cplusplus
 }

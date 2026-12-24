@@ -10,7 +10,7 @@ static dks_at_profile_t make_valid_profile(void)
         .ok_reply = "OK\r\n",
         .err_reply = "ERR\r\n",
         .exit_reply = "EXIT\r\n",
-        .query_names = { "SF", "PWR", "BAUD" },
+        .query_names = {"SF", "PWR", "BAUD"},
         .query_count = 3,
         .verified = true,
         .bench_id = "bench-unit-test",
@@ -32,7 +32,7 @@ static void test_at_profile_validation(void)
     TEST_ASSERT_FALSE(dks_at_profile_has_query(&p, "BW"));
 
     /* Reject echo or prefix of "+++\r\n" */
-    const char *bad_entries[] = { "", "+", "++", "+++", "+++\r", "+++\r\n", "+++\n" };
+    const char *bad_entries[] = {"", "+", "++", "+++", "+++\r", "+++\r\n", "+++\n"};
     for (size_t i = 0; i < sizeof(bad_entries) / sizeof(bad_entries[0]); i++) {
         dks_at_profile_t bad = p;
         bad.entry_reply = bad_entries[i];
@@ -85,7 +85,8 @@ static void test_at_grammar_allowlist_and_refusals(void)
     TEST_ASSERT_FALSE(dks_at_validate_cmd("AT+SF=7\r", &p, norm, sizeof(norm), &tmo));
     TEST_ASSERT_FALSE(dks_at_validate_cmd("AT+SF=7\n", &p, norm, sizeof(norm), &tmo));
     TEST_ASSERT_FALSE(dks_at_validate_cmd("AT+SF= 7", &p, norm, sizeof(norm), &tmo));
-    TEST_ASSERT_FALSE(dks_at_validate_cmd("AT+NETID=1234567890123456789012345678901234567890", &p, norm, sizeof(norm), &tmo));
+    TEST_ASSERT_FALSE(
+        dks_at_validate_cmd("AT+NETID=1234567890123456789012345678901234567890", &p, norm, sizeof(norm), &tmo));
 }
 
 static void test_at_grammar_set_ranges(void)
@@ -149,26 +150,22 @@ static void test_at_budget_checker(void)
     TEST_ASSERT_TRUE(dks_at_check_budget(NULL, 0, &p, &bad_idx));
 
     /* 6 x AT+VER (6 * 2000 + 6300 = 18300 <= 20000) fits */
-    const char *six_ver[6] = { "AT+VER", "AT+VER", "AT+VER", "AT+VER", "AT+VER", "AT+VER" };
+    const char *six_ver[6] = {"AT+VER", "AT+VER", "AT+VER", "AT+VER", "AT+VER", "AT+VER"};
     TEST_ASSERT_TRUE(dks_at_check_budget(six_ver, 6, &p, &bad_idx));
 
     /* 7 x AT+VER (7 * 2000 + 6300 = 20300 > 20000) fails at index 6 */
-    const char *seven_ver[7] = { "AT+VER", "AT+VER", "AT+VER", "AT+VER", "AT+VER", "AT+VER", "AT+VER" };
+    const char *seven_ver[7] = {"AT+VER", "AT+VER", "AT+VER", "AT+VER", "AT+VER", "AT+VER", "AT+VER"};
     TEST_ASSERT_FALSE(dks_at_check_budget(seven_ver, 7, &p, &bad_idx));
     TEST_ASSERT_EQUAL_UINT(6, bad_idx);
 
     /* 8 x 1000ms cmds (8000 + 6300 = 14300 <= 20000) fits */
-    const char *eight_std[8] = {
-        "AT+SF=7", "AT+BW=2", "AT+CR=1", "AT+PWR=22",
-        "AT+NETID=1", "AT+TXCH=10", "AT+RXCH=10", "AT+LBT=0"
-    };
+    const char *eight_std[8] = {"AT+SF=7",    "AT+BW=2",    "AT+CR=1",    "AT+PWR=22",
+                                "AT+NETID=1", "AT+TXCH=10", "AT+RXCH=10", "AT+LBT=0"};
     TEST_ASSERT_TRUE(dks_at_check_budget(eight_std, 8, &p, &bad_idx));
 
     /* 9 commands fails at index 8 */
-    const char *nine_std[9] = {
-        "AT+SF=7", "AT+BW=2", "AT+CR=1", "AT+PWR=22",
-        "AT+NETID=1", "AT+TXCH=10", "AT+RXCH=10", "AT+LBT=0", "AT+MODE=1"
-    };
+    const char *nine_std[9] = {"AT+SF=7",    "AT+BW=2",    "AT+CR=1",  "AT+PWR=22", "AT+NETID=1",
+                               "AT+TXCH=10", "AT+RXCH=10", "AT+LBT=0", "AT+MODE=1"};
     TEST_ASSERT_FALSE(dks_at_check_budget(nine_std, 9, &p, &bad_idx));
     TEST_ASSERT_EQUAL_UINT(8, bad_idx);
 }

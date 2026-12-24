@@ -82,22 +82,19 @@ static size_t valid_utf8_len(const uint8_t *p, size_t avail)
         return 0U;
     }
     if (b0 == 0xF0U) {
-        if (avail >= 4U && (p[1] >= 0x90U && p[1] <= 0xBFU) &&
-            (p[2] & 0xC0U) == 0x80U && (p[3] & 0xC0U) == 0x80U) {
+        if (avail >= 4U && (p[1] >= 0x90U && p[1] <= 0xBFU) && (p[2] & 0xC0U) == 0x80U && (p[3] & 0xC0U) == 0x80U) {
             return 4U;
         }
         return 0U;
     }
     if (b0 >= 0xF1U && b0 <= 0xF3U) {
-        if (avail >= 4U && (p[1] & 0xC0U) == 0x80U &&
-            (p[2] & 0xC0U) == 0x80U && (p[3] & 0xC0U) == 0x80U) {
+        if (avail >= 4U && (p[1] & 0xC0U) == 0x80U && (p[2] & 0xC0U) == 0x80U && (p[3] & 0xC0U) == 0x80U) {
             return 4U;
         }
         return 0U;
     }
     if (b0 == 0xF4U) {
-        if (avail >= 4U && (p[1] >= 0x80U && p[1] <= 0x8FU) &&
-            (p[2] & 0xC0U) == 0x80U && (p[3] & 0xC0U) == 0x80U) {
+        if (avail >= 4U && (p[1] >= 0x80U && p[1] <= 0x8FU) && (p[2] & 0xC0U) == 0x80U && (p[3] & 0xC0U) == 0x80U) {
             return 4U;
         }
         return 0U;
@@ -119,13 +116,8 @@ static size_t utf8_expected_len(uint8_t b0)
     return 1U;
 }
 
-size_t dks_log_ring_read_since(
-    const dks_log_ring_t *r,
-    uint32_t since,
-    char *out,
-    size_t max_bytes,
-    uint32_t *out_next,
-    bool *out_lost)
+size_t dks_log_ring_read_since(const dks_log_ring_t *r, uint32_t since, char *out, size_t max_bytes, uint32_t *out_next,
+                               bool *out_lost)
 {
     if (out_next) {
         *out_next = r ? r->write_seq : 0U;
@@ -189,9 +181,7 @@ size_t dks_log_ring_read_since(
         return 0U;
     }
 
-    size_t oldest_idx = (r->head >= r->len)
-                            ? (r->head - r->len)
-                            : (r->cap - (r->len - r->head));
+    size_t oldest_idx = (r->head >= r->len) ? (r->head - r->len) : (r->cap - (r->len - r->head));
 
     size_t raw_limit = avail < max_bytes ? avail : max_bytes;
     size_t raw_pos = 0U;
@@ -210,8 +200,7 @@ size_t dks_log_ring_read_since(
         size_t exp_len = utf8_expected_len(tmp[0]);
         /* If a valid-looking multi-byte sequence straddles the page boundary, defer it to next page
          * (unless we are at the start of the page, in which case emit '?' so max < 4 makes progress). */
-        if (exp_len > 1U && rem_page < exp_len && rem_avail >= exp_len &&
-            valid_utf8_len(tmp, gather) == exp_len) {
+        if (exp_len > 1U && rem_page < exp_len && rem_avail >= exp_len && valid_utf8_len(tmp, gather) == exp_len) {
             if (raw_pos > 0U) {
                 break;
             }

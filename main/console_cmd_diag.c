@@ -2,198 +2,178 @@
 
 static void print_ota_usage(void)
 {
-    write_str(
-        "ota - Check firmware status or install OTA updates\r\n\r\n"
-        "USAGE\r\n"
-        "  ota\r\n"
-        "  ota status\r\n"
-        "  ota watch\r\n"
-        "  ota update <latest|version>\r\n\r\n"
-        "EXAMPLES\r\n"
-        "  ota\r\n"
-        "  ota update latest\r\n"
-        "  ota update 1.15.2\r\n");
+    write_str("ota - Check firmware status or install OTA updates\r\n\r\n"
+              "USAGE\r\n"
+              "  ota\r\n"
+              "  ota status\r\n"
+              "  ota watch\r\n"
+              "  ota update <latest|version>\r\n\r\n"
+              "EXAMPLES\r\n"
+              "  ota\r\n"
+              "  ota update latest\r\n"
+              "  ota update 1.15.2\r\n");
 }
-
 
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
 static void print_ble_usage(void)
 {
-    write_str(
-        "ble - Control offline BLE provisioning\r\n\r\n"
-        "USAGE\r\n"
-        "  ble\r\n"
-        "  ble status\r\n"
-        "  ble start\r\n"
-        "  ble stop\r\n\r\n"
-        "EXAMPLES\r\n"
-        "  ble\r\n"
-        "  ble start\r\n"
-        "  ble stop\r\n");
+    write_str("ble - Control offline BLE provisioning\r\n\r\n"
+              "USAGE\r\n"
+              "  ble\r\n"
+              "  ble status\r\n"
+              "  ble start\r\n"
+              "  ble stop\r\n\r\n"
+              "EXAMPLES\r\n"
+              "  ble\r\n"
+              "  ble start\r\n"
+              "  ble stop\r\n");
 }
 #endif
 
 static void print_status_usage(void)
 {
-    write_str(
-        "status - Show system, network, serial, and radio summary\r\n\r\n"
-        "USAGE\r\n"
-        "  status\r\n\r\n"
-        "EXAMPLES\r\n"
-        "  status\r\n"
-        "  net info\r\n");
+    write_str("status - Show system, network, serial, and radio summary\r\n\r\n"
+              "USAGE\r\n"
+              "  status\r\n\r\n"
+              "EXAMPLES\r\n"
+              "  status\r\n"
+              "  net info\r\n");
 }
 
 static void print_uptime_usage(void)
 {
-    write_str(
-        "uptime - Show uptime, local/UTC time, reset reason, and free memory\r\n\r\n"
-        "USAGE\r\n"
-        "  uptime\r\n\r\n"
-        "EXAMPLES\r\n"
-        "  uptime\r\n"
-        "  rtc\r\n");
+    write_str("uptime - Show uptime, local/UTC time, reset reason, and free memory\r\n\r\n"
+              "USAGE\r\n"
+              "  uptime\r\n\r\n"
+              "EXAMPLES\r\n"
+              "  uptime\r\n"
+              "  rtc\r\n");
 }
 
 static void print_id_usage(void)
 {
-    write_str(
-        "id - Show bridge ID, variant, key source, and claim code\r\n\r\n"
-        "USAGE\r\n"
-        "  id\r\n\r\n"
-        "EXAMPLES\r\n"
-        "  id\r\n"
-        "  claim-code\r\n");
+    write_str("id - Show bridge ID, variant, key source, and claim code\r\n\r\n"
+              "USAGE\r\n"
+              "  id\r\n\r\n"
+              "EXAMPLES\r\n"
+              "  id\r\n"
+              "  claim-code\r\n");
 }
 
 static void print_diag_usage(void)
 {
-    write_str(
-        "diag - Show heap, task stacks, security, and crash diagnostics\r\n\r\n"
-        "USAGE\r\n"
-        "  diag\r\n\r\n"
-        "EXAMPLES\r\n"
-        "  diag\r\n"
-        "  tasks\r\n"
-        "  heap\r\n");
+    write_str("diag - Show heap, task stacks, security, and crash diagnostics\r\n\r\n"
+              "USAGE\r\n"
+              "  diag\r\n\r\n"
+              "EXAMPLES\r\n"
+              "  diag\r\n"
+              "  tasks\r\n"
+              "  heap\r\n");
 }
 
 static void print_tasks_usage(void)
 {
-    write_str(
-        "tasks - Show FreeRTOS task states, priorities, and stack high-water marks\r\n\r\n"
-        "USAGE\r\n"
-        "  tasks\r\n\r\n"
-        "EXAMPLES\r\n"
-        "  tasks\r\n"
-        "  diag\r\n");
+    write_str("tasks - Show FreeRTOS task states, priorities, and stack high-water marks\r\n\r\n"
+              "USAGE\r\n"
+              "  tasks\r\n\r\n"
+              "EXAMPLES\r\n"
+              "  tasks\r\n"
+              "  diag\r\n");
 }
 
 static void print_heap_usage(void)
 {
-    write_str(
-        "heap - Show capability-specific heap free, min-free, largest block, and fragmentation\r\n\r\n"
-        "USAGE\r\n"
-        "  heap\r\n\r\n"
-        "EXAMPLES\r\n"
-        "  heap\r\n"
-        "  diag\r\n");
+    write_str("heap - Show capability-specific heap free, min-free, largest block, and fragmentation\r\n\r\n"
+              "USAGE\r\n"
+              "  heap\r\n\r\n"
+              "EXAMPLES\r\n"
+              "  heap\r\n"
+              "  diag\r\n");
 }
 
 static void print_nvs_usage(void)
 {
-    write_str(
-        "nvs - Inspect NVS keys and non-secret values (secrets always redacted)\r\n\r\n"
-        "USAGE\r\n"
-        "  nvs dump [namespace]\r\n"
-        "  nvs get <namespace> <key>\r\n\r\n"
-        "EXAMPLES\r\n"
-        "  nvs dump\r\n"
-        "  nvs dump bridge_cfg\r\n"
-        "  nvs get bridge_cfg server_host\r\n");
+    write_str("nvs - Inspect NVS keys and non-secret values (secrets always redacted)\r\n\r\n"
+              "USAGE\r\n"
+              "  nvs dump [namespace]\r\n"
+              "  nvs get <namespace> <key>\r\n\r\n"
+              "EXAMPLES\r\n"
+              "  nvs dump\r\n"
+              "  nvs dump bridge_cfg\r\n"
+              "  nvs get bridge_cfg server_host\r\n");
 }
 
 static void print_loglevel_usage(void)
 {
-    write_str(
-        "loglevel - Set runtime ESP_LOG verbosity for a tag or all tags (*)\r\n\r\n"
-        "USAGE\r\n"
-        "  loglevel <tag> <none|error|warn|info|debug|verbose>\r\n"
-        "  loglevel <none|error|warn|info|debug|verbose>\r\n\r\n"
-        "EXAMPLES\r\n"
-        "  loglevel eh_host_feat_rpc error\r\n"
-        "  loglevel ws_link debug\r\n"
-        "  loglevel * warn\r\n");
+    write_str("loglevel - Set runtime ESP_LOG verbosity for a tag or all tags (*)\r\n\r\n"
+              "USAGE\r\n"
+              "  loglevel <tag> <none|error|warn|info|debug|verbose>\r\n"
+              "  loglevel <none|error|warn|info|debug|verbose>\r\n\r\n"
+              "EXAMPLES\r\n"
+              "  loglevel eh_host_feat_rpc error\r\n"
+              "  loglevel ws_link debug\r\n"
+              "  loglevel * warn\r\n");
 }
 
 static void print_claim_code_usage(void)
 {
-    write_str(
-        "claim-code - Show RAM claim code for linking this bridge\r\n\r\n"
-        "USAGE\r\n"
-        "  claim-code\r\n\r\n"
-        "EXAMPLES\r\n"
-        "  claim-code\r\n"
-        "  login\r\n");
+    write_str("claim-code - Show RAM claim code for linking this bridge\r\n\r\n"
+              "USAGE\r\n"
+              "  claim-code\r\n\r\n"
+              "EXAMPLES\r\n"
+              "  claim-code\r\n"
+              "  login\r\n");
 }
 
 static void print_logs_usage(void)
 {
-    write_str(
-        "logs - Print buffered console and system log lines\r\n\r\n"
-        "USAGE\r\n"
-        "  logs\r\n\r\n"
-        "EXAMPLES\r\n"
-        "  logs\r\n"
-        "  log on\r\n");
+    write_str("logs - Print buffered console and system log lines\r\n\r\n"
+              "USAGE\r\n"
+              "  logs\r\n\r\n"
+              "EXAMPLES\r\n"
+              "  logs\r\n"
+              "  log on\r\n");
 }
 
 static void print_log_usage(void)
 {
-    write_str(
-        "log - Enable or disable live log output on UART0\r\n\r\n"
-        "USAGE\r\n"
-        "  log <on|off>\r\n\r\n"
-        "EXAMPLES\r\n"
-        "  log on\r\n"
-        "  log off\r\n");
+    write_str("log - Enable or disable live log output on UART0\r\n\r\n"
+              "USAGE\r\n"
+              "  log <on|off>\r\n\r\n"
+              "EXAMPLES\r\n"
+              "  log on\r\n"
+              "  log off\r\n");
 }
-
 
 static void print_restart_usage(void)
 {
-    write_str(
-        "restart - Reboot the bridge (gated by active session/radio)\r\n\r\n"
-        "USAGE\r\n"
-        "  restart\r\n\r\n"
-        "EXAMPLES\r\n"
-        "  restart\r\n"
-        "  status\r\n");
+    write_str("restart - Reboot the bridge (gated by active session/radio)\r\n\r\n"
+              "USAGE\r\n"
+              "  restart\r\n\r\n"
+              "EXAMPLES\r\n"
+              "  restart\r\n"
+              "  status\r\n");
 }
-
 
 static void print_reset_settings_usage(void)
 {
-    write_str(
-        "reset-settings - Wipe NVS settings while keeping device identity\r\n\r\n"
-        "USAGE\r\n"
-        "  reset-settings [-y|--yes]\r\n\r\n"
-        "EXAMPLES\r\n"
-        "  reset-settings\r\n"
-        "  reset-settings -y\r\n");
+    write_str("reset-settings - Wipe NVS settings while keeping device identity\r\n\r\n"
+              "USAGE\r\n"
+              "  reset-settings [-y|--yes]\r\n\r\n"
+              "EXAMPLES\r\n"
+              "  reset-settings\r\n"
+              "  reset-settings -y\r\n");
 }
 
 static void print_factory_reset_usage(void)
 {
-    write_str(
-        "factory-reset - Wipe all NVS data (preserves hardware eFuse key)\r\n\r\n"
-        "USAGE\r\n"
-        "  factory-reset [-y|--yes]\r\n\r\n"
-        "EXAMPLES\r\n"
-        "  factory-reset\r\n"
-        "  factory-reset -y\r\n");
+    write_str("factory-reset - Wipe all NVS data (preserves hardware eFuse key)\r\n\r\n"
+              "USAGE\r\n"
+              "  factory-reset [-y|--yes]\r\n\r\n"
+              "EXAMPLES\r\n"
+              "  factory-reset\r\n"
+              "  factory-reset -y\r\n");
 }
-
 
 static struct {
     struct arg_end *end;
@@ -236,10 +216,7 @@ static int cmd_id_fn(int argc, char **argv)
              "Variant:   %s\r\n"
              "Key Src:   %s\r\n"
              "%s\r\n",
-             fmt_id, id,
-             CONFIG_DKS_BOARD_VARIANT,
-             device_identity_get_key_source(),
-             claim_line);
+             fmt_id, id, CONFIG_DKS_BOARD_VARIANT, device_identity_get_key_source(), claim_line);
     write_str(s_out_buf);
     mbedtls_platform_zeroize(&cfg, sizeof(cfg));
     return 0;
@@ -318,72 +295,52 @@ static int cmd_status_fn(int argc, char **argv)
 
     const char *prof_ver = dks_at_profile_validate(dks_at_profile_default()) ? "verified" : "unverified";
 
-    int pos = snprintf(
-        s_out_buf, sizeof(s_out_buf),
-        "Firmware:   %s (%s, chipRev=%u.%u)\r\n"
-        "Key Source: %s (init=%s)\r\n"
-        "Linked:     %s\r\n"
-        "Uptime:     %" PRIu64 " s\r\n"
-        "Reset:      %s\r\n"
-        "Clock:      %s\r\n"
-        "Ethernet:   %s (IP=%s, MAC=%s)\r\n",
-        esp_app_get_description()->version,
-        CONFIG_DKS_BOARD_VARIANT,
-        chip_major, chip_minor,
-        device_identity_get_key_source(),
-        device_identity_get_init_reason_str(),
-        cfg.linked ? "yes" : "no",
-        uptime_s,
-        diag_reset_reason(),
-        clock_trust_is_sntp_synced() ? "sntp" : "floor",
-        eth.link_up ? "up" : "down",
-        eth.has_ip ? eth.ip_str : "-",
-        eth.mac_str[0] ? eth.mac_str : "-");
+    int pos =
+        snprintf(s_out_buf, sizeof(s_out_buf),
+                 "Firmware:   %s (%s, chipRev=%u.%u)\r\n"
+                 "Key Source: %s (init=%s)\r\n"
+                 "Linked:     %s\r\n"
+                 "Uptime:     %" PRIu64 " s\r\n"
+                 "Reset:      %s\r\n"
+                 "Clock:      %s\r\n"
+                 "Ethernet:   %s (IP=%s, MAC=%s)\r\n",
+                 esp_app_get_description()->version, CONFIG_DKS_BOARD_VARIANT, chip_major, chip_minor,
+                 device_identity_get_key_source(), device_identity_get_init_reason_str(), cfg.linked ? "yes" : "no",
+                 uptime_s, diag_reset_reason(), clock_trust_is_sntp_synced() ? "sntp" : "floor",
+                 eth.link_up ? "up" : "down", eth.has_ip ? eth.ip_str : "-", eth.mac_str[0] ? eth.mac_str : "-");
 
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
     wifi_status_t wifi;
     wifi_mgr_get_status(&wifi);
     if (pos > 0 && (size_t)pos < sizeof(s_out_buf)) {
         size_t rem = sizeof(s_out_buf) - (size_t)pos;
-        int n = snprintf(s_out_buf + pos, rem,
-                         "Wi-Fi:      %s (SSID=%s, IP=%s, RSSI=%d)\r\n",
-                         wifi.connected ? "connected" : "disconnected",
-                         wifi.sta_ssid[0] ? wifi.sta_ssid : "-",
-                         wifi.ip_str[0] ? wifi.ip_str : "-",
-                         (int)wifi.rssi);
+        int n = snprintf(s_out_buf + pos, rem, "Wi-Fi:      %s (SSID=%s, IP=%s, RSSI=%d)\r\n",
+                         wifi.connected ? "connected" : "disconnected", wifi.sta_ssid[0] ? wifi.sta_ssid : "-",
+                         wifi.ip_str[0] ? wifi.ip_str : "-", (int)wifi.rssi);
         pos = (n < 0 || (size_t)n >= rem) ? (int)(sizeof(s_out_buf) - 1U) : (pos + n);
     }
 #endif
 
     if (pos > 0 && (size_t)pos < sizeof(s_out_buf)) {
         size_t rem = sizeof(s_out_buf) - (size_t)pos;
-        int n = snprintf(
-            s_out_buf + pos, rem,
-            "Server:     %s (stage=%s, state=%s)\r\n"
-            "Serial:     %s (%" PRIu32 " 8N1, VID:PID=%04X:%04X)\r\n"
-            "Radio:      %s (profile: %s, update_mode=%s)\r\n"
-            "Heap:       internal free=%u B, min=%u B\r\n"
-            "Log Drops:  %" PRIu32 "\r\n",
-            cfg.server_host[0] ? cfg.server_host : "(not set)",
-            ws_bridge_get_server_stage(),
-            ws_bridge_get_server_state(),
-            usb.connected ? "ready" : "disconnected",
-            usb.baud_rate,
-            (unsigned)usb.vid,
-            (unsigned)usb.pid,
-            radio_txn_get_state_str(),
-            prof_ver,
-            radio_txn_is_update_mode() ? "yes" : "no",
-            (unsigned)heap.internal_free_bytes,
-            (unsigned)heap.internal_min_free_bytes,
-            log_ring_get_dropped_count());
+        int n = snprintf(s_out_buf + pos, rem,
+                         "Server:     %s (stage=%s, state=%s)\r\n"
+                         "Serial:     %s (%" PRIu32 " 8N1, VID:PID=%04X:%04X)\r\n"
+                         "Radio:      %s (profile: %s, update_mode=%s)\r\n"
+                         "Heap:       internal free=%u B, min=%u B\r\n"
+                         "Log Drops:  %" PRIu32 "\r\n",
+                         cfg.server_host[0] ? cfg.server_host : "(not set)", ws_bridge_get_server_stage(),
+                         ws_bridge_get_server_state(), usb.connected ? "ready" : "disconnected", usb.baud_rate,
+                         (unsigned)usb.vid, (unsigned)usb.pid, radio_txn_get_state_str(), prof_ver,
+                         radio_txn_is_update_mode() ? "yes" : "no", (unsigned)heap.internal_free_bytes,
+                         (unsigned)heap.internal_min_free_bytes, log_ring_get_dropped_count());
         pos = (n < 0 || (size_t)n >= rem) ? (int)(sizeof(s_out_buf) - 1U) : (pos + n);
     }
 
     if (has_crash && crash.has_crash && pos > 0 && (size_t)pos < sizeof(s_out_buf)) {
         snprintf(s_out_buf + pos, sizeof(s_out_buf) - (size_t)pos,
-                 "Last Crash: task=%s pc=0x%08" PRIX32 " cause=0x%08" PRIX32 " elf=%s\r\n",
-                 crash.exc_task, crash.exc_pc, crash.ex_cause, crash.app_elf_sha256);
+                 "Last Crash: task=%s pc=0x%08" PRIX32 " cause=0x%08" PRIX32 " elf=%s\r\n", crash.exc_task,
+                 crash.exc_pc, crash.ex_cause, crash.app_elf_sha256);
     }
 
     write_str(s_out_buf);
@@ -423,21 +380,15 @@ static int cmd_diag_fn(int argc, char **argv)
         "Heap Int:   free=%u B, min=%u B\r\n"
         "Heap PSRAM: free=%u B, min=%u B\r\n"
         "Log Drops:  %" PRIu32 "\r\n",
-        diag_reset_reason(),
-        sec.key_source ? sec.key_source : "unknown",
-        sec.flash_encryption_enabled ? "yes" : "no",
-        sec.nvs_encrypted ? "yes" : "no",
-        (unsigned)heap.internal_free_bytes,
-        (unsigned)heap.internal_min_free_bytes,
-        (unsigned)heap.spiram_free_bytes,
-        (unsigned)heap.spiram_min_free_bytes,
-        log_ring_get_dropped_count());
+        diag_reset_reason(), sec.key_source ? sec.key_source : "unknown", sec.flash_encryption_enabled ? "yes" : "no",
+        sec.nvs_encrypted ? "yes" : "no", (unsigned)heap.internal_free_bytes, (unsigned)heap.internal_min_free_bytes,
+        (unsigned)heap.spiram_free_bytes, (unsigned)heap.spiram_min_free_bytes, log_ring_get_dropped_count());
 
     if (has_crash && crash.has_crash && pos > 0 && (size_t)pos < sizeof(s_out_buf)) {
         size_t rem = sizeof(s_out_buf) - (size_t)pos;
-        int n = snprintf(s_out_buf + pos, rem,
-                         "Core Dump:  task=%s pc=0x%08" PRIX32 " cause=0x%08" PRIX32 " elf=%s\r\n",
-                         crash.exc_task, crash.exc_pc, crash.ex_cause, crash.app_elf_sha256);
+        int n =
+            snprintf(s_out_buf + pos, rem, "Core Dump:  task=%s pc=0x%08" PRIX32 " cause=0x%08" PRIX32 " elf=%s\r\n",
+                     crash.exc_task, crash.exc_pc, crash.ex_cause, crash.app_elf_sha256);
         pos = (n < 0 || (size_t)n >= rem) ? (int)(sizeof(s_out_buf) - 1U) : (pos + n);
     }
 
@@ -447,8 +398,7 @@ static int cmd_diag_fn(int argc, char **argv)
         pos = (n < 0 || (size_t)n >= rem) ? (int)(sizeof(s_out_buf) - 1U) : (pos + n);
         for (size_t i = 0; i < hwm_cnt && (size_t)pos < sizeof(s_out_buf); i++) {
             rem = sizeof(s_out_buf) - (size_t)pos;
-            n = snprintf(s_out_buf + pos, rem, "  %-16s %" PRIu32 "\r\n",
-                         hwms[i].name, hwms[i].high_water_mark_bytes);
+            n = snprintf(s_out_buf + pos, rem, "  %-16s %" PRIu32 "\r\n", hwms[i].name, hwms[i].high_water_mark_bytes);
             pos = (n < 0 || (size_t)n >= rem) ? (int)(sizeof(s_out_buf) - 1U) : (pos + n);
         }
     }
@@ -558,8 +508,8 @@ static int cmd_tasks_fn(int argc, char **argv)
 #ifdef CONFIG_FREERTOS_USE_TRACE_FACILITY
     UBaseType_t n = uxTaskGetNumberOfTasks();
     size_t cap = (size_t)n + 4U;
-    TaskStatus_t *arr = (TaskStatus_t *)heap_caps_malloc(
-        cap * sizeof(TaskStatus_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    TaskStatus_t *arr =
+        (TaskStatus_t *)heap_caps_malloc(cap * sizeof(TaskStatus_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!arr) {
         arr = (TaskStatus_t *)malloc(cap * sizeof(TaskStatus_t));
     }
@@ -590,11 +540,8 @@ static int cmd_tasks_fn(int argc, char **argv)
         }
         unsigned long stack_free_b = (unsigned long)arr[i].usStackHighWaterMark * sizeof(StackType_t);
         snprintf(s_out_buf, sizeof(s_out_buf), "%-15s  %-5s  %4u  %-4s  %lu\r\n",
-                 arr[i].pcTaskName ? arr[i].pcTaskName : "?",
-                 task_state_str(arr[i].eCurrentState),
-                 (unsigned)arr[i].uxCurrentPriority,
-                 core_buf,
-                 stack_free_b);
+                 arr[i].pcTaskName ? arr[i].pcTaskName : "?", task_state_str(arr[i].eCurrentState),
+                 (unsigned)arr[i].uxCurrentPriority, core_buf, stack_free_b);
         write_str(s_out_buf);
     }
 #else
@@ -602,11 +549,8 @@ static int cmd_tasks_fn(int argc, char **argv)
     write_str("---------------  -----  ----  ------------\r\n");
     for (UBaseType_t i = 0; i < got; i++) {
         unsigned long stack_free_b = (unsigned long)arr[i].usStackHighWaterMark * sizeof(StackType_t);
-        snprintf(s_out_buf, sizeof(s_out_buf), "%-15s  %-5s  %4u  %lu\r\n",
-                 arr[i].pcTaskName ? arr[i].pcTaskName : "?",
-                 task_state_str(arr[i].eCurrentState),
-                 (unsigned)arr[i].uxCurrentPriority,
-                 stack_free_b);
+        snprintf(s_out_buf, sizeof(s_out_buf), "%-15s  %-5s  %4u  %lu\r\n", arr[i].pcTaskName ? arr[i].pcTaskName : "?",
+                 task_state_str(arr[i].eCurrentState), (unsigned)arr[i].uxCurrentPriority, stack_free_b);
         write_str(s_out_buf);
     }
 #endif
@@ -617,8 +561,7 @@ static int cmd_tasks_fn(int argc, char **argv)
     size_t hwm_cnt = diag_stack_report(hwms, 16);
     write_str("Task Stacks (min free B, trace facility disabled):\r\n");
     for (size_t i = 0; i < hwm_cnt; i++) {
-        snprintf(s_out_buf, sizeof(s_out_buf), "  %-16s %" PRIu32 "\r\n",
-                 hwms[i].name, hwms[i].high_water_mark_bytes);
+        snprintf(s_out_buf, sizeof(s_out_buf), "  %-16s %" PRIu32 "\r\n", hwms[i].name, hwms[i].high_water_mark_bytes);
         write_str(s_out_buf);
     }
     return 0;
@@ -644,9 +587,9 @@ static int cmd_heap_fn(int argc, char **argv)
         const char *label;
         uint32_t caps;
     } k_regions[] = {
-        { "Internal SRAM", MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT },
-        { "DMA SRAM",      MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL },
-        { "PSRAM",         MALLOC_CAP_SPIRAM },
+        {"Internal SRAM", MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT},
+        {"DMA SRAM", MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL},
+        {"PSRAM", MALLOC_CAP_SPIRAM},
     };
 
     write_str("Region         Free(B)    MinFree(B)  Largest(B)  Frag%\r\n");
@@ -658,14 +601,10 @@ static int cmd_heap_fn(int argc, char **argv)
         size_t min_b = info.minimum_free_bytes;
         size_t largest = info.largest_free_block;
         unsigned frag = (free_b > 0U && largest <= free_b)
-            ? (unsigned)(100U - (unsigned)((uint64_t)largest * 100ULL / (uint64_t)free_b))
-            : 0U;
-        snprintf(s_out_buf, sizeof(s_out_buf), "%-13s  %9u  %10u  %10u  %4u%%\r\n",
-                 k_regions[i].label,
-                 (unsigned)free_b,
-                 (unsigned)min_b,
-                 (unsigned)largest,
-                 frag);
+                            ? (unsigned)(100U - (unsigned)((uint64_t)largest * 100ULL / (uint64_t)free_b))
+                            : 0U;
+        snprintf(s_out_buf, sizeof(s_out_buf), "%-13s  %9u  %10u  %10u  %4u%%\r\n", k_regions[i].label,
+                 (unsigned)free_b, (unsigned)min_b, (unsigned)largest, frag);
         write_str(s_out_buf);
     }
     return 0;
@@ -709,9 +648,8 @@ static bool is_secret_nvs_key(const char *ns, const char *key)
             return true;
         }
     }
-    static const char *const k_secret_substrings[] = {
-        "pass", "priv", "secret", "key", "ver", "salt", "tok", "lu_user", "prev_net", "claim"
-    };
+    static const char *const k_secret_substrings[] = {"pass", "priv", "secret",  "key",      "ver",
+                                                      "salt", "tok",  "lu_user", "prev_net", "claim"};
     for (size_t i = 0; i < sizeof(k_secret_substrings) / sizeof(k_secret_substrings[0]); i++) {
         if (contains_ci(key, k_secret_substrings[i])) {
             return true;
@@ -723,27 +661,39 @@ static bool is_secret_nvs_key(const char *ns, const char *key)
 static const char *nvs_type_name(nvs_type_t type)
 {
     switch (type) {
-    case NVS_TYPE_U8:     return "u8";
-    case NVS_TYPE_I8:     return "i8";
-    case NVS_TYPE_U16:    return "u16";
-    case NVS_TYPE_I16:    return "i16";
-    case NVS_TYPE_U32:    return "u32";
-    case NVS_TYPE_I32:    return "i32";
-    case NVS_TYPE_U64:    return "u64";
-    case NVS_TYPE_I64:    return "i64";
-    case NVS_TYPE_STR:    return "str";
-    case NVS_TYPE_BLOB:   return "blob";
-    case NVS_TYPE_FLOAT:  return "float";
-    case NVS_TYPE_DOUBLE: return "double";
-    default:              return "?";
+    case NVS_TYPE_U8:
+        return "u8";
+    case NVS_TYPE_I8:
+        return "i8";
+    case NVS_TYPE_U16:
+        return "u16";
+    case NVS_TYPE_I16:
+        return "i16";
+    case NVS_TYPE_U32:
+        return "u32";
+    case NVS_TYPE_I32:
+        return "i32";
+    case NVS_TYPE_U64:
+        return "u64";
+    case NVS_TYPE_I64:
+        return "i64";
+    case NVS_TYPE_STR:
+        return "str";
+    case NVS_TYPE_BLOB:
+        return "blob";
+    case NVS_TYPE_FLOAT:
+        return "float";
+    case NVS_TYPE_DOUBLE:
+        return "double";
+    default:
+        return "?";
     }
 }
 
 static void print_nvs_entry_value(const char *ns, const char *key, nvs_type_t type)
 {
     if (is_secret_nvs_key(ns, key)) {
-        snprintf(s_out_buf, sizeof(s_out_buf), "%s.%s (%s) = <redacted>\r\n",
-                 ns, key, nvs_type_name(type));
+        snprintf(s_out_buf, sizeof(s_out_buf), "%s.%s (%s) = <redacted>\r\n", ns, key, nvs_type_name(type));
         write_str(s_out_buf);
         return;
     }
@@ -751,8 +701,8 @@ static void print_nvs_entry_value(const char *ns, const char *key, nvs_type_t ty
     nvs_handle_t h = 0;
     esp_err_t err = nvs_open(ns, NVS_READONLY, &h);
     if (err != ESP_OK) {
-        snprintf(s_out_buf, sizeof(s_out_buf), "%s.%s (%s) = <open err: %s>\r\n",
-                 ns, key, nvs_type_name(type), esp_err_to_name(err));
+        snprintf(s_out_buf, sizeof(s_out_buf), "%s.%s (%s) = <open err: %s>\r\n", ns, key, nvs_type_name(type),
+                 esp_err_to_name(err));
         write_str(s_out_buf);
         return;
     }
@@ -835,8 +785,7 @@ static void print_nvs_entry_value(const char *ns, const char *key, nvs_type_t ty
                     snprintf(s_out_buf, sizeof(s_out_buf), "%s.%s (str) = \"%s\"\r\n", ns, key, safe);
                 }
             } else {
-                snprintf(s_out_buf, sizeof(s_out_buf), "%s.%s (str) = <%u bytes>\r\n",
-                         ns, key, (unsigned)(len - 1U));
+                snprintf(s_out_buf, sizeof(s_out_buf), "%s.%s (str) = <%u bytes>\r\n", ns, key, (unsigned)(len - 1U));
             }
         }
         break;
@@ -845,22 +794,20 @@ static void print_nvs_entry_value(const char *ns, const char *key, nvs_type_t ty
         size_t len = 0;
         err = nvs_get_blob(h, key, NULL, &len);
         if (err == ESP_OK) {
-            snprintf(s_out_buf, sizeof(s_out_buf), "%s.%s (blob) = <blob %u bytes>\r\n",
-                     ns, key, (unsigned)len);
+            snprintf(s_out_buf, sizeof(s_out_buf), "%s.%s (blob) = <blob %u bytes>\r\n", ns, key, (unsigned)len);
         }
         break;
     }
     default:
-        snprintf(s_out_buf, sizeof(s_out_buf), "%s.%s (%s) = <unsupported>\r\n",
-                 ns, key, nvs_type_name(type));
+        snprintf(s_out_buf, sizeof(s_out_buf), "%s.%s (%s) = <unsupported>\r\n", ns, key, nvs_type_name(type));
         err = ESP_OK;
         break;
     }
     nvs_close(h);
 
     if (err != ESP_OK) {
-        snprintf(s_out_buf, sizeof(s_out_buf), "%s.%s (%s) = <err: %s>\r\n",
-                 ns, key, nvs_type_name(type), esp_err_to_name(err));
+        snprintf(s_out_buf, sizeof(s_out_buf), "%s.%s (%s) = <err: %s>\r\n", ns, key, nvs_type_name(type),
+                 esp_err_to_name(err));
     }
     write_str(s_out_buf);
 }
@@ -955,7 +902,7 @@ static int cmd_nvs_fn(int argc, char **argv)
         return 0;
     }
 
-    static const char *const k_nvs_subs[] = { "dump", "get" };
+    static const char *const k_nvs_subs[] = {"dump", "get"};
     print_unknown_subcmd("nvs", sub, k_nvs_subs, sizeof(k_nvs_subs) / sizeof(k_nvs_subs[0]));
     return 1;
 }
@@ -975,12 +922,8 @@ static bool parse_log_level(const char *s, esp_log_level_t *out_lvl, const char 
         const char *name;
         esp_log_level_t lvl;
     } k_levels[] = {
-        { "none",    ESP_LOG_NONE },
-        { "error",   ESP_LOG_ERROR },
-        { "warn",    ESP_LOG_WARN },
-        { "info",    ESP_LOG_INFO },
-        { "debug",   ESP_LOG_DEBUG },
-        { "verbose", ESP_LOG_VERBOSE },
+        {"none", ESP_LOG_NONE}, {"error", ESP_LOG_ERROR}, {"warn", ESP_LOG_WARN},
+        {"info", ESP_LOG_INFO}, {"debug", ESP_LOG_DEBUG}, {"verbose", ESP_LOG_VERBOSE},
     };
     for (size_t i = 0; i < sizeof(k_levels) / sizeof(k_levels[0]); i++) {
         if (strcasecmp(s, k_levels[i].name) == 0) {
@@ -1029,7 +972,6 @@ static int cmd_loglevel_fn(int argc, char **argv)
     return 0;
 }
 
-
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
 static struct {
     struct arg_str *sub;
@@ -1048,8 +990,7 @@ static int cmd_ble_fn(int argc, char **argv)
         return 1;
     }
     if (s_ble_args.sub->count == 0 || strcasecmp(s_ble_args.sub->sval[0], "status") == 0) {
-        snprintf(s_out_buf, sizeof(s_out_buf),
-                 "BLE provisioning: %s\r\n",
+        snprintf(s_out_buf, sizeof(s_out_buf), "BLE provisioning: %s\r\n",
                  prov_ble_is_running() ? "active" : "stopped");
         write_str(s_out_buf);
         return 0;
@@ -1071,7 +1012,7 @@ static int cmd_ble_fn(int argc, char **argv)
         write_str("BLE provisioning stopped.\r\n");
         return 0;
     }
-    static const char *const k_ble_subs[] = { "status", "start", "stop" };
+    static const char *const k_ble_subs[] = {"status", "start", "stop"};
     print_unknown_subcmd("ble", sub, k_ble_subs, sizeof(k_ble_subs) / sizeof(k_ble_subs[0]));
     return 1;
 }
@@ -1146,8 +1087,7 @@ static int cmd_reset_settings_fn(int argc, char **argv)
         return 1;
     }
     write_str("Wiping settings and restarting...\r\n");
-    (void)dks_restart_with_hook(DKS_RESTART_REASON_RESET_SETTINGS,
-                                DKS_RESTART_LOCAL_RESET,
+    (void)dks_restart_with_hook(DKS_RESTART_REASON_RESET_SETTINGS, DKS_RESTART_LOCAL_RESET,
                                 console_reset_settings_hook);
     return 0;
 }
@@ -1201,12 +1141,9 @@ static int cmd_factory_reset_fn(int argc, char **argv)
         return 1;
     }
     write_str("Factory resetting and restarting...\r\n");
-    (void)dks_restart_with_hook(DKS_RESTART_REASON_FACTORY_RESET,
-                                DKS_RESTART_LOCAL_RESET,
-                                console_factory_reset_hook);
+    (void)dks_restart_with_hook(DKS_RESTART_REASON_FACTORY_RESET, DKS_RESTART_LOCAL_RESET, console_factory_reset_hook);
     return 0;
 }
-
 
 static struct {
     struct arg_end *end;
@@ -1236,13 +1173,11 @@ static int cmd_uptime_fn(int argc, char **argv)
              "Reset Reason: %s\r\n"
              "Heap Int:     free=%u B\r\n"
              "Heap PSRAM:   free=%u B\r\n",
-             up / 86400ULL, (up % 86400ULL) / 3600ULL, (up % 3600ULL) / 60ULL, up % 60ULL,
-             local_buf, utc_buf, diag_reset_reason(),
-             (unsigned)heap.internal_free_bytes, (unsigned)heap.spiram_free_bytes);
+             up / 86400ULL, (up % 86400ULL) / 3600ULL, (up % 3600ULL) / 60ULL, up % 60ULL, local_buf, utc_buf,
+             diag_reset_reason(), (unsigned)heap.internal_free_bytes, (unsigned)heap.spiram_free_bytes);
     write_str(s_out_buf);
     return 0;
 }
-
 
 static struct {
     struct arg_str *sub;
@@ -1310,15 +1245,11 @@ static void console_watch_ota_progress(bool wait_for_start)
         uint32_t cur_kb = st.bytes_written / 1024U;
         uint32_t tot_kb = st.total_bytes / 1024U;
         if (tot_kb > 0U) {
-            snprintf(s_out_buf, sizeof(s_out_buf),
-                     "\r\x1b[2KOTA v%s [%s] %3u%% (%" PRIu32 "/%" PRIu32 " KB) %s",
-                     st.version[0] ? st.version : "?", bar, (unsigned)pct,
-                     cur_kb, tot_kb, st.state);
+            snprintf(s_out_buf, sizeof(s_out_buf), "\r\x1b[2KOTA v%s [%s] %3u%% (%" PRIu32 "/%" PRIu32 " KB) %s",
+                     st.version[0] ? st.version : "?", bar, (unsigned)pct, cur_kb, tot_kb, st.state);
         } else {
-            snprintf(s_out_buf, sizeof(s_out_buf),
-                     "\r\x1b[2KOTA v%s [%s] %3u%% (%" PRIu32 " KB) %s",
-                     st.version[0] ? st.version : "?", bar, (unsigned)pct,
-                     cur_kb, st.state);
+            snprintf(s_out_buf, sizeof(s_out_buf), "\r\x1b[2KOTA v%s [%s] %3u%% (%" PRIu32 " KB) %s",
+                     st.version[0] ? st.version : "?", bar, (unsigned)pct, cur_kb, st.state);
         }
         write_str(s_out_buf);
 
@@ -1329,8 +1260,7 @@ static void console_watch_ota_progress(bool wait_for_start)
         if (!active) {
             write_str("\r\n");
             if (st.has_last_result) {
-                snprintf(s_out_buf, sizeof(s_out_buf), "OTA %s%s%s\r\n",
-                         st.last_ok ? "complete" : "failed",
+                snprintf(s_out_buf, sizeof(s_out_buf), "OTA %s%s%s\r\n", st.last_ok ? "complete" : "failed",
                          st.last_ok ? "" : ": ", st.last_ok ? "" : st.last_error);
                 write_str(s_out_buf);
             }
@@ -1338,8 +1268,7 @@ static void console_watch_ota_progress(bool wait_for_start)
         }
 
         uint8_t ch = 0;
-        if (uart_read_bytes(CONSOLE_UART, &ch, 1, pdMS_TO_TICKS(120)) == 1 &&
-            (ch == 0x03U || ch == 'q' || ch == 'Q')) {
+        if (uart_read_bytes(CONSOLE_UART, &ch, 1, pdMS_TO_TICKS(120)) == 1 && (ch == 0x03U || ch == 'q' || ch == 'Q')) {
             detached = true;
             write_str("\r\nDetached — OTA continues in background (run \"ota watch\" to reattach).\r\n");
             break;
@@ -1358,34 +1287,31 @@ static void cmd_ota_status(void)
     if (run != NULL) {
         (void)esp_ota_get_state_partition(run, &img);
     }
-    const char *img_s = (img == ESP_OTA_IMG_NEW) ? "new" :
-                        (img == ESP_OTA_IMG_PENDING_VERIFY) ? "pending_verify" :
-                        (img == ESP_OTA_IMG_VALID) ? "valid" :
-                        (img == ESP_OTA_IMG_INVALID) ? "invalid" :
-                        (img == ESP_OTA_IMG_ABORTED) ? "aborted" : "undefined";
+    const char *img_s = (img == ESP_OTA_IMG_NEW)              ? "new"
+                        : (img == ESP_OTA_IMG_PENDING_VERIFY) ? "pending_verify"
+                        : (img == ESP_OTA_IMG_VALID)          ? "valid"
+                        : (img == ESP_OTA_IMG_INVALID)        ? "invalid"
+                        : (img == ESP_OTA_IMG_ABORTED)        ? "aborted"
+                                                              : "undefined";
     snprintf(s_out_buf, sizeof(s_out_buf),
              "Firmware:   v%s\r\n"
              "Variant:    %s\r\n"
              "Partition:  %s\r\n"
              "Image:      %s%s\r\n"
              "OTA state:  %s",
-             esp_app_get_description()->version, CONFIG_DKS_BOARD_VARIANT,
-             run ? run->label : "?", img_s,
-             ota_mgr_is_pending_verify() ? " (rollback pending)" : "",
-             st.state);
+             esp_app_get_description()->version, CONFIG_DKS_BOARD_VARIANT, run ? run->label : "?", img_s,
+             ota_mgr_is_pending_verify() ? " (rollback pending)" : "", st.state);
     write_str(s_out_buf);
     if (st.has_release) {
         char bar[32];
         format_ota_bar(bar, sizeof(bar), st.percent);
-        snprintf(s_out_buf, sizeof(s_out_buf), " v%s [%s] %u%% (%" PRIu32 "/%" PRIu32 " KB)",
-                 st.version, bar, (unsigned)st.percent,
-                 st.bytes_written / 1024U, st.total_bytes / 1024U);
+        snprintf(s_out_buf, sizeof(s_out_buf), " v%s [%s] %u%% (%" PRIu32 "/%" PRIu32 " KB)", st.version, bar,
+                 (unsigned)st.percent, st.bytes_written / 1024U, st.total_bytes / 1024U);
         write_str(s_out_buf);
     }
     write_str("\r\n");
     if (st.has_last_result) {
-        snprintf(s_out_buf, sizeof(s_out_buf), "Last OTA:   %s%s%s\r\n",
-                 st.last_ok ? "ok" : "failed",
+        snprintf(s_out_buf, sizeof(s_out_buf), "Last OTA:   %s%s%s\r\n", st.last_ok ? "ok" : "failed",
                  st.last_ok ? "" : ": ", st.last_ok ? "" : st.last_error);
         write_str(s_out_buf);
     }
@@ -1401,8 +1327,8 @@ static int cmd_ota_fn(int argc, char **argv)
         print_ota_usage();
         return 1;
     }
-    if (s_ota_args.sub->count == 0 || (strcasecmp(s_ota_args.sub->sval[0], "status") == 0 &&
-                                      s_ota_args.what->count == 0)) {
+    if (s_ota_args.sub->count == 0 ||
+        (strcasecmp(s_ota_args.sub->sval[0], "status") == 0 && s_ota_args.what->count == 0)) {
         cmd_ota_status();
         return 0;
     }
@@ -1417,7 +1343,8 @@ static int cmd_ota_fn(int argc, char **argv)
             return 1;
         }
         if (ota_mgr_is_active()) {
-            write_str("error: ota_busy: an OTA update is already in progress. Run \"ota watch\" or \"ota status\" to monitor it.\r\n");
+            write_str("error: ota_busy: an OTA update is already in progress. Run \"ota watch\" or \"ota status\" to "
+                      "monitor it.\r\n");
             return 1;
         }
         const char *ver = s_ota_args.what->sval[0];
@@ -1435,31 +1362,42 @@ static int cmd_ota_fn(int argc, char **argv)
         }
         return 1;
     }
-    static const char *const k_ota_subs[] = { "status", "update", "watch" };
+    static const char *const k_ota_subs[] = {"status", "update", "watch"};
     print_unknown_subcmd("ota", sub, k_ota_subs, sizeof(k_ota_subs) / sizeof(k_ota_subs[0]));
     return 1;
 }
 
-
 static const dks_cmd_desc_t k_diag_cmds[] = {
-    { "id",             "System",      "Show bridge ID, variant, key source, and claim code", print_id_usage,             cmd_id_fn,             &s_id_args,             false },
-    { "claim-code",     "System",      "Show device claim code",                              print_claim_code_usage,     cmd_claim_code_fn,     &s_claim_args,          false },
-    { "status",         "System",      "System, network, serial, and radio summary",          print_status_usage,         cmd_status_fn,         &s_status_args,         false },
-    { "uptime",         "System",      "Uptime, clock, reset reason, and free memory",        print_uptime_usage,         cmd_uptime_fn,         &s_uptime_args,         false },
-    { "diag",           "Diagnostics", "Heap, stack, security, and crash diagnostics",        print_diag_usage,           cmd_diag_fn,           &s_diag_args,           false },
-    { "tasks",          "Diagnostics", "FreeRTOS task states, priorities, and stack free",    print_tasks_usage,          cmd_tasks_fn,          &s_tasks_args,          false },
-    { "heap",           "Diagnostics", "Internal, DMA, and PSRAM heap breakdown",             print_heap_usage,           cmd_heap_fn,           &s_heap_args,           false },
-    { "nvs",            "Diagnostics", "Dump or get NVS entries (secrets redacted)",          print_nvs_usage,            cmd_nvs_fn,            &s_nvs_args,            false },
-    { "loglevel",       "Diagnostics", "Set runtime ESP_LOG level per tag or *",              print_loglevel_usage,       cmd_loglevel_fn,       &s_loglevel_args,       false },
-    { "logs",           "Diagnostics", "Print buffered console and system logs",              print_logs_usage,           cmd_logs_fn,           &s_logs_args,           false },
-    { "log",            "Diagnostics", "Enable or disable live log output on UART0",          print_log_usage,            cmd_log_fn,            &s_log_args,            false },
-    { "ota",            "Maintenance", "Firmware version and OTA updates",                    print_ota_usage,            cmd_ota_fn,            &s_ota_args,            false },
+    {"id", "System", "Show bridge ID, variant, key source, and claim code", print_id_usage, cmd_id_fn, &s_id_args,
+     false},
+    {"claim-code", "System", "Show device claim code", print_claim_code_usage, cmd_claim_code_fn, &s_claim_args, false},
+    {"status", "System", "System, network, serial, and radio summary", print_status_usage, cmd_status_fn,
+     &s_status_args, false},
+    {"uptime", "System", "Uptime, clock, reset reason, and free memory", print_uptime_usage, cmd_uptime_fn,
+     &s_uptime_args, false},
+    {"diag", "Diagnostics", "Heap, stack, security, and crash diagnostics", print_diag_usage, cmd_diag_fn, &s_diag_args,
+     false},
+    {"tasks", "Diagnostics", "FreeRTOS task states, priorities, and stack free", print_tasks_usage, cmd_tasks_fn,
+     &s_tasks_args, false},
+    {"heap", "Diagnostics", "Internal, DMA, and PSRAM heap breakdown", print_heap_usage, cmd_heap_fn, &s_heap_args,
+     false},
+    {"nvs", "Diagnostics", "Dump or get NVS entries (secrets redacted)", print_nvs_usage, cmd_nvs_fn, &s_nvs_args,
+     false},
+    {"loglevel", "Diagnostics", "Set runtime ESP_LOG level per tag or *", print_loglevel_usage, cmd_loglevel_fn,
+     &s_loglevel_args, false},
+    {"logs", "Diagnostics", "Print buffered console and system logs", print_logs_usage, cmd_logs_fn, &s_logs_args,
+     false},
+    {"log", "Diagnostics", "Enable or disable live log output on UART0", print_log_usage, cmd_log_fn, &s_log_args,
+     false},
+    {"ota", "Maintenance", "Firmware version and OTA updates", print_ota_usage, cmd_ota_fn, &s_ota_args, false},
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
-    { "ble",            "Network",     "Offline BLE provisioning control",                    print_ble_usage,            cmd_ble_fn,            &s_ble_args,            true  },
+    {"ble", "Network", "Offline BLE provisioning control", print_ble_usage, cmd_ble_fn, &s_ble_args, true},
 #endif
-    { "restart",        "Maintenance", "Reboot the bridge",                                   print_restart_usage,        cmd_restart_fn,        &s_restart_args,        false },
-    { "reset-settings", "Maintenance", "Wipe NVS settings (keeps identity)",                  print_reset_settings_usage, cmd_reset_settings_fn, &s_reset_settings_args, false },
-    { "factory-reset",  "Maintenance", "Wipe all NVS data",                                   print_factory_reset_usage,  cmd_factory_reset_fn,  &s_factory_reset_args,  false },
+    {"restart", "Maintenance", "Reboot the bridge", print_restart_usage, cmd_restart_fn, &s_restart_args, false},
+    {"reset-settings", "Maintenance", "Wipe NVS settings (keeps identity)", print_reset_settings_usage,
+     cmd_reset_settings_fn, &s_reset_settings_args, false},
+    {"factory-reset", "Maintenance", "Wipe all NVS data", print_factory_reset_usage, cmd_factory_reset_fn,
+     &s_factory_reset_args, false},
 };
 
 void console_diag_register_commands(void)

@@ -49,10 +49,7 @@ typedef struct {
     uint64_t armed_at_ms;
 } dks_rollback_deadline_t;
 
-void dks_rollback_deadline_init(
-    dks_rollback_deadline_t *d,
-    bool pending_verify,
-    uint64_t now_ms);
+void dks_rollback_deadline_init(dks_rollback_deadline_t *d, bool pending_verify, uint64_t now_ms);
 
 void dks_rollback_deadline_on_welcome(dks_rollback_deadline_t *d);
 
@@ -64,11 +61,8 @@ bool dks_rollback_deadline_expired(const dks_rollback_deadline_t *d, uint64_t no
  *   - If expired and port_state == FREE: *out_should_rollback = true, returns DKS_RESTART_PROCEED.
  *   - If expired and port_state != FREE: *out_should_rollback = false, returns DKS_RESTART_WAIT_RCT.
  */
-dks_restart_action_t dks_rollback_deadline_decide(
-    const dks_rollback_deadline_t *d,
-    uint64_t now_ms,
-    dks_port_state_t port_state,
-    bool *out_should_rollback);
+dks_restart_action_t dks_rollback_deadline_decide(const dks_rollback_deadline_t *d, uint64_t now_ms,
+                                                  dks_port_state_t port_state, bool *out_should_rollback);
 
 #ifdef __cplusplus
 }

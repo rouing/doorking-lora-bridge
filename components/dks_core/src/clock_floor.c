@@ -9,14 +9,12 @@ int64_t dks_clock_at_boot(int64_t build_epoch, int64_t saved_floor)
 
 int64_t dks_clock_utc_to_epoch(int year, int mon, int day, int hour, int min, int sec)
 {
-    if (year < 1970 || mon < 1 || mon > 12 || day < 1 ||
-        hour < 0 || hour > 23 || min < 0 || min > 59 || sec < 0 || sec > 60) {
+    if (year < 1970 || mon < 1 || mon > 12 || day < 1 || hour < 0 || hour > 23 || min < 0 || min > 59 || sec < 0 ||
+        sec > 60) {
         return -1;
     }
 
-    static const int k_days_in_month[12] = {
-        31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31
-    };
+    static const int k_days_in_month[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
     int max_day = k_days_in_month[mon - 1];
     if (mon == 2 && (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0))) {
         max_day = 29;
@@ -34,24 +32,17 @@ int64_t dks_clock_utc_to_epoch(int year, int mon, int day, int hour, int min, in
     return days * 86400LL + (int64_t)hour * 3600LL + (int64_t)min * 60LL + (int64_t)sec;
 }
 
-dks_clock_action_t dks_clock_after_welcome(dks_clock_state_t *st,
-                                           int64_t now_s,
-                                           int64_t uptime_s,
-                                           int64_t server_time_s,
-                                           int64_t leaf_not_after_s)
+dks_clock_action_t dks_clock_after_welcome(dks_clock_state_t *st, int64_t now_s, int64_t uptime_s,
+                                           int64_t server_time_s, int64_t leaf_not_after_s)
 {
     dks_clock_action_t act = {0};
 
-    if (!st || now_s < 0 || uptime_s < 0 ||
-        leaf_not_after_s <= DKS_CLOCK_CERT_MARGIN_S ||
-        leaf_not_after_s <= now_s) {
+    if (!st || now_s < 0 || uptime_s < 0 || leaf_not_after_s <= DKS_CLOCK_CERT_MARGIN_S || leaf_not_after_s <= now_s) {
         return act;
     }
 
     int64_t cert_cap = leaf_not_after_s - DKS_CLOCK_CERT_MARGIN_S;
-    int64_t max_step_s = (now_s <= INT64_MAX - DKS_CLOCK_MAX_STEP_S)
-                             ? (now_s + DKS_CLOCK_MAX_STEP_S)
-                             : INT64_MAX;
+    int64_t max_step_s = (now_s <= INT64_MAX - DKS_CLOCK_MAX_STEP_S) ? (now_s + DKS_CLOCK_MAX_STEP_S) : INT64_MAX;
 
     int64_t limit = server_time_s;
     if (max_step_s < limit) {
@@ -63,8 +54,7 @@ dks_clock_action_t dks_clock_after_welcome(dks_clock_state_t *st,
     act.at_limit = (now_s >= limit);
 
     int64_t effective_now = now_s;
-    if (limit > now_s &&
-        (!st->step_made || (uptime_s - st->last_step_uptime_s) >= DKS_CLOCK_MIN_INTERVAL_S)) {
+    if (limit > now_s && (!st->step_made || (uptime_s - st->last_step_uptime_s) >= DKS_CLOCK_MIN_INTERVAL_S)) {
         act.set_clock = true;
         act.new_clock_s = limit;
         st->step_made = true;

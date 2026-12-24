@@ -83,8 +83,7 @@ cJSON *dks_info_build_json(const dks_info_params_t *p)
     }
 
     cJSON *network = cJSON_AddObjectToObject(root, "network");
-    if (!network ||
-        !cJSON_AddStringToObject(network, "link", p->net_link ? p->net_link : "none") ||
+    if (!network || !cJSON_AddStringToObject(network, "link", p->net_link ? p->net_link : "none") ||
         !cJSON_AddStringToObject(network, "ipv4Mode", p->eth_use_static ? "static" : "dhcp") ||
         !cJSON_AddStringToObject(network, "hostname", p->hostname ? p->hostname : "")) {
         cJSON_Delete(root);
@@ -92,8 +91,7 @@ cJSON *dks_info_build_json(const dks_info_params_t *p)
     }
 
     cJSON *server = cJSON_AddObjectToObject(root, "server");
-    if (!server ||
-        !cJSON_AddStringToObject(server, "host", p->server_host ? p->server_host : "") ||
+    if (!server || !cJSON_AddStringToObject(server, "host", p->server_host ? p->server_host : "") ||
         !cJSON_AddStringToObject(server, "stage", p->server_stage ? p->server_stage : "no_network") ||
         !cJSON_AddStringToObject(server, "state", p->server_state ? p->server_state : "unknown")) {
         cJSON_Delete(root);

@@ -11,10 +11,7 @@ extern "C" {
  * Validate HTTP Host header against current IPv4 literal or <hostname>.local
  * (optional :80 stripped, lower-cased into bare_host_out).
  */
-bool dks_http_check_host(const char *host_hdr,
-                         const char *current_ip,
-                         const char *hostname,
-                         char *bare_host_out,
+bool dks_http_check_host(const char *host_hdr, const char *current_ip, const char *hostname, char *bare_host_out,
                          size_t bare_host_size);
 
 /**

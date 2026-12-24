@@ -22,11 +22,8 @@ bool dks_claim_code_encode(const uint8_t rand5[5], char out[DKS_CLAIM_CODE_BUF_S
         return false;
     }
 
-    uint64_t val = ((uint64_t)rand5[0] << 32) |
-                   ((uint64_t)rand5[1] << 24) |
-                   ((uint64_t)rand5[2] << 16) |
-                   ((uint64_t)rand5[3] << 8) |
-                   ((uint64_t)rand5[4]);
+    uint64_t val = ((uint64_t)rand5[0] << 32) | ((uint64_t)rand5[1] << 24) | ((uint64_t)rand5[2] << 16) |
+                   ((uint64_t)rand5[3] << 8) | ((uint64_t)rand5[4]);
 
     for (size_t i = 0; i < 4U; i++) {
         unsigned idx = (unsigned)((val >> (35U - 5U * i)) & 0x1FU);
@@ -60,10 +57,7 @@ bool dks_claim_code_is_valid(const char *code)
     return true;
 }
 
-bool dks_claim_code_hash(const char *device_id,
-                         const char *claim_code,
-                         dks_sha256_fn sha256_fn,
-                         void *sha_ctx,
+bool dks_claim_code_hash(const char *device_id, const char *claim_code, dks_sha256_fn sha256_fn, void *sha_ctx,
                          char hex_out[DKS_CLAIM_HASH_BUF_SIZE])
 {
     if (!device_id || !claim_code || !sha256_fn || !hex_out) {
@@ -104,8 +98,7 @@ void dks_claim_code_zeroize(void *buf, size_t len)
     }
 }
 
-bool dks_claim_rtc_encode(const char claim_code[DKS_CLAIM_CODE_BUF_SIZE],
-                          dks_claim_rtc_record_t *out_rec)
+bool dks_claim_rtc_encode(const char claim_code[DKS_CLAIM_CODE_BUF_SIZE], dks_claim_rtc_record_t *out_rec)
 {
     if (!claim_code || !out_rec || !dks_claim_code_is_valid(claim_code)) {
         return false;
@@ -113,13 +106,11 @@ bool dks_claim_rtc_encode(const char claim_code[DKS_CLAIM_CODE_BUF_SIZE],
     memset(out_rec, 0, sizeof(*out_rec));
     out_rec->magic = DKS_CLAIM_RTC_MAGIC;
     memcpy(out_rec->code, claim_code, DKS_CLAIM_CODE_BUF_SIZE);
-    out_rec->crc32 = dks_crc32_ieee((const uint8_t *)out_rec,
-                                    offsetof(dks_claim_rtc_record_t, crc32));
+    out_rec->crc32 = dks_crc32_ieee((const uint8_t *)out_rec, offsetof(dks_claim_rtc_record_t, crc32));
     return true;
 }
 
-bool dks_claim_rtc_decode(const dks_claim_rtc_record_t *rec,
-                          char out_code[DKS_CLAIM_CODE_BUF_SIZE])
+bool dks_claim_rtc_decode(const dks_claim_rtc_record_t *rec, char out_code[DKS_CLAIM_CODE_BUF_SIZE])
 {
     if (!rec || !out_code) {
         return false;
@@ -127,8 +118,7 @@ bool dks_claim_rtc_decode(const dks_claim_rtc_record_t *rec,
     if (rec->magic != DKS_CLAIM_RTC_MAGIC) {
         return false;
     }
-    uint32_t expected_crc = dks_crc32_ieee((const uint8_t *)rec,
-                                           offsetof(dks_claim_rtc_record_t, crc32));
+    uint32_t expected_crc = dks_crc32_ieee((const uint8_t *)rec, offsetof(dks_claim_rtc_record_t, crc32));
     if (rec->crc32 != expected_crc) {
         return false;
     }

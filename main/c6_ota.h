@@ -15,10 +15,7 @@ extern "C" {
  */
 esp_err_t c6_ota_ensure_updated(void);
 #else
-static inline esp_err_t c6_ota_ensure_updated(void)
-{
-    return ESP_OK;
-}
+static inline esp_err_t c6_ota_ensure_updated(void) { return ESP_OK; }
 #endif
 
 #ifdef __cplusplus

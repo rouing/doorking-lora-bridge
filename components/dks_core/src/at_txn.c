@@ -68,13 +68,9 @@ static bool check_quiet_line(const dks_at_txn_precheck_t *pre, uint64_t now)
     return true;
 }
 
-dks_rct_err_t dks_at_txn_run(
-    const dks_at_txn_io_t *io,
-    const dks_at_profile_t *profile,
-    const dks_at_txn_precheck_t *pre,
-    const char *const *cmds,
-    size_t cmd_count,
-    dks_at_txn_result_t *out)
+dks_rct_err_t dks_at_txn_run(const dks_at_txn_io_t *io, const dks_at_profile_t *profile,
+                             const dks_at_txn_precheck_t *pre, const char *const *cmds, size_t cmd_count,
+                             dks_at_txn_result_t *out)
 {
     if (out == NULL) {
         return DKS_RCT_ERR_INVALID_ARG;
@@ -137,7 +133,7 @@ dks_rct_err_t dks_at_txn_run(
     }
 
     /* Step 2: Enter AT mode ("+++\r\n") */
-    static const uint8_t k_enter[] = { '+', '+', '+', '\r', '\n' };
+    static const uint8_t k_enter[] = {'+', '+', '+', '\r', '\n'};
     if (!write_all(io, k_enter, sizeof(k_enter))) {
         if (is_disconnected(io)) {
             out->err = DKS_RCT_ERR_USB_DISCONNECTED;
@@ -189,10 +185,8 @@ dks_rct_err_t dks_at_txn_run(
             goto release_and_return;
         }
 
-        bool exact_entry = (entry_rx_len == entry_len &&
-                            memcmp(entry_rx, profile->entry_reply, entry_len) == 0);
-        bool exact_already = (already_len > 0U &&
-                              entry_rx_len == already_len &&
+        bool exact_entry = (entry_rx_len == entry_len && memcmp(entry_rx, profile->entry_reply, entry_len) == 0);
+        bool exact_already = (already_len > 0U && entry_rx_len == already_len &&
                               memcmp(entry_rx, profile->already_in_at_reply, already_len) == 0);
 
         if (exact_entry || exact_already) {
@@ -375,7 +369,7 @@ dks_rct_err_t dks_at_txn_run(
     }
 
     /* Step 4: Exit ("AT+EXIT\r\n" sent ONCE) */
-    static const uint8_t k_exit[] = { 'A', 'T', '+', 'E', 'X', 'I', 'T', '\r', '\n' };
+    static const uint8_t k_exit[] = {'A', 'T', '+', 'E', 'X', 'I', 'T', '\r', '\n'};
     out->exit_attempted = true;
     if (!write_all(io, k_exit, sizeof(k_exit))) {
         if (is_disconnected(io)) {
@@ -455,33 +449,33 @@ release_and_return:
 const char *dks_rct_err_code(dks_rct_err_t err)
 {
     switch (err) {
-        case DKS_RCT_OK:
-            return "ok";
-        case DKS_RCT_ERR_PROFILE_UNVERIFIED:
-            return "radio_profile_unverified";
-        case DKS_RCT_ERR_SERIAL_UNAVAILABLE:
-            return "serial_unavailable";
-        case DKS_RCT_ERR_COMMAND_REJECTED:
-            return "radio_command_rejected";
-        case DKS_RCT_ERR_UPDATE_MODE:
-            return "radio_update_mode";
-        case DKS_RCT_ERR_LINE_BUSY:
-            return "radio_line_busy";
-        case DKS_RCT_ERR_SESSION_OPEN:
-            return "session_open";
-        case DKS_RCT_ERR_BUSY:
-            return "busy";
-        case DKS_RCT_ERR_NO_ENTRY_REPLY:
-            return "radio_no_entry_reply";
-        case DKS_RCT_ERR_NO_REPLY:
-            return "radio_no_reply";
-        case DKS_RCT_ERR_BAD_REPLY:
-            return "radio_no_reply";
-        case DKS_RCT_ERR_USB_DISCONNECTED:
-            return "usb_disconnected";
-        case DKS_RCT_ERR_INVALID_ARG:
-            return "invalid_arg";
-        default:
-            return "internal_error";
+    case DKS_RCT_OK:
+        return "ok";
+    case DKS_RCT_ERR_PROFILE_UNVERIFIED:
+        return "radio_profile_unverified";
+    case DKS_RCT_ERR_SERIAL_UNAVAILABLE:
+        return "serial_unavailable";
+    case DKS_RCT_ERR_COMMAND_REJECTED:
+        return "radio_command_rejected";
+    case DKS_RCT_ERR_UPDATE_MODE:
+        return "radio_update_mode";
+    case DKS_RCT_ERR_LINE_BUSY:
+        return "radio_line_busy";
+    case DKS_RCT_ERR_SESSION_OPEN:
+        return "session_open";
+    case DKS_RCT_ERR_BUSY:
+        return "busy";
+    case DKS_RCT_ERR_NO_ENTRY_REPLY:
+        return "radio_no_entry_reply";
+    case DKS_RCT_ERR_NO_REPLY:
+        return "radio_no_reply";
+    case DKS_RCT_ERR_BAD_REPLY:
+        return "radio_no_reply";
+    case DKS_RCT_ERR_USB_DISCONNECTED:
+        return "usb_disconnected";
+    case DKS_RCT_ERR_INVALID_ARG:
+        return "invalid_arg";
+    default:
+        return "internal_error";
     }
 }

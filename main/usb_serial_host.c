@@ -17,15 +17,15 @@
 
 static const char *TAG = "usb_serial_host";
 
-#define USB_RX_STREAM_SIZE   4096
-#define USB_RCT_STREAM_SIZE  2048
-#define USB_CDC_BUF_SIZE     512
-#define USB_OPEN_TIMEOUT_MS  250
+#define USB_RX_STREAM_SIZE 4096
+#define USB_RCT_STREAM_SIZE 2048
+#define USB_CDC_BUF_SIZE 512
+#define USB_OPEN_TIMEOUT_MS 250
 
 static const dks_usb_allow_entry_t s_usb_allowlist[] = {
-    { CONFIG_DKS_USB_VID, CONFIG_DKS_USB_PID, DKS_USB_DRV_CDC_ACM, "CH343" },
+    {CONFIG_DKS_USB_VID, CONFIG_DKS_USB_PID, DKS_USB_DRV_CDC_ACM, "CH343"},
 #if CONFIG_DKS_USB_CP210X_ENABLE
-    { CONFIG_DKS_USB_CP210X_VID, CONFIG_DKS_USB_CP210X_PID, DKS_USB_DRV_CP210X, "CP210x" },
+    {CONFIG_DKS_USB_CP210X_VID, CONFIG_DKS_USB_CP210X_PID, DKS_USB_DRV_CP210X, "CP210x"},
 #endif
 };
 
@@ -34,7 +34,7 @@ static SemaphoreHandle_t s_dev_mutex = NULL;
  * BIT_ATTACH: signaled by new_dev_cb on an allowlisted attach so the manager sleeps instead of polling.
  * BIT_DISCONN: signaled by handle_event when the open CDC-ACM device goes away. */
 #define USB_NOTIFY_BIT_DISCONN (1u << 0)
-#define USB_NOTIFY_BIT_ATTACH  (1u << 1)
+#define USB_NOTIFY_BIT_ATTACH (1u << 1)
 static TaskHandle_t s_usb_dev_task = NULL;
 static StreamBufferHandle_t s_rx_stream = NULL;
 static StreamBufferHandle_t s_rct_stream = NULL;
@@ -70,32 +70,27 @@ static void new_dev_cb(usb_device_handle_t usb_dev)
 {
     const usb_device_desc_t *dev_desc = NULL;
     if (usb_host_get_device_descriptor(usb_dev, &dev_desc) == ESP_OK && dev_desc != NULL) {
-        const dks_usb_allow_entry_t *match = dks_usb_allowlist_match(
-            s_usb_allowlist,
-            sizeof(s_usb_allowlist) / sizeof(s_usb_allowlist[0]),
-            dev_desc->idVendor,
-            dev_desc->idProduct);
+        const dks_usb_allow_entry_t *match =
+            dks_usb_allowlist_match(s_usb_allowlist, sizeof(s_usb_allowlist) / sizeof(s_usb_allowlist[0]),
+                                    dev_desc->idVendor, dev_desc->idProduct);
         if (match != NULL) {
-            ESP_LOGI(TAG, "USB device attached (%s): VID=0x%04X PID=0x%04X",
-                     match->name, dev_desc->idVendor, dev_desc->idProduct);
+            ESP_LOGI(TAG, "USB device attached (%s): VID=0x%04X PID=0x%04X", match->name, dev_desc->idVendor,
+                     dev_desc->idProduct);
             if (s_usb_dev_task != NULL) {
                 (void)xTaskNotify(s_usb_dev_task, USB_NOTIFY_BIT_ATTACH, eSetBits);
             }
         } else {
-            ESP_LOGW(TAG, "Ignoring non-allowlisted USB device: VID=0x%04X PID=0x%04X",
-                     dev_desc->idVendor, dev_desc->idProduct);
+            ESP_LOGW(TAG, "Ignoring non-allowlisted USB device: VID=0x%04X PID=0x%04X", dev_desc->idVendor,
+                     dev_desc->idProduct);
         }
     }
 }
 
-static esp_err_t cp210x_configure(cdc_acm_dev_hdl_t dev,
-                                  uint32_t baud,
-                                  uint8_t data_bits,
-                                  uint8_t parity,
+static esp_err_t cp210x_configure(cdc_acm_dev_hdl_t dev, uint32_t baud, uint8_t data_bits, uint8_t parity,
                                   uint8_t stop_bits)
 {
-    esp_err_t err = cdc_acm_host_send_custom_request(
-        dev, DKS_CP210X_REQ_TYPE_OUT, DKS_CP210X_REQ_IFC_ENABLE, 0x0001U, 0, 0, NULL);
+    esp_err_t err =
+        cdc_acm_host_send_custom_request(dev, DKS_CP210X_REQ_TYPE_OUT, DKS_CP210X_REQ_IFC_ENABLE, 0x0001U, 0, 0, NULL);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "CP210x IFC_ENABLE failed: %s", esp_err_to_name(err));
         return err;
@@ -103,24 +98,23 @@ static esp_err_t cp210x_configure(cdc_acm_dev_hdl_t dev,
 
     uint8_t baud_le[4];
     dks_cp210x_encode_baud_le(baud, baud_le);
-    err = cdc_acm_host_send_custom_request(
-        dev, DKS_CP210X_REQ_TYPE_OUT, DKS_CP210X_REQ_SET_BAUDRATE, 0, 0, sizeof(baud_le), baud_le);
+    err = cdc_acm_host_send_custom_request(dev, DKS_CP210X_REQ_TYPE_OUT, DKS_CP210X_REQ_SET_BAUDRATE, 0, 0,
+                                           sizeof(baud_le), baud_le);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "CP210x SET_BAUDRATE failed: %s", esp_err_to_name(err));
         return err;
     }
 
     uint16_t line_ctl = dks_cp210x_encode_line_ctl(data_bits, parity, stop_bits);
-    err = cdc_acm_host_send_custom_request(
-        dev, DKS_CP210X_REQ_TYPE_OUT, DKS_CP210X_REQ_SET_LINE_CTL, line_ctl, 0, 0, NULL);
+    err = cdc_acm_host_send_custom_request(dev, DKS_CP210X_REQ_TYPE_OUT, DKS_CP210X_REQ_SET_LINE_CTL, line_ctl, 0, 0,
+                                           NULL);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "CP210x SET_LINE_CTL failed: %s", esp_err_to_name(err));
         return err;
     }
 
     uint16_t mhs = dks_cp210x_encode_mhs(true, true);
-    err = cdc_acm_host_send_custom_request(
-        dev, DKS_CP210X_REQ_TYPE_OUT, DKS_CP210X_REQ_SET_MHS, mhs, 0, 0, NULL);
+    err = cdc_acm_host_send_custom_request(dev, DKS_CP210X_REQ_TYPE_OUT, DKS_CP210X_REQ_SET_MHS, mhs, 0, 0, NULL);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "CP210x SET_MHS failed: %s", esp_err_to_name(err));
         return err;
@@ -289,14 +283,9 @@ static void usb_device_task(void *arg)
         }
         xSemaphoreGive(s_dev_mutex);
 
-        ESP_LOGI(TAG, "USB serial opened (%s, VID=0x%04X PID=0x%04X) at %" PRIu32 " %u%c%u",
-                 matched->name,
-                 matched->vid,
-                 matched->pid,
-                 s_baud_rate,
-                 s_data_bits,
-                 s_parity == 0 ? 'N' : (s_parity == 1 ? 'O' : 'E'),
-                 s_stop_bits == 2 ? 2 : 1);
+        ESP_LOGI(TAG, "USB serial opened (%s, VID=0x%04X PID=0x%04X) at %" PRIu32 " %u%c%u", matched->name,
+                 matched->vid, matched->pid, s_baud_rate, s_data_bits,
+                 s_parity == 0 ? 'N' : (s_parity == 1 ? 'O' : 'E'), s_stop_bits == 2 ? 2 : 1);
 
         /* Wait until disconnect event */
         notify_bits = 0;
@@ -440,8 +429,8 @@ esp_err_t usb_serial_host_set_baud(uint32_t token, uint32_t baud)
     }
 
     portENTER_CRITICAL(&s_stats_lock);
-    bool valid = (s_owner == USB_SERIAL_OWNER_RCT && s_owner_token == token &&
-                  !s_release_pending && s_owner_epoch == s_conn_epoch && s_connected);
+    bool valid = (s_owner == USB_SERIAL_OWNER_RCT && s_owner_token == token && !s_release_pending &&
+                  s_owner_epoch == s_conn_epoch && s_connected);
     portEXIT_CRITICAL(&s_stats_lock);
 
     esp_err_t err = ESP_ERR_INVALID_STATE;
@@ -473,8 +462,8 @@ esp_err_t usb_serial_host_write(uint32_t token, const uint8_t *data, size_t len,
 
     bool valid = false;
     portENTER_CRITICAL(&s_stats_lock);
-    if (s_owner != USB_SERIAL_OWNER_NONE && s_owner_token == token &&
-        !s_release_pending && s_owner_epoch == s_conn_epoch && s_connected) {
+    if (s_owner != USB_SERIAL_OWNER_NONE && s_owner_token == token && !s_release_pending &&
+        s_owner_epoch == s_conn_epoch && s_connected) {
         s_write_in_flight = true;
         valid = true;
     }
@@ -498,8 +487,8 @@ esp_err_t usb_serial_host_write(uint32_t token, const uint8_t *data, size_t len,
     }
 
     portENTER_CRITICAL(&s_stats_lock);
-    bool still_valid = (s_owner != USB_SERIAL_OWNER_NONE && s_owner_token == token &&
-                        !s_release_pending && s_owner_epoch == s_conn_epoch && s_connected);
+    bool still_valid = (s_owner != USB_SERIAL_OWNER_NONE && s_owner_token == token && !s_release_pending &&
+                        s_owner_epoch == s_conn_epoch && s_connected);
     portEXIT_CRITICAL(&s_stats_lock);
 
     if (!still_valid || s_cdc_dev == NULL) {
@@ -558,10 +547,7 @@ usb_serial_owner_t usb_serial_host_get_owner(void)
     return owner;
 }
 
-bool usb_serial_host_txn_active(void)
-{
-    return usb_serial_host_get_owner() == USB_SERIAL_OWNER_RCT;
-}
+bool usb_serial_host_txn_active(void) { return usb_serial_host_get_owner() == USB_SERIAL_OWNER_RCT; }
 
 bool usb_serial_host_is_token_connected(uint32_t token)
 {
@@ -569,16 +555,13 @@ bool usb_serial_host_is_token_connected(uint32_t token)
         return false;
     }
     portENTER_CRITICAL(&s_stats_lock);
-    bool ok = (s_owner != USB_SERIAL_OWNER_NONE && s_owner_token == token &&
-               !s_release_pending && s_owner_epoch == s_conn_epoch && s_connected);
+    bool ok = (s_owner != USB_SERIAL_OWNER_NONE && s_owner_token == token && !s_release_pending &&
+               s_owner_epoch == s_conn_epoch && s_connected);
     portEXIT_CRITICAL(&s_stats_lock);
     return ok;
 }
 
-StreamBufferHandle_t usb_serial_host_get_rx_stream(void)
-{
-    return s_rx_stream;
-}
+StreamBufferHandle_t usb_serial_host_get_rx_stream(void) { return s_rx_stream; }
 
 size_t usb_serial_host_rct_read(uint32_t token, uint8_t *out, size_t max_len, uint32_t timeout_ms)
 {
@@ -587,8 +570,8 @@ size_t usb_serial_host_rct_read(uint32_t token, uint8_t *out, size_t max_len, ui
     }
     bool valid = false;
     portENTER_CRITICAL(&s_stats_lock);
-    valid = (s_owner == USB_SERIAL_OWNER_RCT && s_owner_token == token &&
-             !s_release_pending && s_owner_epoch == s_conn_epoch && s_connected);
+    valid = (s_owner == USB_SERIAL_OWNER_RCT && s_owner_token == token && !s_release_pending &&
+             s_owner_epoch == s_conn_epoch && s_connected);
     portEXIT_CRITICAL(&s_stats_lock);
     if (!valid) {
         return 0;

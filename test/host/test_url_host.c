@@ -17,8 +17,7 @@ static void test_url_valid_hosts_and_port_443(void)
     TEST_ASSERT_TRUE(parsed.has_port);
 
     char signed_host[64];
-    TEST_ASSERT_TRUE(dks_url_signed_host("wss://Example.ORG:443/api/bridge/v1",
-                                         signed_host, sizeof(signed_host)));
+    TEST_ASSERT_TRUE(dks_url_signed_host("wss://Example.ORG:443/api/bridge/v1", signed_host, sizeof(signed_host)));
     TEST_ASSERT_EQUAL_STRING("example.org", signed_host);
 }
 

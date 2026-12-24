@@ -5,10 +5,7 @@
 
 static bool is_valid_host_label_char(unsigned char c)
 {
-    return (c >= 'a' && c <= 'z') ||
-           (c >= 'A' && c <= 'Z') ||
-           (c >= '0' && c <= '9') ||
-           c == '-' || c == '.';
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '.';
 }
 
 static bool parse_authority(const char *authority, const char *auth_end, dks_wss_url_t *out)
@@ -29,8 +26,8 @@ static bool parse_authority(const char *authority, const char *auth_end, dks_wss
         host_len--;
     }
 
-    if (authority[0] == '.' || authority[0] == '-' ||
-        authority[host_len - 1] == '.' || authority[host_len - 1] == '-') {
+    if (authority[0] == '.' || authority[0] == '-' || authority[host_len - 1] == '.' ||
+        authority[host_len - 1] == '-') {
         return false;
     }
 
@@ -68,14 +65,10 @@ bool dks_url_parse_wss(const char *url, dks_wss_url_t *out)
     }
     const char *authority = url + 6;
     const char *path = strchr(authority, '/');
-    return path && strcmp(path, BRIDGE_DEFAULT_PATH) == 0 &&
-           parse_authority(authority, path, out);
+    return path && strcmp(path, BRIDGE_DEFAULT_PATH) == 0 && parse_authority(authority, path, out);
 }
 
-bool dks_url_is_valid_wss(const char *url)
-{
-    return dks_url_parse_wss(url, NULL);
-}
+bool dks_url_is_valid_wss(const char *url) { return dks_url_parse_wss(url, NULL); }
 
 bool dks_url_signed_host(const char *url, char *out, size_t out_size)
 {

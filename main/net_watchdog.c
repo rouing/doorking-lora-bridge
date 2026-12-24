@@ -82,11 +82,8 @@ void net_watchdog_init(bool enabled, uint32_t timeout_s)
     s_initialized = true;
     portEXIT_CRITICAL(&s_wdt_spinlock);
 
-    ESP_LOGI(TAG, "Initialized (enabled=%s, timeout=%" PRIu32 "s, rtc_reboots=%u/%u%s)",
-             enabled ? "yes" : "no",
-             clamped,
-             (unsigned)reboots,
-             (unsigned)NET_WDT_MAX_REBOOTS,
+    ESP_LOGI(TAG, "Initialized (enabled=%s, timeout=%" PRIu32 "s, rtc_reboots=%u/%u%s)", enabled ? "yes" : "no",
+             clamped, (unsigned)reboots, (unsigned)NET_WDT_MAX_REBOOTS,
              (reboots >= NET_WDT_MAX_REBOOTS) ? ", CAPPED" : "");
 }
 
@@ -104,8 +101,7 @@ void net_watchdog_configure(bool enabled, uint32_t timeout_s)
     }
     portEXIT_CRITICAL(&s_wdt_spinlock);
 
-    ESP_LOGI(TAG, "Reconfigured (enabled=%s, timeout=%" PRIu32 "s)",
-             enabled ? "yes" : "no", clamped);
+    ESP_LOGI(TAG, "Reconfigured (enabled=%s, timeout=%" PRIu32 "s)", enabled ? "yes" : "no", clamped);
 }
 
 void net_watchdog_note_healthy(void)
@@ -122,8 +118,8 @@ void net_watchdog_note_healthy(void)
     portEXIT_CRITICAL(&s_wdt_spinlock);
 
     if (prev_reboots > 0U) {
-        ESP_LOGI(TAG, "Connectivity healthy; cleared RTC watchdog reboot counter (was %u/%u)",
-                 (unsigned)prev_reboots, (unsigned)NET_WDT_MAX_REBOOTS);
+        ESP_LOGI(TAG, "Connectivity healthy; cleared RTC watchdog reboot counter (was %u/%u)", (unsigned)prev_reboots,
+                 (unsigned)NET_WDT_MAX_REBOOTS);
     }
 }
 
@@ -140,8 +136,7 @@ void net_watchdog_reset_counter(void)
     s_capped_logged = false;
     portEXIT_CRITICAL(&s_wdt_spinlock);
 
-    ESP_LOGI(TAG, "Watchdog counter reset (was %u/%u)",
-             (unsigned)prev_reboots, (unsigned)NET_WDT_MAX_REBOOTS);
+    ESP_LOGI(TAG, "Watchdog counter reset (was %u/%u)", (unsigned)prev_reboots, (unsigned)NET_WDT_MAX_REBOOTS);
 }
 
 void net_watchdog_tick(bool link_up, bool has_ip, bool ws_connected, bool server_configured)
@@ -205,7 +200,9 @@ void net_watchdog_tick(bool link_up, bool has_ip, bool ws_connected, bool server
     portEXIT_CRITICAL(&s_wdt_spinlock);
 
     if (log_capped) {
-        ESP_LOGW(TAG, "Network unhealthy for %" PRIu32 "s, but watchdog is CAPPED (%u/%u consecutive reboots); suppressing reboot",
+        ESP_LOGW(TAG,
+                 "Network unhealthy for %" PRIu32
+                 "s, but watchdog is CAPPED (%u/%u consecutive reboots); suppressing reboot",
                  unhealthy_s, (unsigned)reboots, (unsigned)NET_WDT_MAX_REBOOTS);
         return;
     }
@@ -240,18 +237,12 @@ void net_watchdog_tick(bool link_up, bool has_ip, bool ws_connected, bool server
     ESP_LOGW(TAG,
              "Network watchdog triggering reboot %u/%u after %" PRIu32 "s unhealthy "
              "(link_up=%d, has_ip=%d, ws_connected=%d, server_configured=%d)",
-             (unsigned)new_reboots,
-             (unsigned)NET_WDT_MAX_REBOOTS,
-             unhealthy_s,
-             link_up ? 1 : 0,
-             has_ip ? 1 : 0,
-             ws_connected ? 1 : 0,
-             server_configured ? 1 : 0);
+             (unsigned)new_reboots, (unsigned)NET_WDT_MAX_REBOOTS, unhealthy_s, link_up ? 1 : 0, has_ip ? 1 : 0,
+             ws_connected ? 1 : 0, server_configured ? 1 : 0);
 
     esp_err_t err = dks_restart_gate_commit_ms(DKS_RESTART_REASON_AUTO_RECOVERY, 2000U);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "dks_restart_gate_commit_ms failed (%s); rolling back reboot count",
-                 esp_err_to_name(err));
+        ESP_LOGE(TAG, "dks_restart_gate_commit_ms failed (%s); rolling back reboot count", esp_err_to_name(err));
         portENTER_CRITICAL(&s_wdt_spinlock);
         if (s_rtc_wdt.reboots > 0U) {
             s_rtc_wdt.reboots--;

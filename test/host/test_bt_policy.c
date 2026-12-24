@@ -15,8 +15,7 @@ static void test_bt_unlinked_always_on(void)
     TEST_ASSERT_EQUAL_STRING("unlinked", a.ble_reason);
 
     dks_bt_action_t m_act;
-    TEST_ASSERT_EQUAL_INT(DKS_BT_MANUAL_IGNORED_UNLINKED,
-                          dks_bt_policy_manual_start(&p, 20U, &m_act));
+    TEST_ASSERT_EQUAL_INT(DKS_BT_MANUAL_IGNORED_UNLINKED, dks_bt_policy_manual_start(&p, 20U, &m_act));
     TEST_ASSERT_TRUE(m_act.adv_enabled);
 }
 
@@ -31,8 +30,7 @@ static void test_bt_linked_connected_off_and_offline_600s(void)
     dks_bt_action_t a = dks_bt_policy_set_ws_connected(&p, true, false, 10U);
     TEST_ASSERT_FALSE(a.adv_enabled);
     dks_bt_action_t m_act;
-    TEST_ASSERT_EQUAL_INT(DKS_BT_MANUAL_IGNORED_CONNECTED,
-                          dks_bt_policy_manual_start(&p, 20U, &m_act));
+    TEST_ASSERT_EQUAL_INT(DKS_BT_MANUAL_IGNORED_CONNECTED, dks_bt_policy_manual_start(&p, 20U, &m_act));
 
     /* Disconnect at t = 100 -> 599 s offline still off, 600 s starts advertising */
     a = dks_bt_policy_set_ws_connected(&p, false, false, 100U);
@@ -55,8 +53,7 @@ static void test_bt_manual_start_and_welcome_30s_grace(void)
 
     /* Offline manual start (console `ble start` or external button) */
     dks_bt_action_t a;
-    TEST_ASSERT_EQUAL_INT(DKS_BT_MANUAL_STARTED,
-                          dks_bt_policy_manual_start(&p, 50U, &a));
+    TEST_ASSERT_EQUAL_INT(DKS_BT_MANUAL_STARTED, dks_bt_policy_manual_start(&p, 50U, &a));
     TEST_ASSERT_TRUE(a.adv_enabled);
     TEST_ASSERT_TRUE(a.should_start_adv);
     TEST_ASSERT_EQUAL_STRING("manual", a.ble_reason);

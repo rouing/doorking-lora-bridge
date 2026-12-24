@@ -43,10 +43,7 @@ const char *dks_restart_refusal_code(dks_restart_action_t action)
     }
 }
 
-void dks_rollback_deadline_init(
-    dks_rollback_deadline_t *d,
-    bool pending_verify,
-    uint64_t now_ms)
+void dks_rollback_deadline_init(dks_rollback_deadline_t *d, bool pending_verify, uint64_t now_ms)
 {
     if (!d) {
         return;
@@ -76,11 +73,8 @@ bool dks_rollback_deadline_expired(const dks_rollback_deadline_t *d, uint64_t no
     return (now_ms - d->armed_at_ms) >= DKS_OTA_ROLLBACK_DEADLINE_MS;
 }
 
-dks_restart_action_t dks_rollback_deadline_decide(
-    const dks_rollback_deadline_t *d,
-    uint64_t now_ms,
-    dks_port_state_t port_state,
-    bool *out_should_rollback)
+dks_restart_action_t dks_rollback_deadline_decide(const dks_rollback_deadline_t *d, uint64_t now_ms,
+                                                  dks_port_state_t port_state, bool *out_should_rollback)
 {
     if (out_should_rollback) {
         *out_should_rollback = false;

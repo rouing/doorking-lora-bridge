@@ -26,13 +26,8 @@ void dks_log_ring_append(dks_log_ring_t *r, const uint8_t *data, size_t data_len
  * Sets *out_next to the next byte sequence number and *out_lost to true when
  * `since != 0` and older bytes were overwritten.
  */
-size_t dks_log_ring_read_since(
-    const dks_log_ring_t *r,
-    uint32_t since,
-    char *out,
-    size_t max_bytes,
-    uint32_t *out_next,
-    bool *out_lost);
+size_t dks_log_ring_read_since(const dks_log_ring_t *r, uint32_t since, char *out, size_t max_bytes, uint32_t *out_next,
+                               bool *out_lost);
 
 #ifdef __cplusplus
 }

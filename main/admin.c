@@ -48,7 +48,7 @@
 static const char *TAG = "admin";
 
 #define ADMIN_TASK_STACK_BYTES 8192
-#define ADMIN_TASK_PRIO        5
+#define ADMIN_TASK_PRIO 5
 
 static SemaphoreHandle_t s_admin_mutex = NULL;
 static TaskHandle_t s_admin_task = NULL;
@@ -106,8 +106,7 @@ static cJSON *create_ok_root(int32_t id)
     if (!root) {
         return NULL;
     }
-    if (!cJSON_AddStringToObject(root, "type", "admin_result") ||
-        !cJSON_AddNumberToObject(root, "id", (double)id) ||
+    if (!cJSON_AddStringToObject(root, "type", "admin_result") || !cJSON_AddNumberToObject(root, "id", (double)id) ||
         !cJSON_AddBoolToObject(root, "ok", 1)) {
         cJSON_Delete(root);
         return NULL;
@@ -147,8 +146,7 @@ static bool handle_status_get(int32_t id)
     esp_chip_info_t chip_info;
     esp_chip_info(&chip_info);
     char chip_rev[16];
-    snprintf(chip_rev, sizeof(chip_rev), "%u.%u",
-             (unsigned)(chip_info.revision / 100U),
+    snprintf(chip_rev, sizeof(chip_rev), "%u.%u", (unsigned)(chip_info.revision / 100U),
              (unsigned)(chip_info.revision % 100U));
 
     cJSON_AddStringToObject(root, "firmware", esp_app_get_description()->version);
@@ -192,8 +190,7 @@ static bool handle_status_get(int32_t id)
     if (stacks_obj) {
         size_t n = diag_stack_report(s_stacks_buf, sizeof(s_stacks_buf) / sizeof(s_stacks_buf[0]));
         for (size_t i = 0; i < n; i++) {
-            cJSON_AddNumberToObject(stacks_obj, s_stacks_buf[i].name,
-                                    (double)s_stacks_buf[i].high_water_mark_bytes);
+            cJSON_AddNumberToObject(stacks_obj, s_stacks_buf[i].name, (double)s_stacks_buf[i].high_water_mark_bytes);
         }
     }
 
@@ -213,8 +210,7 @@ static bool handle_status_get(int32_t id)
         }
         esp_netif_dns_info_t dns_info = {0};
         if (esp_netif_get_dns_info(netif, ESP_NETIF_DNS_MAIN, &dns_info) == ESP_OK &&
-            dns_info.ip.type == ESP_IPADDR_TYPE_V4 &&
-            dns_info.ip.u_addr.ip4.addr != 0) {
+            dns_info.ip.type == ESP_IPADDR_TYPE_V4 && dns_info.ip.u_addr.ip4.addr != 0) {
             esp_ip4addr_ntoa(&dns_info.ip.u_addr.ip4, dns_str, sizeof(dns_str));
         }
     }
@@ -223,8 +219,7 @@ static bool handle_status_get(int32_t id)
     if (net_obj) {
         cJSON_AddStringToObject(net_obj, "link", is_wifi ? "wifi" : "ethernet");
         cJSON_AddBoolToObject(net_obj, "ethLinkUp", eth.link_up ? 1 : 0);
-        cJSON_AddStringToObject(net_obj, "ipv4Mode",
-                                is_wifi ? "dhcp" : (cfg.eth_use_static ? "static" : "dhcp"));
+        cJSON_AddStringToObject(net_obj, "ipv4Mode", is_wifi ? "dhcp" : (cfg.eth_use_static ? "static" : "dhcp"));
         cJSON_AddStringToObject(net_obj, "ipv4", ip_str);
         cJSON_AddStringToObject(net_obj, "gateway", gw_str);
         cJSON_AddStringToObject(net_obj, "dns", dns_str);
@@ -265,8 +260,7 @@ static bool handle_status_get(int32_t id)
     cJSON *rad_obj = cJSON_AddObjectToObject(root, "radio");
     if (rad_obj) {
         cJSON_AddStringToObject(rad_obj, "state", radio_txn_get_state_str());
-        cJSON_AddBoolToObject(rad_obj, "profileVerified",
-                              dks_at_profile_validate(dks_at_profile_default()) ? 1 : 0);
+        cJSON_AddBoolToObject(rad_obj, "profileVerified", dks_at_profile_validate(dks_at_profile_default()) ? 1 : 0);
         if (s_last_radio_result[0] != '\0') {
             cJSON_AddStringToObject(rad_obj, "lastResult", s_last_radio_result);
         } else {
@@ -374,8 +368,7 @@ static void apply_live_changes(const bridge_config_t *cfg, const live_changes_t 
     }
     if (lc->wdt) {
         net_watchdog_configure(cfg->net_wdt_enabled,
-                               (cfg->net_wdt_timeout_s != 0U) ? cfg->net_wdt_timeout_s
-                                                              : NET_WDT_DEFAULT_TIMEOUT_S);
+                               (cfg->net_wdt_timeout_s != 0U) ? cfg->net_wdt_timeout_s : NET_WDT_DEFAULT_TIMEOUT_S);
     }
     if (lc->ntp) {
         clock_trust_reconfigure_sntp(cfg->ntp_enabled, cfg->ntp_server);
@@ -398,8 +391,8 @@ static bool str_changed(char *dst, size_t cap, const char *src)
 }
 
 /* Merge request fields into `merged`; returns false (with *bad_field set) for an unresolvable timezone. */
-static bool merge_config_set(bridge_config_t *merged, bool *needs_trial, live_changes_t *lc,
-                             bool *any_changed, const char **bad_field)
+static bool merge_config_set(bridge_config_t *merged, bool *needs_trial, live_changes_t *lc, bool *any_changed,
+                             const char **bad_field)
 {
     bool trial = false;
     bool live = false;
@@ -422,28 +415,23 @@ static bool merge_config_set(bridge_config_t *merged, bool *needs_trial, live_ch
     if (s_req.has_eth_ip && str_changed(merged->eth_ip, sizeof(merged->eth_ip), s_req.eth_ip)) {
         trial = true;
     }
-    if (s_req.has_eth_netmask &&
-        str_changed(merged->eth_netmask, sizeof(merged->eth_netmask), s_req.eth_netmask)) {
+    if (s_req.has_eth_netmask && str_changed(merged->eth_netmask, sizeof(merged->eth_netmask), s_req.eth_netmask)) {
         trial = true;
     }
-    if (s_req.has_eth_gateway &&
-        str_changed(merged->eth_gateway, sizeof(merged->eth_gateway), s_req.eth_gateway)) {
+    if (s_req.has_eth_gateway && str_changed(merged->eth_gateway, sizeof(merged->eth_gateway), s_req.eth_gateway)) {
         trial = true;
     }
-    if (s_req.has_server_host &&
-        str_changed(merged->server_host, sizeof(merged->server_host), s_req.server_host)) {
+    if (s_req.has_server_host && str_changed(merged->server_host, sizeof(merged->server_host), s_req.server_host)) {
         trial = true;
     }
 
     if (s_req.has_eth_dns && str_changed(merged->eth_dns, sizeof(merged->eth_dns), s_req.eth_dns)) {
         lc->dns = true;
     }
-    if (s_req.has_dns_primary &&
-        str_changed(merged->dns_primary, sizeof(merged->dns_primary), s_req.dns_primary)) {
+    if (s_req.has_dns_primary && str_changed(merged->dns_primary, sizeof(merged->dns_primary), s_req.dns_primary)) {
         lc->dns = true;
     }
-    if (s_req.has_dns_backup &&
-        str_changed(merged->dns_backup, sizeof(merged->dns_backup), s_req.dns_backup)) {
+    if (s_req.has_dns_backup && str_changed(merged->dns_backup, sizeof(merged->dns_backup), s_req.dns_backup)) {
         lc->dns = true;
     }
     if (s_req.has_eth_phy_mode && merged->eth_phy_mode != s_req.eth_phy_mode) {
@@ -462,8 +450,7 @@ static bool merge_config_set(bridge_config_t *merged, bool *needs_trial, live_ch
         merged->ntp_enabled = s_req.ntp_enabled;
         lc->ntp = true;
     }
-    if (s_req.has_ntp_server &&
-        str_changed(merged->ntp_server, sizeof(merged->ntp_server), s_req.ntp_server)) {
+    if (s_req.has_ntp_server && str_changed(merged->ntp_server, sizeof(merged->ntp_server), s_req.ntp_server)) {
         lc->ntp = true;
     }
     if (s_req.has_timezone) {
@@ -480,8 +467,7 @@ static bool merge_config_set(bridge_config_t *merged, bool *needs_trial, live_ch
         merged->syslog_enabled = s_req.syslog_enabled;
         lc->syslog = true;
     }
-    if (s_req.has_syslog_host &&
-        str_changed(merged->syslog_host, sizeof(merged->syslog_host), s_req.syslog_host)) {
+    if (s_req.has_syslog_host && str_changed(merged->syslog_host, sizeof(merged->syslog_host), s_req.syslog_host)) {
         lc->syslog = true;
     }
     if (s_req.has_syslog_port && merged->syslog_port != s_req.syslog_port) {
@@ -503,8 +489,7 @@ static const char *config_invalid_field(const bridge_config_t *m)
     if (m->dns_primary[0] != '\0' && !dks_ipv4_parse(m->dns_primary, NULL)) {
         return "dnsPrimary";
     }
-    if (m->dns_backup[0] != '\0' &&
-        (m->dns_primary[0] == '\0' || !dks_ipv4_parse(m->dns_backup, NULL))) {
+    if (m->dns_backup[0] != '\0' && (m->dns_primary[0] == '\0' || !dks_ipv4_parse(m->dns_backup, NULL))) {
         return "dnsBackup";
     }
     if (m->syslog_enabled && (m->syslog_host[0] == '\0' || m->syslog_port == 0U)) {
@@ -565,8 +550,7 @@ static bool handle_config_set(int32_t id, bool *commit_restart_out)
         if (any_changed) {
             esp_err_t err = config_store_update(mut_apply_live_fields, &merged);
             if (err != ESP_OK) {
-                return build_error_resp(id, err == ESP_ERR_INVALID_STATE ? "busy" : "save_failed",
-                                        NULL, -1);
+                return build_error_resp(id, err == ESP_ERR_INVALID_STATE ? "busy" : "save_failed", NULL, -1);
             }
             apply_live_changes(&merged, &lc);
         }
@@ -645,8 +629,7 @@ static bool handle_radio_op(int32_t id, bool is_at)
         cmd_ptrs[i] = s_req.cmds[i];
     }
 
-    dks_rct_err_t rerr = radio_txn_run(
-        is_at ? cmd_ptrs : NULL, count, false /* console_mode */, &s_admin_rct_res);
+    dks_rct_err_t rerr = radio_txn_run(is_at ? cmd_ptrs : NULL, count, false /* console_mode */, &s_admin_rct_res);
 
     const char *err_code = (rerr == DKS_RCT_OK) ? "ok" : dks_rct_err_code(rerr);
     snprintf(s_last_radio_result, sizeof(s_last_radio_result), "%s", err_code);
@@ -683,9 +666,8 @@ static bool handle_radio_op(int32_t id, bool is_at)
     if (s_admin_rct_res.exit_attempted) {
         cJSON_AddBoolToObject(root, "exitConfirmed", s_admin_rct_res.exit_confirmed ? 1 : 0);
     }
-    if (is_at && (s_admin_rct_res.results_count > 0 ||
-                  s_admin_rct_res.exit_attempted ||
-                  rerr == DKS_RCT_ERR_NO_REPLY)) {
+    if (is_at &&
+        (s_admin_rct_res.results_count > 0 || s_admin_rct_res.exit_attempted || rerr == DKS_RCT_ERR_NO_REPLY)) {
         (void)append_rct_results_array(root, &s_admin_rct_res);
     }
 
@@ -699,9 +681,8 @@ static dks_e220_cfg_t s_e220_res;
 static bool handle_e220_op(int32_t id, bool is_write)
 {
     char err[24];
-    esp_err_t r = is_write
-        ? radio_txn_e220_write(&s_req.e220, s_req.e220_preserve_key, &s_e220_res, err, sizeof(err))
-        : radio_txn_e220_read(&s_e220_res, err, sizeof(err));
+    esp_err_t r = is_write ? radio_txn_e220_write(&s_req.e220, s_req.e220_preserve_key, &s_e220_res, err, sizeof(err))
+                           : radio_txn_e220_read(&s_e220_res, err, sizeof(err));
     mbedtls_platform_zeroize(&s_req.e220, sizeof(s_req.e220));
     if (r != ESP_OK) {
         mbedtls_platform_zeroize(&s_e220_res, sizeof(s_e220_res));
@@ -734,8 +715,7 @@ static bool handle_e220_op(int32_t id, bool is_write)
     cJSON_AddNumberToObject(root, "capDbm", (double)c->cap_dbm);
     cJSON_AddStringToObject(root, "fwCode", c->fw_code);
     cJSON_AddStringToObject(root, "devType", c->dev_type);
-    cJSON_AddNumberToObject(root, "freqKhz",
-                            (double)dks_e220_freq_khz(c->band_code, c->dev_type, c->channel));
+    cJSON_AddNumberToObject(root, "freqKhz", (double)dks_e220_freq_khz(c->band_code, c->dev_type, c->channel));
 
     bool ok = dks_admin_serialize_trimmed(root, s_resp_buf, sizeof(s_resp_buf));
     cJSON_Delete(root);
@@ -788,8 +768,7 @@ static bool handle_logs_get(int32_t id)
         size_t esc_len = 1U;
 
         if (c < 0x80U) {
-            if (c == '"' || c == '\\' || c == '\b' || c == '\f' ||
-                c == '\n' || c == '\r' || c == '\t') {
+            if (c == '"' || c == '\\' || c == '\b' || c == '\f' || c == '\n' || c == '\r' || c == '\t') {
                 esc_len = 2U;
             } else if (c < 0x20U) {
                 esc_len = 6U;
@@ -837,8 +816,7 @@ static bool handle_logs_get(int32_t id)
 static bool handle_local_auth_grant(int32_t id)
 {
     uint64_t now_s = (uint64_t)(esp_timer_get_time() / 1000000ULL);
-    if (!sec2_mgr_set_grant(s_req.grant_id, s_req.sec2_salt, s_req.sec2_verifier,
-                            now_s + (uint64_t)s_req.ttl_s)) {
+    if (!sec2_mgr_set_grant(s_req.grant_id, s_req.sec2_salt, s_req.sec2_verifier, now_s + (uint64_t)s_req.ttl_s)) {
         return build_error_resp(id, "invalid_sec2_params", NULL, -1);
     }
 
@@ -855,14 +833,12 @@ static bool handle_local_auth_grant(int32_t id)
 
 static bool handle_local_user_set(int32_t id)
 {
-    esp_err_t err = config_store_set_local_user(
-        s_req.username, s_req.sec2_salt, s_req.sec2_verifier, s_req.generation);
+    esp_err_t err = config_store_set_local_user(s_req.username, s_req.sec2_salt, s_req.sec2_verifier, s_req.generation);
     if (err != ESP_OK) {
         return build_error_resp(id, "save_failed", NULL, -1);
     }
 
-    (void)sec2_mgr_set_local_user(
-        s_req.username, s_req.sec2_salt, s_req.sec2_verifier, s_req.generation);
+    (void)sec2_mgr_set_local_user(s_req.username, s_req.sec2_salt, s_req.sec2_verifier, s_req.generation);
     prov_mgr_on_linked_changed(true);
 
     cJSON *root = create_ok_root(id);
@@ -889,14 +865,8 @@ static bool handle_ota_start(int32_t id)
     }
 
     const char *invalid_field = NULL;
-    dks_ota_err_t err = ota_mgr_start(
-        s_req.ota_release_id,
-        s_req.ota_version,
-        s_req.ota_board_variant,
-        s_req.ota_sha256,
-        s_req.ota_size,
-        s_req.ota_token,
-        &invalid_field);
+    dks_ota_err_t err = ota_mgr_start(s_req.ota_release_id, s_req.ota_version, s_req.ota_board_variant,
+                                      s_req.ota_sha256, s_req.ota_size, s_req.ota_token, &invalid_field);
     mbedtls_platform_zeroize(s_req.ota_token, sizeof(s_req.ota_token));
 
     if (err != DKS_OTA_OK) {
@@ -1028,8 +998,8 @@ static bool handle_loglevel_set(int32_t id)
         const char *name;
         esp_log_level_t lvl;
     } k_levels[] = {
-        { "none", ESP_LOG_NONE },   { "error", ESP_LOG_ERROR }, { "warn", ESP_LOG_WARN },
-        { "info", ESP_LOG_INFO },   { "debug", ESP_LOG_DEBUG }, { "verbose", ESP_LOG_VERBOSE },
+        {"none", ESP_LOG_NONE}, {"error", ESP_LOG_ERROR}, {"warn", ESP_LOG_WARN},
+        {"info", ESP_LOG_INFO}, {"debug", ESP_LOG_DEBUG}, {"verbose", ESP_LOG_VERBOSE},
     };
     for (size_t i = 0; i < sizeof(k_levels) / sizeof(k_levels[0]); i++) {
         if (strcmp(s_req.log_level, k_levels[i].name) == 0) {
@@ -1048,8 +1018,8 @@ static bool handle_loglevel_set(int32_t id)
     return build_error_resp(id, "invalid_field", "level", -1);
 }
 
-static bool build_coredump_resp(int32_t id, bool present, uint32_t total, uint32_t offset,
-                                const char *b64, bool done, bool erased, bool with_summary)
+static bool build_coredump_resp(int32_t id, bool present, uint32_t total, uint32_t offset, const char *b64, bool done,
+                                bool erased, bool with_summary)
 {
     cJSON *root = create_ok_root(id);
     if (!root) {
@@ -1092,10 +1062,10 @@ static bool handle_coredump_get(int32_t id)
 #if CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH
     size_t addr = 0U;
     size_t size = 0U;
-    const esp_partition_t *part = esp_partition_find_first(
-        ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_COREDUMP, NULL);
-    if (part == NULL || esp_core_dump_image_get(&addr, &size) != ESP_OK || size == 0U ||
-        addr < part->address || (addr - part->address) + size > part->size) {
+    const esp_partition_t *part =
+        esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_COREDUMP, NULL);
+    if (part == NULL || esp_core_dump_image_get(&addr, &size) != ESP_OK || size == 0U || addr < part->address ||
+        (addr - part->address) + size > part->size) {
         return build_coredump_resp(id, false, 0U, 0U, "", true, false, false);
     }
 
@@ -1115,14 +1085,13 @@ static bool handle_coredump_get(int32_t id)
             return build_error_resp(id, "read_failed", NULL, -1);
         }
         size_t olen = 0U;
-        if (mbedtls_base64_encode((unsigned char *)s_cd_b64, sizeof(s_cd_b64), &olen,
-                                  s_cd_chunk, chunk_len) != 0) {
+        if (mbedtls_base64_encode((unsigned char *)s_cd_b64, sizeof(s_cd_b64), &olen, s_cd_chunk, chunk_len) != 0) {
             return build_error_resp(id, "internal_error", NULL, -1);
         }
         s_cd_b64[olen] = '\0';
     }
-    return build_coredump_resp(id, true, (uint32_t)size, off, s_cd_b64,
-                               ((size_t)off + chunk_len >= size), false, off == 0U);
+    return build_coredump_resp(id, true, (uint32_t)size, off, s_cd_b64, ((size_t)off + chunk_len >= size), false,
+                               off == 0U);
 #else
     return build_coredump_resp(id, false, 0U, 0U, "", true, false, false);
 #endif
@@ -1151,10 +1120,8 @@ static void admin_task(void *arg)
 
         if (!dks_admin_parse_request(s_req_buf, s_req_len, &s_req, &s_parse_err)) {
             int32_t err_id = (s_req.id > 0) ? s_req.id : extract_id_best_effort(s_req_buf, s_req_len);
-            built = build_error_resp(err_id,
-                                     s_parse_err.code[0] ? s_parse_err.code : "invalid_request",
-                                     s_parse_err.field[0] ? s_parse_err.field : NULL,
-                                     s_parse_err.index);
+            built = build_error_resp(err_id, s_parse_err.code[0] ? s_parse_err.code : "invalid_request",
+                                     s_parse_err.field[0] ? s_parse_err.field : NULL, s_parse_err.index);
         } else if (!s_req_registered) {
             built = build_error_resp(s_req.id, "not_registered", NULL, -1);
         } else if (dks_admin_op_requires_no_session(s_req.op) && ws_bridge_is_session_active()) {

@@ -68,12 +68,12 @@
 #include "prov_ble.h"
 #endif
 
-#define CONSOLE_UART        UART_NUM_0
-#define CONSOLE_LINE_MAX    256U
-#define CONSOLE_NDJSON_MAX  2048U
-#define CONSOLE_RESP_BUF    1024U
-#define CONSOLE_OUT_BUF     2048U
-#define CONSOLE_PROMPT_MS   60000U
+#define CONSOLE_UART UART_NUM_0
+#define CONSOLE_LINE_MAX 256U
+#define CONSOLE_NDJSON_MAX 2048U
+#define CONSOLE_RESP_BUF 1024U
+#define CONSOLE_OUT_BUF 2048U
+#define CONSOLE_PROMPT_MS 60000U
 
 typedef struct {
     const char *name;
@@ -110,18 +110,12 @@ void console_reset_settings_hook(void);
 void console_factory_reset_hook(void);
 void print_cfg_update_err(esp_err_t err, const char *err_code, const char *err_msg);
 void print_restart_refusal(dks_restart_action_t act);
-bool stage_config_mutation(config_store_mutator_t mut,
-                           void *ctx,
-                           bool needs_restart,
-                           const char *err_code,
+bool stage_config_mutation(config_store_mutator_t mut, void *ctx, bool needs_restart, const char *err_code,
                            const char *err_msg);
 void format_utc_time(int64_t epoch_s, char *buf, size_t cap);
 void format_local_time(int64_t epoch_s, char *buf, size_t cap);
 bool has_help_flag(int argc, char **argv);
-void print_unknown_subcmd(const char *cmd,
-                          const char *subcmd,
-                          const char *const *candidates,
-                          size_t count);
+void print_unknown_subcmd(const char *cmd, const char *subcmd, const char *const *candidates, size_t count);
 int print_help_for(const char *cmd);
 void console_register_cmd(const dks_cmd_desc_t *desc);
 

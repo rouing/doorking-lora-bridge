@@ -66,10 +66,7 @@ static dks_prov_carrier_t to_core_carrier(prov_carrier_t carrier)
     }
 }
 
-static inline bool carrier_is_ble(prov_carrier_t c)
-{
-    return dks_prov_carrier_is_ble(to_core_carrier(c));
-}
+static inline bool carrier_is_ble(prov_carrier_t c) { return dks_prov_carrier_is_ble(to_core_carrier(c)); }
 
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
 static void apply_bt_action_locked(const dks_bt_action_t *act, bool was_active)
@@ -290,10 +287,7 @@ void prov_mgr_trigger_identify_s(uint32_t seconds)
     ESP_LOGI(TAG, "Identify triggered (%" PRIu32 "s)", seconds);
 }
 
-void prov_mgr_trigger_identify(void)
-{
-    prov_mgr_trigger_identify_s(BRIDGE_IDENTIFY_BLINK_MS / 1000);
-}
+void prov_mgr_trigger_identify(void) { prov_mgr_trigger_identify_s(BRIDGE_IDENTIFY_BLINK_MS / 1000); }
 
 bool prov_mgr_is_identifying(void)
 {
@@ -376,8 +370,7 @@ esp_err_t prov_mgr_build_info_json(char *out, size_t out_size, bool include_clai
     esp_chip_info_t chip_info;
     esp_chip_info(&chip_info);
     char chip_rev[16];
-    snprintf(chip_rev, sizeof(chip_rev), "%u.%u",
-             (unsigned)(chip_info.revision / 100U),
+    snprintf(chip_rev, sizeof(chip_rev), "%u.%u", (unsigned)(chip_info.revision / 100U),
              (unsigned)(chip_info.revision % 100U));
 
     const char *ble_reason = NULL;
@@ -394,10 +387,10 @@ esp_err_t prov_mgr_build_info_json(char *out, size_t out_size, bool include_clai
 #endif
 
     char claim_buf[10] = {0};
-    const char *claim_code = (dks_prov_include_claim_code(!include_claim_code, cfg.linked) &&
-                              ws_bridge_get_claim_code(claim_buf))
-                                 ? claim_buf
-                                 : NULL;
+    const char *claim_code =
+        (dks_prov_include_claim_code(!include_claim_code, cfg.linked) && ws_bridge_get_claim_code(claim_buf))
+            ? claim_buf
+            : NULL;
 
     const dks_info_params_t params = {
         .device_id = device_identity_get_id(),
@@ -528,8 +521,7 @@ static esp_err_t apply_configure_impl(bridge_config_t *next, const bridge_config
         return ESP_ERR_INVALID_ARG;
     }
     if (next->eth_use_static) {
-        if (!dks_ipv4_parse(next->eth_ip, NULL) ||
-            !dks_ipv4_parse(next->eth_netmask, NULL) ||
+        if (!dks_ipv4_parse(next->eth_ip, NULL) || !dks_ipv4_parse(next->eth_netmask, NULL) ||
             (next->eth_gateway[0] != '\0' && !dks_ipv4_parse(next->eth_gateway, NULL)) ||
             (next->eth_dns[0] != '\0' && !dks_ipv4_parse(next->eth_dns, NULL))) {
             ctx->err_code = "invalid_ipv4";
@@ -590,15 +582,12 @@ static esp_err_t apply_configure_impl(bridge_config_t *next, const bridge_config
         return ESP_ERR_INVALID_ARG;
     }
 
-    ctx->restart_required = (cur->eth_use_static != next->eth_use_static) ||
-                            (strcmp(cur->eth_ip, next->eth_ip) != 0) ||
-                            (strcmp(cur->eth_netmask, next->eth_netmask) != 0) ||
-                            (strcmp(cur->eth_gateway, next->eth_gateway) != 0) ||
-                            (strcmp(cur->eth_dns, next->eth_dns) != 0) ||
-                            (strcmp(cur->wifi_ssid, next->wifi_ssid) != 0) ||
-                            (strcmp(cur->wifi_pass, next->wifi_pass) != 0) ||
-                            (strcmp(cur->hostname, next->hostname) != 0) ||
-                            (strcmp(cur->server_host, next->server_host) != 0);
+    ctx->restart_required =
+        (cur->eth_use_static != next->eth_use_static) || (strcmp(cur->eth_ip, next->eth_ip) != 0) ||
+        (strcmp(cur->eth_netmask, next->eth_netmask) != 0) || (strcmp(cur->eth_gateway, next->eth_gateway) != 0) ||
+        (strcmp(cur->eth_dns, next->eth_dns) != 0) || (strcmp(cur->wifi_ssid, next->wifi_ssid) != 0) ||
+        (strcmp(cur->wifi_pass, next->wifi_pass) != 0) || (strcmp(cur->hostname, next->hostname) != 0) ||
+        (strcmp(cur->server_host, next->server_host) != 0);
 
     if (ctx->restart_required) {
         dks_restart_action_t action = dks_restart_gate_reserve(DKS_RESTART_COMMAND);
@@ -622,8 +611,7 @@ static esp_err_t apply_configure_mutator(bridge_config_t *next, void *raw_ctx)
     return err;
 }
 
-esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json,
-                               char *resp_buf, size_t resp_size)
+esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json, char *resp_buf, size_t resp_size)
 {
     if (!req_json || !resp_buf || resp_size < 64) {
         return ESP_ERR_INVALID_ARG;
@@ -660,14 +648,12 @@ esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json,
         if (carrier != PROV_CARRIER_LAN_SEC2 && carrier != PROV_CARRIER_BLE_SEC2) {
             return write_error_json("unknown_op", resp_buf, resp_size);
         }
-        sec2_mgr_request_logout(carrier == PROV_CARRIER_BLE_SEC2 ? DKS_SEC2_TRANSPORT_BLE
-                                                                 : DKS_SEC2_TRANSPORT_LAN);
+        sec2_mgr_request_logout(carrier == PROV_CARRIER_BLE_SEC2 ? DKS_SEC2_TRANSPORT_BLE : DKS_SEC2_TRANSPORT_LAN);
         int n = snprintf(resp_buf, resp_size, "{\"ok\":true,\"op\":\"logout\"}");
         return (n > 0 && (size_t)n < resp_size) ? ESP_OK : ESP_ERR_NO_MEM;
     }
 
-    if (config_store_is_linked() &&
-        (carrier == PROV_CARRIER_LAN || carrier == PROV_CARRIER_BLE)) {
+    if (config_store_is_linked() && (carrier == PROV_CARRIER_LAN || carrier == PROV_CARRIER_BLE)) {
         cJSON_Delete(root);
         return write_error_json("auth_required", resp_buf, resp_size);
     }
@@ -692,8 +678,7 @@ esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json,
             cJSON_Delete(root);
             return write_field_error_json("invalid_field", "boardVariant", resp_buf, resp_size);
         }
-        if (!cJSON_IsNumber(sz) || sz->valuedouble < 1.0 ||
-            sz->valuedouble > 16777216.0 || !cJSON_IsString(sh)) {
+        if (!cJSON_IsNumber(sz) || sz->valuedouble < 1.0 || sz->valuedouble > 16777216.0 || !cJSON_IsString(sh)) {
             cJSON_Delete(root);
             return write_error_json("invalid_field", resp_buf, resp_size);
         }
@@ -701,9 +686,8 @@ esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json,
         char err[24];
         ota_local_transport_t transport =
             (ota_local_transport_t)dks_ota_local_transport_for_carrier(carrier_is_ble(carrier));
-        esp_err_t oerr = ota_mgr_local_begin(transport, bv->valuestring, (size_t)sz->valuedouble,
-                                             sh->valuestring, token, sizeof(token),
-                                             err, sizeof(err));
+        esp_err_t oerr = ota_mgr_local_begin(transport, bv->valuestring, (size_t)sz->valuedouble, sh->valuestring,
+                                             token, sizeof(token), err, sizeof(err));
         cJSON_Delete(root);
         if (oerr != ESP_OK) {
             if (strcmp(err, "invalid_field") == 0) {
@@ -711,8 +695,7 @@ esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json,
             }
             return write_error_json(err[0] ? err : "ota_failed", resp_buf, resp_size);
         }
-        int n = snprintf(resp_buf, resp_size,
-                         "{\"ok\":true,\"uploadToken\":\"%s\",\"maxChunk\":496}", token);
+        int n = snprintf(resp_buf, resp_size, "{\"ok\":true,\"uploadToken\":\"%s\",\"maxChunk\":496}", token);
         mbedtls_platform_zeroize(token, sizeof(token));
         return (n > 0 && (size_t)n < resp_size) ? ESP_OK : ESP_ERR_NO_MEM;
     }
@@ -782,8 +765,7 @@ esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json,
             }
         }
 
-        int n = snprintf(resp_buf, resp_size,
-                         "{\"ok\":true,\"op\":\"configure\",\"configured\":true,\"restart\":%s}",
+        int n = snprintf(resp_buf, resp_size, "{\"ok\":true,\"op\":\"configure\",\"configured\":true,\"restart\":%s}",
                          ctx.restart_required ? "true" : "false");
         return (n > 0 && (size_t)n < resp_size) ? ESP_OK : ESP_ERR_NO_MEM;
     }

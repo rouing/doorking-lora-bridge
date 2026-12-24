@@ -163,11 +163,7 @@ void radio_txn_clear_rtc(void)
     portEXIT_CRITICAL(&s_radio_lock);
 }
 
-dks_rct_err_t radio_txn_run(
-    const char *const *cmds,
-    size_t count,
-    bool console_mode,
-    dks_at_txn_result_t *out)
+dks_rct_err_t radio_txn_run(const char *const *cmds, size_t count, bool console_mode, dks_at_txn_result_t *out)
 {
     if (out == NULL) {
         return DKS_RCT_ERR_INVALID_ARG;
@@ -275,8 +271,8 @@ static size_t e220_collect(rct_io_ctx_t *ctx, uint8_t *buf, size_t want, uint32_
 }
 
 /* Sends an ASCII query and stores the printable, trimmed reply in dst (best effort). */
-static void e220_query_text(rct_io_ctx_t *ctx, const char *cmd, size_t expect, uint32_t timeout_ms,
-                            char *dst, size_t dst_cap)
+static void e220_query_text(rct_io_ctx_t *ctx, const char *cmd, size_t expect, uint32_t timeout_ms, char *dst,
+                            size_t dst_cap)
 {
     uint8_t buf[DKS_E220_STR_MAX];
     dst[0] = '\0';
@@ -302,7 +298,7 @@ static void e220_query_text(rct_io_ctx_t *ctx, const char *cmd, size_t expect, u
 
 static esp_err_t e220_do_read(rct_io_ctx_t *ctx, dks_e220_cfg_t *cfg, bool ident, const char **err)
 {
-    static const uint8_t req[DKS_E220_READ_REQ_LEN] = { 0xC1, 0x00, 0x0B };
+    static const uint8_t req[DKS_E220_READ_REQ_LEN] = {0xC1, 0x00, 0x0B};
     uint8_t rep[DKS_E220_READ_REPLY_LEN];
 
     usb_serial_host_rct_flush(ctx->token);
@@ -350,8 +346,7 @@ static esp_err_t e220_run(e220_body_fn body, void *arg, char *err_out, size_t er
     if (!rct_acquire(&ctx, &session_holds)) {
         usb_host_status_t st;
         usb_serial_host_get_status(&st);
-        e220_set_err(err_out, err_cap,
-                     session_holds ? "session_open" : (!st.connected ? "usb_disconnected" : "busy"));
+        e220_set_err(err_out, err_cap, session_holds ? "session_open" : (!st.connected ? "usb_disconnected" : "busy"));
         return ESP_ERR_INVALID_STATE;
     }
 
@@ -454,15 +449,15 @@ static esp_err_t e220_write_body(rct_io_ctx_t *ctx, void *varg, const char **err
     return r;
 }
 
-esp_err_t radio_txn_e220_write(const dks_e220_cfg_t *in, bool preserve_key, dks_e220_cfg_t *out,
-                               char *err_out, size_t err_cap)
+esp_err_t radio_txn_e220_write(const dks_e220_cfg_t *in, bool preserve_key, dks_e220_cfg_t *out, char *err_out,
+                               size_t err_cap)
 {
     if (in == NULL || out == NULL) {
         e220_set_err(err_out, err_cap, "internal_error");
         return ESP_ERR_INVALID_ARG;
     }
     memset(out, 0, sizeof(*out));
-    e220_write_arg_t arg = { .in = in, .preserve_key = preserve_key, .out = out };
+    e220_write_arg_t arg = {.in = in, .preserve_key = preserve_key, .out = out};
     return e220_run(e220_write_body, &arg, err_out, err_cap);
 }
 

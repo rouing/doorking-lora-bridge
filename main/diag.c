@@ -59,8 +59,7 @@ void diag_init(void)
         memcpy(s_crash.app_elf_sha256, summary->app_elf_sha256, sha_len);
         s_crash.app_elf_sha256[sizeof(s_crash.app_elf_sha256) - 1] = '\0';
 
-        ESP_LOGW(TAG,
-                 "Previous crash core dump found: task=%s pc=0x%08" PRIx32 " mcause=0x%08" PRIx32 " sha=%s",
+        ESP_LOGW(TAG, "Previous crash core dump found: task=%s pc=0x%08" PRIx32 " mcause=0x%08" PRIx32 " sha=%s",
                  s_crash.exc_task, s_crash.exc_pc, s_crash.ex_cause, s_crash.app_elf_sha256);
 
         if (s_diag_mutex) {

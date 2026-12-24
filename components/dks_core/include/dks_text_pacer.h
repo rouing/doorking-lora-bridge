@@ -8,10 +8,10 @@
 extern "C" {
 #endif
 
-#define DKS_TEXT_PACER_BURST       16U
-#define DKS_TEXT_PACER_RATE_PER_S  8U
-#define DKS_TEXT_PACER_REFILL_US   125000LL
-#define DKS_TEXT_PACER_MAX_MSG     4096U
+#define DKS_TEXT_PACER_BURST 16U
+#define DKS_TEXT_PACER_RATE_PER_S 8U
+#define DKS_TEXT_PACER_REFILL_US 125000LL
+#define DKS_TEXT_PACER_MAX_MSG 4096U
 
 typedef enum {
     DKS_TEXT_PRIO_1_AUTH_HELLO_ACK = 0, /* auth, hello, session_ack */
@@ -56,10 +56,7 @@ void dks_text_pacer_init(dks_text_pacer_t *p, int64_t now_us);
 void dks_text_pacer_reset(dks_text_pacer_t *p, int64_t now_us);
 
 /* Enqueue a text message at the given priority. Tier 2 coalesces to newest. */
-bool dks_text_pacer_enqueue(dks_text_pacer_t *p,
-                            dks_text_prio_t prio,
-                            const char *msg,
-                            size_t len);
+bool dks_text_pacer_enqueue(dks_text_pacer_t *p, dks_text_prio_t prio, const char *msg, size_t len);
 
 /* Drop any pending Tier 2 credit frame (e.g. on session open/close/abort). */
 void dks_text_pacer_drop_credit(dks_text_pacer_t *p);
@@ -71,19 +68,10 @@ void dks_text_pacer_drop_credit(dks_text_pacer_t *p);
  * If eligible queued messages remain without tokens, *out_next_token_us is set to the
  * next token time; otherwise *out_next_token_us is INT64_MAX.
  */
-bool dks_text_pacer_dequeue_gated(dks_text_pacer_t *p,
-                                  int64_t now_us,
-                                  bool allow_app_msgs,
-                                  char *out_buf,
-                                  size_t out_cap,
-                                  size_t *out_len,
-                                  int64_t *out_next_token_us);
+bool dks_text_pacer_dequeue_gated(dks_text_pacer_t *p, int64_t now_us, bool allow_app_msgs, char *out_buf,
+                                  size_t out_cap, size_t *out_len, int64_t *out_next_token_us);
 
-bool dks_text_pacer_dequeue(dks_text_pacer_t *p,
-                            int64_t now_us,
-                            char *out_buf,
-                            size_t out_cap,
-                            size_t *out_len,
+bool dks_text_pacer_dequeue(dks_text_pacer_t *p, int64_t now_us, char *out_buf, size_t out_cap, size_t *out_len,
                             int64_t *out_next_token_us);
 
 size_t dks_text_pacer_pending_count(const dks_text_pacer_t *p);

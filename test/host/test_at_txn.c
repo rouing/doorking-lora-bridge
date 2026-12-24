@@ -81,15 +81,9 @@ static int mock_read_bytes(void *ctx, uint8_t *buf, size_t max_len, uint32_t tim
     return (int)to_copy;
 }
 
-static uint64_t mock_now_ms(void *ctx)
-{
-    return ((mock_io_ctx_t *)ctx)->now;
-}
+static uint64_t mock_now_ms(void *ctx) { return ((mock_io_ctx_t *)ctx)->now; }
 
-static bool mock_is_disconnected(void *ctx)
-{
-    return ((mock_io_ctx_t *)ctx)->disconnected;
-}
+static bool mock_is_disconnected(void *ctx) { return ((mock_io_ctx_t *)ctx)->disconnected; }
 
 static bool mock_acquire_rct(void *ctx, bool *session_holds_out)
 {
@@ -103,10 +97,7 @@ static bool mock_acquire_rct(void *ctx, bool *session_holds_out)
     return m->acquire_ok;
 }
 
-static void mock_release_rct(void *ctx)
-{
-    ((mock_io_ctx_t *)ctx)->released = true;
-}
+static void mock_release_rct(void *ctx) { ((mock_io_ctx_t *)ctx)->released = true; }
 
 static dks_at_profile_t make_profile(void)
 {
@@ -116,7 +107,7 @@ static dks_at_profile_t make_profile(void)
         .ok_reply = "OK\r\n",
         .err_reply = "ERR\r\n",
         .exit_reply = "EXIT\r\n",
-        .query_names = { "SF", "BAUD" },
+        .query_names = {"SF", "BAUD"},
         .query_count = 2,
         .verified = true,
         .bench_id = "bench-1",
@@ -162,7 +153,7 @@ static void test_txn_precheck_failures(void)
     dks_at_profile_t p = make_profile();
     dks_at_txn_precheck_t pre = make_quiet_pre(m.now);
     dks_at_txn_result_t res;
-    const char *cmds[] = { "AT+PWR=22" };
+    const char *cmds[] = {"AT+PWR=22"};
 
     /* Unverified profile */
     TEST_ASSERT_EQUAL(DKS_RCT_ERR_PROFILE_UNVERIFIED,
@@ -170,16 +161,14 @@ static void test_txn_precheck_failures(void)
     TEST_ASSERT_EQUAL_UINT(0, m.tx_len);
 
     /* Bad command */
-    const char *bad_cmds[] = { "AT+PWR=22", "AT+EXIT" };
-    TEST_ASSERT_EQUAL(DKS_RCT_ERR_COMMAND_REJECTED,
-                      dks_at_txn_run(&io, &p, &pre, bad_cmds, 2, &res));
+    const char *bad_cmds[] = {"AT+PWR=22", "AT+EXIT"};
+    TEST_ASSERT_EQUAL(DKS_RCT_ERR_COMMAND_REJECTED, dks_at_txn_run(&io, &p, &pre, bad_cmds, 2, &res));
     TEST_ASSERT_EQUAL_UINT(1, res.bad_index);
     TEST_ASSERT_EQUAL_UINT(0, m.tx_len);
 
     /* Update mode marked */
     pre.update_mode_marked = true;
-    TEST_ASSERT_EQUAL(DKS_RCT_ERR_UPDATE_MODE,
-                      dks_at_txn_run(&io, &p, &pre, cmds, 1, &res));
+    TEST_ASSERT_EQUAL(DKS_RCT_ERR_UPDATE_MODE, dks_at_txn_run(&io, &p, &pre, cmds, 1, &res));
     TEST_ASSERT_EQUAL_UINT(0, m.tx_len);
     pre.update_mode_marked = false;
 
@@ -217,7 +206,7 @@ static void test_txn_stream_mode_no_reply(void)
     dks_at_profile_t p = make_profile();
     dks_at_txn_precheck_t pre = make_quiet_pre(m.now);
     dks_at_txn_result_t res;
-    const char *cmds[] = { "AT+PWR=22" };
+    const char *cmds[] = {"AT+PWR=22"};
 
     TEST_ASSERT_EQUAL(DKS_RCT_ERR_NO_ENTRY_REPLY, dks_at_txn_run(&io, &p, &pre, cmds, 1, &res));
     TEST_ASSERT_EQUAL_UINT(5, m.tx_len);
@@ -233,11 +222,11 @@ static void test_txn_confirmed_split_entry_and_exit(void)
     m.now = 100000ULL;
 
     /* Split entry reply "AT" + "\r\n", then 300ms silence (implicit via cmd delay), cmd reply, exit reply */
-    m.events[0] = (rx_event_t){ .data = (const uint8_t *)"AT", .len = 2, .delay_ms = 20 };
-    m.events[1] = (rx_event_t){ .data = (const uint8_t *)"\r\n", .len = 2, .delay_ms = 20 };
+    m.events[0] = (rx_event_t){.data = (const uint8_t *)"AT", .len = 2, .delay_ms = 20};
+    m.events[1] = (rx_event_t){.data = (const uint8_t *)"\r\n", .len = 2, .delay_ms = 20};
     /* 300ms silence passes because next event has delay_ms = 350 > 300 */
-    m.events[2] = (rx_event_t){ .data = (const uint8_t *)"OK\r\n", .len = 4, .delay_ms = 350 };
-    m.events[3] = (rx_event_t){ .data = (const uint8_t *)"EXIT\r\n", .len = 6, .delay_ms = 10 };
+    m.events[2] = (rx_event_t){.data = (const uint8_t *)"OK\r\n", .len = 4, .delay_ms = 350};
+    m.events[3] = (rx_event_t){.data = (const uint8_t *)"EXIT\r\n", .len = 6, .delay_ms = 10};
 
     m.event_count = 4;
 
@@ -245,7 +234,7 @@ static void test_txn_confirmed_split_entry_and_exit(void)
     dks_at_profile_t p = make_profile();
     dks_at_txn_precheck_t pre = make_quiet_pre(m.now);
     dks_at_txn_result_t res;
-    const char *cmds[] = { "at+pwr=22" };
+    const char *cmds[] = {"at+pwr=22"};
 
     TEST_ASSERT_EQUAL(DKS_RCT_OK, dks_at_txn_run(&io, &p, &pre, cmds, 1, &res));
     TEST_ASSERT_EQUAL(DKS_RADIO_OK, res.radio_state);
@@ -268,15 +257,15 @@ static void test_txn_board_bytes_during_silence_rejected(void)
     memset(&m, 0, sizeof(m));
     m.now = 100000ULL;
 
-    m.events[0] = (rx_event_t){ .data = (const uint8_t *)"AT\r\n", .len = 4, .delay_ms = 10 };
-    m.events[1] = (rx_event_t){ .data = (const uint8_t *)"X", .len = 1, .delay_ms = 100 };
+    m.events[0] = (rx_event_t){.data = (const uint8_t *)"AT\r\n", .len = 4, .delay_ms = 10};
+    m.events[1] = (rx_event_t){.data = (const uint8_t *)"X", .len = 1, .delay_ms = 100};
     m.event_count = 2;
 
     dks_at_txn_io_t io = make_io(&m);
     dks_at_profile_t p = make_profile();
     dks_at_txn_precheck_t pre = make_quiet_pre(m.now);
     dks_at_txn_result_t res;
-    const char *cmds[] = { "AT+PWR=22" };
+    const char *cmds[] = {"AT+PWR=22"};
 
     TEST_ASSERT_EQUAL(DKS_RCT_ERR_NO_ENTRY_REPLY, dks_at_txn_run(&io, &p, &pre, cmds, 1, &res));
     TEST_ASSERT_EQUAL_UINT(5, m.tx_len);
@@ -290,15 +279,15 @@ static void test_txn_update_mode_detected(void)
     memset(&m, 0, sizeof(m));
     m.now = 100000ULL;
 
-    static const uint8_t um[4] = { 0x3F, 0x3E, 0x01, 0x0A };
-    m.events[0] = (rx_event_t){ .data = um, .len = 4, .delay_ms = 10 };
+    static const uint8_t um[4] = {0x3F, 0x3E, 0x01, 0x0A};
+    m.events[0] = (rx_event_t){.data = um, .len = 4, .delay_ms = 10};
     m.event_count = 1;
 
     dks_at_txn_io_t io = make_io(&m);
     dks_at_profile_t p = make_profile();
     dks_at_txn_precheck_t pre = make_quiet_pre(m.now);
     dks_at_txn_result_t res;
-    const char *cmds[] = { "AT+PWR=22" };
+    const char *cmds[] = {"AT+PWR=22"};
 
     TEST_ASSERT_EQUAL(DKS_RCT_ERR_UPDATE_MODE, dks_at_txn_run(&io, &p, &pre, cmds, 1, &res));
     TEST_ASSERT_TRUE(res.update_mode_marked);
@@ -313,14 +302,14 @@ static void test_txn_cmd_silence_skips_exit_vs_bad_reply_sends_exit(void)
     mock_io_ctx_t m;
     memset(&m, 0, sizeof(m));
     m.now = 100000ULL;
-    m.events[0] = (rx_event_t){ .data = (const uint8_t *)"AT\r\n", .len = 4, .delay_ms = 10 };
+    m.events[0] = (rx_event_t){.data = (const uint8_t *)"AT\r\n", .len = 4, .delay_ms = 10};
     m.event_count = 1;
 
     dks_at_txn_io_t io = make_io(&m);
     dks_at_profile_t p = make_profile();
     dks_at_txn_precheck_t pre = make_quiet_pre(m.now);
     dks_at_txn_result_t res;
-    const char *cmds[] = { "AT+PWR=22" };
+    const char *cmds[] = {"AT+PWR=22"};
 
     TEST_ASSERT_EQUAL(DKS_RCT_ERR_NO_REPLY, dks_at_txn_run(&io, &p, &pre, cmds, 1, &res));
     TEST_ASSERT_FALSE(res.exit_attempted);
@@ -333,9 +322,9 @@ static void test_txn_cmd_silence_skips_exit_vs_bad_reply_sends_exit(void)
     /* Unrecognized bytes after command -> sends AT+EXIT once */
     memset(&m, 0, sizeof(m));
     m.now = 100000ULL;
-    m.events[0] = (rx_event_t){ .data = (const uint8_t *)"AT\r\n", .len = 4, .delay_ms = 10 };
-    m.events[1] = (rx_event_t){ .data = (const uint8_t *)"GARBAGE", .len = 7, .delay_ms = 350 };
-    m.events[2] = (rx_event_t){ .data = (const uint8_t *)"EXIT\r\n", .len = 6, .delay_ms = 1100 };
+    m.events[0] = (rx_event_t){.data = (const uint8_t *)"AT\r\n", .len = 4, .delay_ms = 10};
+    m.events[1] = (rx_event_t){.data = (const uint8_t *)"GARBAGE", .len = 7, .delay_ms = 350};
+    m.events[2] = (rx_event_t){.data = (const uint8_t *)"EXIT\r\n", .len = 6, .delay_ms = 1100};
     m.event_count = 3;
 
     io = make_io(&m);
@@ -352,15 +341,15 @@ static void test_txn_unplug_aborts_and_resets_ok(void)
     mock_io_ctx_t m;
     memset(&m, 0, sizeof(m));
     m.now = 100000ULL;
-    m.events[0] = (rx_event_t){ .data = (const uint8_t *)"AT\r\n", .len = 4, .delay_ms = 10 };
-    m.events[1] = (rx_event_t){ .disconnect_here = true, .delay_ms = 350 };
+    m.events[0] = (rx_event_t){.data = (const uint8_t *)"AT\r\n", .len = 4, .delay_ms = 10};
+    m.events[1] = (rx_event_t){.disconnect_here = true, .delay_ms = 350};
     m.event_count = 2;
 
     dks_at_txn_io_t io = make_io(&m);
     dks_at_profile_t p = make_profile();
     dks_at_txn_precheck_t pre = make_quiet_pre(m.now);
     dks_at_txn_result_t res;
-    const char *cmds[] = { "AT+PWR=22" };
+    const char *cmds[] = {"AT+PWR=22"};
 
     TEST_ASSERT_EQUAL(DKS_RCT_ERR_USB_DISCONNECTED, dks_at_txn_run(&io, &p, &pre, cmds, 1, &res));
     TEST_ASSERT_EQUAL(DKS_RADIO_OK, res.radio_state);
@@ -374,16 +363,16 @@ static void test_txn_ver_completes_on_200ms_silence(void)
     m.now = 100000ULL;
 
     /* Entry "AT\r\n", 300ms silence -> AT+VER reply without OK\r\n, then 200ms silence -> AT+EXIT */
-    m.events[0] = (rx_event_t){ .data = (const uint8_t *)"AT\r\n", .len = 4, .delay_ms = 10 };
-    m.events[1] = (rx_event_t){ .data = (const uint8_t *)"V1.0.2\r\n", .len = 8, .delay_ms = 350 };
-    m.events[2] = (rx_event_t){ .data = (const uint8_t *)"EXIT\r\n", .len = 6, .delay_ms = 250 };
+    m.events[0] = (rx_event_t){.data = (const uint8_t *)"AT\r\n", .len = 4, .delay_ms = 10};
+    m.events[1] = (rx_event_t){.data = (const uint8_t *)"V1.0.2\r\n", .len = 8, .delay_ms = 350};
+    m.events[2] = (rx_event_t){.data = (const uint8_t *)"EXIT\r\n", .len = 6, .delay_ms = 250};
     m.event_count = 3;
 
     dks_at_txn_io_t io = make_io(&m);
     dks_at_profile_t p = make_profile();
     dks_at_txn_precheck_t pre = make_quiet_pre(m.now);
     dks_at_txn_result_t res;
-    const char *cmds[] = { "AT+VER" };
+    const char *cmds[] = {"AT+VER"};
 
     TEST_ASSERT_EQUAL(DKS_RCT_OK, dks_at_txn_run(&io, &p, &pre, cmds, 1, &res));
     TEST_ASSERT_EQUAL(DKS_RADIO_OK, res.radio_state);

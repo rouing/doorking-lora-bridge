@@ -72,14 +72,14 @@ static void test_clock_seven_day_step_cap_and_24h_spacing(void)
     }
 
     /* Just before 24 h of uptime: still blocked */
-    dks_clock_action_t early = dks_clock_after_welcome(
-        &st, now_s, DKS_CLOCK_MIN_INTERVAL_S - 1LL, server_s, leaf_not_after);
+    dks_clock_action_t early =
+        dks_clock_after_welcome(&st, now_s, DKS_CLOCK_MIN_INTERVAL_S - 1LL, server_s, leaf_not_after);
     TEST_ASSERT_FALSE(early.set_clock);
     TEST_ASSERT_FALSE(early.write_floor);
 
     /* At 24 h of uptime: next 7-day step and floor write allowed */
-    dks_clock_action_t next = dks_clock_after_welcome(
-        &st, now_s, 100LL + DKS_CLOCK_MIN_INTERVAL_S, server_s, leaf_not_after);
+    dks_clock_action_t next =
+        dks_clock_after_welcome(&st, now_s, 100LL + DKS_CLOCK_MIN_INTERVAL_S, server_s, leaf_not_after);
     TEST_ASSERT_TRUE(next.set_clock);
     TEST_ASSERT_EQUAL_INT64(now_s + DKS_CLOCK_MAX_STEP_S, next.new_clock_s);
     TEST_ASSERT_TRUE(next.write_floor);
@@ -192,8 +192,8 @@ static void test_restart_loop_does_not_ratchet_floor(void)
 
     /* After 24 h of real uptime on the current boot: floor may advance */
     now_s = build_epoch + DKS_CLOCK_MAX_STEP_S;
-    dks_clock_action_t act_24h = dks_clock_after_welcome(
-        &st, now_s, 10LL + DKS_CLOCK_MIN_INTERVAL_S, server_s, leaf_not_after);
+    dks_clock_action_t act_24h =
+        dks_clock_after_welcome(&st, now_s, 10LL + DKS_CLOCK_MIN_INTERVAL_S, server_s, leaf_not_after);
     TEST_ASSERT_TRUE(act_24h.set_clock);
     TEST_ASSERT_TRUE(act_24h.write_floor);
     TEST_ASSERT_EQUAL_INT64(now_s + DKS_CLOCK_MAX_STEP_S, act_24h.new_floor_s);
@@ -211,8 +211,7 @@ static void test_edge_cases_uptime_zero_saved_above_cap_limit_eq_now_int64_max(v
         .floor_written = true,
         .last_floor_write_uptime_s = 0,
     };
-    dks_clock_action_t act_u0 = dks_clock_after_welcome(
-        &st_u0, now_s, 0LL, now_s + 1000LL, leaf_not_after);
+    dks_clock_action_t act_u0 = dks_clock_after_welcome(&st_u0, now_s, 0LL, now_s + 1000LL, leaf_not_after);
     TEST_ASSERT_TRUE(act_u0.set_clock);
     TEST_ASSERT_EQUAL_INT64(now_s + 1000LL, act_u0.new_clock_s);
     TEST_ASSERT_FALSE(act_u0.write_floor);
@@ -223,8 +222,8 @@ static void test_edge_cases_uptime_zero_saved_above_cap_limit_eq_now_int64_max(v
         .floor_written = true,
         .last_floor_write_uptime_s = 0,
     };
-    dks_clock_action_t act_above = dks_clock_after_welcome(
-        &st_above, now_s, DKS_CLOCK_MIN_INTERVAL_S, now_s + 1000LL, leaf_not_after);
+    dks_clock_action_t act_above =
+        dks_clock_after_welcome(&st_above, now_s, DKS_CLOCK_MIN_INTERVAL_S, now_s + 1000LL, leaf_not_after);
     TEST_ASSERT_FALSE(act_above.write_floor);
     TEST_ASSERT_EQUAL_INT64(cert_cap + 1000LL, st_above.saved_floor);
 
@@ -234,8 +233,7 @@ static void test_edge_cases_uptime_zero_saved_above_cap_limit_eq_now_int64_max(v
         .floor_written = true,
         .last_floor_write_uptime_s = 0,
     };
-    dks_clock_action_t act_eq = dks_clock_after_welcome(
-        &st_eq, now_s, DKS_CLOCK_MIN_INTERVAL_S, now_s, leaf_not_after);
+    dks_clock_action_t act_eq = dks_clock_after_welcome(&st_eq, now_s, DKS_CLOCK_MIN_INTERVAL_S, now_s, leaf_not_after);
     TEST_ASSERT_FALSE(act_eq.set_clock);
     TEST_ASSERT_FALSE(act_eq.write_floor);
 
@@ -245,8 +243,8 @@ static void test_edge_cases_uptime_zero_saved_above_cap_limit_eq_now_int64_max(v
         .floor_written = true,
         .last_floor_write_uptime_s = 0,
     };
-    dks_clock_action_t act_max = dks_clock_after_welcome(
-        &st_max, now_s, DKS_CLOCK_MIN_INTERVAL_S, INT64_MAX, leaf_not_after);
+    dks_clock_action_t act_max =
+        dks_clock_after_welcome(&st_max, now_s, DKS_CLOCK_MIN_INTERVAL_S, INT64_MAX, leaf_not_after);
     TEST_ASSERT_TRUE(act_max.set_clock);
     TEST_ASSERT_EQUAL_INT64(now_s + DKS_CLOCK_MAX_STEP_S, act_max.new_clock_s);
     TEST_ASSERT_TRUE(act_max.write_floor);
@@ -258,16 +256,15 @@ static void test_clock_after_welcome_at_limit(void)
     int64_t now_s = 1800000000LL;
 
     /* Cert cap == now: clock cannot advance and at_limit is reported. */
-    dks_clock_state_t st = { .saved_floor = 0LL };
-    dks_clock_action_t act = dks_clock_after_welcome(
-        &st, now_s, 5LL, now_s + 10LL * 86400LL, now_s + DKS_CLOCK_CERT_MARGIN_S);
+    dks_clock_state_t st = {.saved_floor = 0LL};
+    dks_clock_action_t act =
+        dks_clock_after_welcome(&st, now_s, 5LL, now_s + 10LL * 86400LL, now_s + DKS_CLOCK_CERT_MARGIN_S);
     TEST_ASSERT_TRUE(act.at_limit);
     TEST_ASSERT_FALSE(act.set_clock);
 
     /* Plenty of headroom: not at limit. */
-    dks_clock_state_t st2 = { .saved_floor = 0LL };
-    dks_clock_action_t far = dks_clock_after_welcome(
-        &st2, now_s, 5LL, now_s + 86400LL, now_s + 90LL * 86400LL);
+    dks_clock_state_t st2 = {.saved_floor = 0LL};
+    dks_clock_action_t far = dks_clock_after_welcome(&st2, now_s, 5LL, now_s + 86400LL, now_s + 90LL * 86400LL);
     TEST_ASSERT_FALSE(far.at_limit);
 }
 

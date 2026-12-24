@@ -1,10 +1,7 @@
 #include "dks_backoff.h"
 #include "unity.h"
 
-static uint32_t fixed_rng(void *ctx)
-{
-    return *(const uint32_t *)ctx;
-}
+static uint32_t fixed_rng(void *ctx) { return *(const uint32_t *)ctx; }
 
 static void test_backoff_close_codes(void)
 {

@@ -54,20 +54,11 @@ static inline void wifi_mgr_get_status(wifi_status_t *out)
     }
 }
 
-static inline void wifi_mgr_apply_dns(const bridge_config_t *cfg)
-{
-    (void)cfg;
-}
+static inline void wifi_mgr_apply_dns(const bridge_config_t *cfg) { (void)cfg; }
 
-static inline void wifi_mgr_restore_from_config(const bridge_config_t *cfg)
-{
-    (void)cfg;
-}
+static inline void wifi_mgr_restore_from_config(const bridge_config_t *cfg) { (void)cfg; }
 
-static inline esp_netif_t *wifi_mgr_get_netif(void)
-{
-    return NULL;
-}
+static inline esp_netif_t *wifi_mgr_get_netif(void) { return NULL; }
 
 static inline void wifi_mgr_tick(void) {}
 #endif

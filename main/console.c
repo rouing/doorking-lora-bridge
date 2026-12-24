@@ -2,7 +2,6 @@
 
 static const char *TAG = "console";
 
-
 static char s_line_buf[CONSOLE_NDJSON_MAX + 1U];
 static char s_resp_buf[CONSOLE_RESP_BUF];
 char s_out_buf[CONSOLE_OUT_BUF];
@@ -17,7 +16,6 @@ static int64_t s_dsr_deadline_us = 0;
 static uint8_t s_replay_buf[20];
 static size_t s_replay_len = 0;
 static size_t s_replay_pos = 0;
-
 
 /* Staged configuration state (committed atomically via "save", cancelled via "discard") */
 static bool s_staged_dirty = false;
@@ -58,10 +56,7 @@ void console_stage_begin(void)
     }
 }
 
-void console_stage_mark_needs_restart(void)
-{
-    s_staged_needs_restart = true;
-}
+void console_stage_mark_needs_restart(void) { s_staged_needs_restart = true; }
 
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
 void console_stage_eap_set(const wifi_eap_config_t *cfg)
@@ -93,15 +88,9 @@ bool console_stage_eap_get(bool *out_clear, wifi_eap_config_t *out_cfg)
 }
 #endif
 
-const char *console_prompt(void)
-{
-    return console_has_staged_changes() ? "dks*> " : "dks> ";
-}
+const char *console_prompt(void) { return console_has_staged_changes() ? "dks*> " : "dks> "; }
 
-void write_str(const char *s)
-{
-    log_ring_write_console(s);
-}
+void write_str(const char *s) { log_ring_write_console(s); }
 
 void console_print_save_reminder(void)
 {
@@ -331,18 +320,13 @@ void print_restart_refusal(dks_restart_action_t act)
     }
 }
 
-bool stage_config_mutation(config_store_mutator_t mut,
-                                  void *ctx,
-                                  bool needs_restart,
-                                  const char *err_code,
-                                  const char *err_msg)
+bool stage_config_mutation(config_store_mutator_t mut, void *ctx, bool needs_restart, const char *err_code,
+                           const char *err_msg)
 {
     bridge_config_t cand;
     console_get_effective_cfg(&cand);
     esp_err_t err = mut(&cand, ctx);
-    if (err == ESP_OK &&
-        cand.server_host[0] != '\0' &&
-        !config_store_is_host_allowed(cand.server_host)) {
+    if (err == ESP_OK && cand.server_host[0] != '\0' && !config_store_is_host_allowed(cand.server_host)) {
         err = ESP_ERR_INVALID_ARG;
     }
     if (err == ESP_OK && !config_store_validate(&cand)) {
@@ -366,8 +350,7 @@ void format_utc_time(int64_t epoch_s, char *buf, size_t cap)
 {
     time_t t = (time_t)epoch_s;
     struct tm tm_utc;
-    if (gmtime_r(&t, &tm_utc) != NULL &&
-        strftime(buf, cap, "%Y-%m-%d %H:%M:%S UTC", &tm_utc) > 0) {
+    if (gmtime_r(&t, &tm_utc) != NULL && strftime(buf, cap, "%Y-%m-%d %H:%M:%S UTC", &tm_utc) > 0) {
         return;
     }
     strlcpy(buf, "unknown", cap);
@@ -377,8 +360,7 @@ void format_local_time(int64_t epoch_s, char *buf, size_t cap)
 {
     time_t t = (time_t)epoch_s;
     struct tm tm_local;
-    if (localtime_r(&t, &tm_local) != NULL &&
-        strftime(buf, cap, "%Y-%m-%d %H:%M:%S %Z", &tm_local) > 0) {
+    if (localtime_r(&t, &tm_local) != NULL && strftime(buf, cap, "%Y-%m-%d %H:%M:%S %Z", &tm_local) > 0) {
         return;
     }
     strlcpy(buf, "unknown", cap);
@@ -389,8 +371,7 @@ void format_local_time(int64_t epoch_s, char *buf, size_t cap)
 bool has_help_flag(int argc, char **argv)
 {
     for (int i = 1; i < argc; i++) {
-        if (argv[i] != NULL &&
-            (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0)) {
+        if (argv[i] != NULL && (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0)) {
             return true;
         }
     }
@@ -426,9 +407,7 @@ static size_t console_edit_distance(const char *a, const char *b)
     return (size_t)prev[lb];
 }
 
-static const char *suggest_closest(const char *input,
-                                   const char *const *candidates,
-                                   size_t count)
+static const char *suggest_closest(const char *input, const char *const *candidates, size_t count)
 {
     if (input == NULL || input[0] == '\0' || candidates == NULL || count == 0U) {
         return NULL;
@@ -448,8 +427,7 @@ static const char *suggest_closest(const char *input,
             best_dist = d;
             best = cand;
         }
-        if (prefix_match == NULL && in_len >= 2U &&
-            strncasecmp(cand, input, in_len) == 0) {
+        if (prefix_match == NULL && in_len >= 2U && strncasecmp(cand, input, in_len) == 0) {
             prefix_match = cand;
         }
     }
@@ -462,10 +440,7 @@ static const char *suggest_closest(const char *input,
     return best;
 }
 
-void print_unknown_subcmd(const char *cmd,
-                                 const char *subcmd,
-                                 const char *const *candidates,
-                                 size_t count)
+void print_unknown_subcmd(const char *cmd, const char *subcmd, const char *const *candidates, size_t count)
 {
     char safe_sub[32];
     (void)dks_display_sanitize(subcmd ? subcmd : "", safe_sub, sizeof(safe_sub));
@@ -485,55 +460,49 @@ void print_unknown_subcmd(const char *cmd,
     write_str(s_out_buf);
 }
 
-
 static void print_help_all(void);
 static const char *suggest_closest_cmd(const char *input);
 
 static void print_save_usage(void)
 {
-    write_str(
-        "save - Commit staged configuration changes to NVS\r\n\r\n"
-        "USAGE\r\n"
-        "  save [--no-restart]\r\n\r\n"
-        "EXAMPLES\r\n"
-        "  save\r\n"
-        "  save --no-restart\r\n");
+    write_str("save - Commit staged configuration changes to NVS\r\n\r\n"
+              "USAGE\r\n"
+              "  save [--no-restart]\r\n\r\n"
+              "EXAMPLES\r\n"
+              "  save\r\n"
+              "  save --no-restart\r\n");
 }
 
 static void print_discard_usage(void)
 {
-    write_str(
-        "discard - Discard staged configuration changes and restore persisted settings\r\n\r\n"
-        "USAGE\r\n"
-        "  discard\r\n\r\n"
-        "EXAMPLES\r\n"
-        "  discard\r\n");
+    write_str("discard - Discard staged configuration changes and restore persisted settings\r\n\r\n"
+              "USAGE\r\n"
+              "  discard\r\n\r\n"
+              "EXAMPLES\r\n"
+              "  discard\r\n");
 }
-
 
 static void print_help_usage(void)
 {
-    write_str(
-        "help - Show console commands or help for a specific command\r\n\r\n"
-        "USAGE\r\n"
-        "  help [command]\r\n"
-        "  ? [command]\r\n\r\n"
-        "EXAMPLES\r\n"
-        "  help\r\n"
-        "  help net\r\n"
-        "  ? ota\r\n");
+    write_str("help - Show console commands or help for a specific command\r\n\r\n"
+              "USAGE\r\n"
+              "  help [command]\r\n"
+              "  ? [command]\r\n\r\n"
+              "EXAMPLES\r\n"
+              "  help\r\n"
+              "  help net\r\n"
+              "  ? ota\r\n");
 }
 
 static void print_qmark_usage(void)
 {
-    write_str(
-        "? - Show console commands or help for a specific command\r\n\r\n"
-        "USAGE\r\n"
-        "  ? [command]\r\n"
-        "  help [command]\r\n\r\n"
-        "EXAMPLES\r\n"
-        "  ?\r\n"
-        "  ? net\r\n");
+    write_str("? - Show console commands or help for a specific command\r\n\r\n"
+              "USAGE\r\n"
+              "  ? [command]\r\n"
+              "  help [command]\r\n\r\n"
+              "EXAMPLES\r\n"
+              "  ?\r\n"
+              "  ? net\r\n");
 }
 
 static struct {
@@ -571,7 +540,6 @@ static int cmd_qmark_fn(int argc, char **argv)
     const char *cmd = (s_qmark_args.cmd->count > 0) ? s_qmark_args.cmd->sval[0] : NULL;
     return print_help_for(cmd);
 }
-
 
 static esp_err_t mut_stage_commit(bridge_config_t *cfg, void *ctx)
 {
@@ -626,16 +594,13 @@ static int cmd_save_fn(int argc, char **argv)
 
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
     if (s_staged_eap_dirty) {
-        esp_err_t eap_err = s_staged_eap_clear
-            ? wifi_eap_clear()
-            : wifi_eap_save(&s_staged_eap_cfg);
+        esp_err_t eap_err = s_staged_eap_clear ? wifi_eap_clear() : wifi_eap_save(&s_staged_eap_cfg);
         if (eap_err != ESP_OK) {
             if (do_restart) {
                 dks_restart_gate_release();
             }
-            write_str(s_staged_eap_clear
-                ? "error: eap_clear_failed: Failed to clear 802.1X credentials.\r\n"
-                : "error: eap_save_failed: Failed to save 802.1X credentials.\r\n");
+            write_str(s_staged_eap_clear ? "error: eap_clear_failed: Failed to clear 802.1X credentials.\r\n"
+                                         : "error: eap_save_failed: Failed to save 802.1X credentials.\r\n");
             return 1;
         }
         s_staged_eap_dirty = false;
@@ -700,8 +665,6 @@ static int cmd_discard_fn(int argc, char **argv)
     return 0;
 }
 
-
-
 #define CONSOLE_MAX_CMDS 32U
 
 static const dks_cmd_desc_t *s_cmd_registry[CONSOLE_MAX_CMDS];
@@ -716,10 +679,13 @@ void console_register_cmd(const dks_cmd_desc_t *desc)
 }
 
 static const dks_cmd_desc_t k_core_cmds[] = {
-    { "help",    "System",        "Show console commands or help for a command", print_help_usage,    cmd_help_fn,    &s_help_args,    false },
-    { "?",       "System",        "Alias for help",                              print_qmark_usage,   cmd_qmark_fn,   &s_qmark_args,   false },
-    { "save",    "Configuration", "Commit staged configuration changes to NVS",  print_save_usage,    cmd_save_fn,    &s_save_args,    false },
-    { "discard", "Configuration", "Discard staged configuration changes",        print_discard_usage, cmd_discard_fn, &s_discard_args, false },
+    {"help", "System", "Show console commands or help for a command", print_help_usage, cmd_help_fn, &s_help_args,
+     false},
+    {"?", "System", "Alias for help", print_qmark_usage, cmd_qmark_fn, &s_qmark_args, false},
+    {"save", "Configuration", "Commit staged configuration changes to NVS", print_save_usage, cmd_save_fn, &s_save_args,
+     false},
+    {"discard", "Configuration", "Discard staged configuration changes", print_discard_usage, cmd_discard_fn,
+     &s_discard_args, false},
 };
 
 static const char *suggest_closest_cmd(const char *input)
@@ -745,8 +711,7 @@ static const char *suggest_closest_cmd(const char *input)
             best_dist = d;
             best = cand;
         }
-        if (prefix_match == NULL && in_len >= 2U &&
-            strncasecmp(cand, input, in_len) == 0) {
+        if (prefix_match == NULL && in_len >= 2U && strncasecmp(cand, input, in_len) == 0) {
             prefix_match = cand;
         }
     }
@@ -766,17 +731,11 @@ static void print_help_all(void)
              "DoorKing RS-232 serial bridge console.\r\n\r\n"
              "USAGE\r\n"
              "  <command> [subcommand] [args...]\r\n\r\n",
-             esp_app_get_description()->version,
-             CONFIG_DKS_BOARD_VARIANT);
+             esp_app_get_description()->version, CONFIG_DKS_BOARD_VARIANT);
     write_str(s_out_buf);
 
     static const char *const k_groups[] = {
-        "System",
-        "Diagnostics",
-        "Configuration",
-        "Network",
-        "Radio & Cloud",
-        "Maintenance",
+        "System", "Diagnostics", "Configuration", "Network", "Radio & Cloud", "Maintenance",
     };
 
     for (size_t g = 0; g < sizeof(k_groups) / sizeof(k_groups[0]); g++) {
@@ -794,8 +753,7 @@ static void print_help_all(void)
                 write_str(s_out_buf);
                 printed_hdr = true;
             }
-            snprintf(s_out_buf, sizeof(s_out_buf), "  %-16s%s\r\n",
-                     desc->name, desc->summary ? desc->summary : "");
+            snprintf(s_out_buf, sizeof(s_out_buf), "  %-16s%s\r\n", desc->name, desc->summary ? desc->summary : "");
             write_str(s_out_buf);
         }
         if (printed_hdr) {
@@ -803,16 +761,15 @@ static void print_help_all(void)
         }
     }
 
-    write_str(
-        "EXAMPLES\r\n"
-        "  net info\r\n"
+    write_str("EXAMPLES\r\n"
+              "  net info\r\n"
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
-        "  wifi setup\r\n"
+              "  wifi setup\r\n"
 #endif
-        "  ntp tz America/Chicago\r\n"
-        "  ota update latest\r\n"
-        "\r\n"
-        "Run \"<command> --help\" or \"help <command>\" for subcommands and examples.\r\n");
+              "  ntp tz America/Chicago\r\n"
+              "  ota update latest\r\n"
+              "\r\n"
+              "Run \"<command> --help\" or \"help <command>\" for subcommands and examples.\r\n");
 }
 
 int print_help_for(const char *cmd)
@@ -1029,8 +986,7 @@ static void console_task(void *arg)
                         n++;
                     }
                     bool is_save_or_discard =
-                        (n == 4U && strncasecmp(p, "save", 4U) == 0) ||
-                        (n == 7U && strncasecmp(p, "discard", 7U) == 0);
+                        (n == 4U && strncasecmp(p, "save", 4U) == 0) || (n == 7U && strncasecmp(p, "discard", 7U) == 0);
                     if (!is_save_or_discard) {
                         write_str("Unsaved changes — run \"save\" to commit.\r\n");
                     }
@@ -1041,7 +997,6 @@ static void console_task(void *arg)
         write_str(console_prompt());
     }
 }
-
 
 esp_err_t console_init(void)
 {

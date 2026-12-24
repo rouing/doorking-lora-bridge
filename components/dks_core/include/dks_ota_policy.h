@@ -9,25 +9,25 @@
 extern "C" {
 #endif
 
-#define DKS_OTA_RELEASE_ID_MAX      65U
-#define DKS_OTA_VERSION_MAX         64U
-#define DKS_OTA_BOARD_VARIANT_MAX   16U
-#define DKS_OTA_SHA256_HEX_LEN      64U
-#define DKS_OTA_TOKEN_MAX           256U
-#define DKS_OTA_URL_MAX             256U
-#define DKS_OTA_PQ_ALG_MAX          32U
-#define DKS_OTA_PQ_KEY_ID_MAX       64U
-#define DKS_OTA_PQ_SIG_B64_MAX      512U
+#define DKS_OTA_RELEASE_ID_MAX 65U
+#define DKS_OTA_VERSION_MAX 64U
+#define DKS_OTA_BOARD_VARIANT_MAX 16U
+#define DKS_OTA_SHA256_HEX_LEN 64U
+#define DKS_OTA_TOKEN_MAX 256U
+#define DKS_OTA_URL_MAX 256U
+#define DKS_OTA_PQ_ALG_MAX 32U
+#define DKS_OTA_PQ_KEY_ID_MAX 64U
+#define DKS_OTA_PQ_SIG_B64_MAX 512U
 
-#define DKS_OTA_MAX_PARTITION_SIZE  (4U * 1024U * 1024U)
-#define DKS_OTA_PROGRESS_MIN_PCT    10U
-#define DKS_OTA_PROGRESS_MIN_MS     2000ULL
+#define DKS_OTA_MAX_PARTITION_SIZE (4U * 1024U * 1024U)
+#define DKS_OTA_PROGRESS_MIN_PCT 10U
+#define DKS_OTA_PROGRESS_MIN_MS 2000ULL
 
-#define DKS_OTA_APP_DESC_MIN_LEN    288U
-#define DKS_OTA_APP_DESC_OFFSET     32U
-#define DKS_OTA_APP_DESC_MAGIC      0xABCD5432UL
+#define DKS_OTA_APP_DESC_MIN_LEN 288U
+#define DKS_OTA_APP_DESC_OFFSET 32U
+#define DKS_OTA_APP_DESC_MAGIC 0xABCD5432UL
 #define DKS_OTA_PROJECT_NAME_OFFSET (DKS_OTA_APP_DESC_OFFSET + 48U)
-#define DKS_OTA_PROJECT_NAME_LEN    32U
+#define DKS_OTA_PROJECT_NAME_LEN 32U
 
 typedef enum {
     DKS_OTA_OK = 0,
@@ -90,11 +90,7 @@ bool dks_ota_is_valid_release_id(const char *release_id);
  * Build "https://<host[:port]>/api/bridge/v1/ota/<releaseId>" from server_host.
  * Strictly requires valid serverHost and releaseId.
  */
-dks_ota_err_t dks_ota_build_url(
-    const char *server_host,
-    const char *release_id,
-    char *out,
-    size_t out_cap);
+dks_ota_err_t dks_ota_build_url(const char *server_host, const char *release_id, char *out, size_t out_cap);
 
 /*
  * Verify ESP-IDF image header + esp_app_desc_t project_name (G-4 / C-13):
@@ -103,10 +99,7 @@ dks_ota_err_t dks_ota_build_url(
  *   - project_name at offset 80 (32 bytes) not NUL-terminated or != running_project_name
  *       -> DKS_OTA_ERR_VARIANT_MISMATCH
  */
-dks_ota_err_t dks_ota_check_app_desc(
-    const uint8_t *buf,
-    size_t len,
-    const char *running_project_name);
+dks_ota_err_t dks_ota_check_app_desc(const uint8_t *buf, size_t len, const char *running_project_name);
 
 /* True iff sha256 is exactly 64 hex characters (0-9, a-f, A-F). */
 bool dks_ota_is_valid_sha256_hex(const char *sha256);
@@ -127,61 +120,35 @@ dks_ota_local_transport_t dks_ota_local_transport_for_carrier(bool carrier_is_bl
 bool dks_ota_ble_write_allowed(bool linked, bool sec2_authenticated);
 
 /* Check local streaming OTA begin guards (mutual exclusion, rollback, image size). */
-dks_ota_err_t dks_ota_can_start_local(
-    bool cloud_active,
-    bool local_active,
-    bool rollback_pending,
-    size_t total_size,
-    size_t part_size);
+dks_ota_err_t dks_ota_can_start_local(bool cloud_active, bool local_active, bool rollback_pending, size_t total_size,
+                                      size_t part_size);
 
 /* Check local streaming OTA write guards (active, transport ownership, offset, overflow). */
-dks_ota_err_t dks_ota_check_local_write(
-    bool active,
-    dks_ota_local_transport_t active_transport,
-    dks_ota_local_transport_t caller_transport,
-    size_t offset,
-    size_t written,
-    size_t chunk_len,
-    size_t total);
+dks_ota_err_t dks_ota_check_local_write(bool active, dks_ota_local_transport_t active_transport,
+                                        dks_ota_local_transport_t caller_transport, size_t offset, size_t written,
+                                        size_t chunk_len, size_t total);
 
 /* Check local streaming OTA finish guards (active, transport ownership, completion). */
-dks_ota_err_t dks_ota_check_local_finish(
-    bool active,
-    dks_ota_local_transport_t active_transport,
-    dks_ota_local_transport_t caller_transport,
-    bool ota_begun,
-    size_t written,
-    size_t total);
+dks_ota_err_t dks_ota_check_local_finish(bool active, dks_ota_local_transport_t active_transport,
+                                         dks_ota_local_transport_t caller_transport, bool ota_begun, size_t written,
+                                         size_t total);
 
 /* Progress calculation & throttling (DC-25: >=10 pct pts or >=2000ms, plus final 100%). */
 void dks_ota_progress_init(dks_ota_progress_throttle_t *t);
 uint8_t dks_ota_calc_percent(uint32_t bytes_written, uint32_t total_bytes);
-bool dks_ota_progress_should_send(
-    dks_ota_progress_throttle_t *t,
-    uint32_t bytes_written,
-    uint32_t total_bytes,
-    uint64_t now_ms,
-    uint8_t *out_percent);
+bool dks_ota_progress_should_send(dks_ota_progress_throttle_t *t, uint32_t bytes_written, uint32_t total_bytes,
+                                  uint64_t now_ms, uint8_t *out_percent);
 
 /* Validate ota_abort against active state and optional req_release_id. */
-dks_ota_err_t dks_ota_check_abort(
-    bool ota_active,
-    const char *active_release_id,
-    const char *req_release_id);
+dks_ota_err_t dks_ota_check_abort(bool ota_active, const char *active_release_id, const char *req_release_id);
 
 /*
  * Validate optional reserved pqSig JSON object ({alg, keyId, sigB64}).
  * Returns true if pq_sig is NULL (absent) or a valid object with non-empty
  * alg, keyId, and base64 sigB64. Optional output buffers may be NULL.
  */
-bool dks_ota_validate_pq_sig(
-    const cJSON *pq_sig,
-    char *alg_out,
-    size_t alg_cap,
-    char *key_id_out,
-    size_t key_id_cap,
-    char *sig_b64_out,
-    size_t sig_b64_cap);
+bool dks_ota_validate_pq_sig(const cJSON *pq_sig, char *alg_out, size_t alg_cap, char *key_id_out, size_t key_id_cap,
+                             char *sig_b64_out, size_t sig_b64_cap);
 
 #ifdef __cplusplus
 }

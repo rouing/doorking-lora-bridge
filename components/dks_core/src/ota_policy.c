@@ -52,9 +52,7 @@ bool dks_ota_is_valid_variant(const char *variant)
     if (!variant) {
         return false;
     }
-    return strcmp(variant, "p4-eth") == 0 ||
-           strcmp(variant, "p4-wifi6") == 0 ||
-           strcmp(variant, "p4-nano") == 0;
+    return strcmp(variant, "p4-eth") == 0 || strcmp(variant, "p4-wifi6") == 0 || strcmp(variant, "p4-nano") == 0;
 }
 
 dks_ota_err_t dks_ota_validate_variant(const char *req_variant, const char *compiled_variant)
@@ -79,10 +77,7 @@ bool dks_ota_is_valid_release_id(const char *release_id)
     }
     for (size_t i = 0U; i < len; i++) {
         unsigned char c = (unsigned char)release_id[i];
-        bool ok = (c >= 'A' && c <= 'Z') ||
-                  (c >= 'a' && c <= 'z') ||
-                  (c >= '0' && c <= '9') ||
-                  c == '_' || c == '-';
+        bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
         if (!ok) {
             return false;
         }
@@ -90,11 +85,7 @@ bool dks_ota_is_valid_release_id(const char *release_id)
     return true;
 }
 
-dks_ota_err_t dks_ota_build_url(
-    const char *server_host,
-    const char *release_id,
-    char *out,
-    size_t out_cap)
+dks_ota_err_t dks_ota_build_url(const char *server_host, const char *release_id, char *out, size_t out_cap)
 {
     if (!dks_ota_is_valid_release_id(release_id)) {
         return DKS_OTA_ERR_INVALID_RELEASE;
@@ -109,8 +100,8 @@ dks_ota_err_t dks_ota_build_url(
         return DKS_OTA_ERR_INVALID_FIELD;
     }
 
-    int n = snprintf(out, out_cap, "https://%s%s" BRIDGE_DEFAULT_PATH "/ota/%s",
-                     parsed.host, parsed.has_port ? ":443" : "", release_id);
+    int n = snprintf(out, out_cap, "https://%s%s" BRIDGE_DEFAULT_PATH "/ota/%s", parsed.host,
+                     parsed.has_port ? ":443" : "", release_id);
     if (n <= 0 || (size_t)n >= out_cap) {
         out[0] = '\0';
         return DKS_OTA_ERR_INVALID_FIELD;
@@ -118,17 +109,13 @@ dks_ota_err_t dks_ota_build_url(
     return DKS_OTA_OK;
 }
 
-dks_ota_err_t dks_ota_check_app_desc(
-    const uint8_t *buf,
-    size_t len,
-    const char *running_project_name)
+dks_ota_err_t dks_ota_check_app_desc(const uint8_t *buf, size_t len, const char *running_project_name)
 {
     if (!buf || len < DKS_OTA_APP_DESC_MIN_LEN) {
         return DKS_OTA_ERR_NEED_MORE;
     }
 
-    uint32_t magic = (uint32_t)buf[DKS_OTA_APP_DESC_OFFSET] |
-                     ((uint32_t)buf[DKS_OTA_APP_DESC_OFFSET + 1U] << 8U) |
+    uint32_t magic = (uint32_t)buf[DKS_OTA_APP_DESC_OFFSET] | ((uint32_t)buf[DKS_OTA_APP_DESC_OFFSET + 1U] << 8U) |
                      ((uint32_t)buf[DKS_OTA_APP_DESC_OFFSET + 2U] << 16U) |
                      ((uint32_t)buf[DKS_OTA_APP_DESC_OFFSET + 3U] << 24U);
     if (magic != DKS_OTA_APP_DESC_MAGIC) {
@@ -157,9 +144,7 @@ bool dks_ota_is_valid_sha256_hex(const char *sha256)
     }
     for (size_t i = 0U; i < DKS_OTA_SHA256_HEX_LEN; i++) {
         unsigned char c = (unsigned char)sha256[i];
-        bool ok = (c >= '0' && c <= '9') ||
-                  (c >= 'a' && c <= 'f') ||
-                  (c >= 'A' && c <= 'F');
+        bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
         if (!ok) {
             return false;
         }
@@ -208,17 +193,10 @@ dks_ota_local_transport_t dks_ota_local_transport_for_carrier(bool carrier_is_bl
     return carrier_is_ble ? DKS_OTA_LOCAL_TRANSPORT_BLE : DKS_OTA_LOCAL_TRANSPORT_LAN;
 }
 
-bool dks_ota_ble_write_allowed(bool linked, bool sec2_authenticated)
-{
-    return !linked || sec2_authenticated;
-}
+bool dks_ota_ble_write_allowed(bool linked, bool sec2_authenticated) { return !linked || sec2_authenticated; }
 
-dks_ota_err_t dks_ota_can_start_local(
-    bool cloud_active,
-    bool local_active,
-    bool rollback_pending,
-    size_t total_size,
-    size_t part_size)
+dks_ota_err_t dks_ota_can_start_local(bool cloud_active, bool local_active, bool rollback_pending, size_t total_size,
+                                      size_t part_size)
 {
     if (rollback_pending) {
         return DKS_OTA_ERR_ROLLBACK_PENDING;
@@ -232,14 +210,9 @@ dks_ota_err_t dks_ota_can_start_local(
     return DKS_OTA_OK;
 }
 
-dks_ota_err_t dks_ota_check_local_write(
-    bool active,
-    dks_ota_local_transport_t active_transport,
-    dks_ota_local_transport_t caller_transport,
-    size_t offset,
-    size_t written,
-    size_t chunk_len,
-    size_t total)
+dks_ota_err_t dks_ota_check_local_write(bool active, dks_ota_local_transport_t active_transport,
+                                        dks_ota_local_transport_t caller_transport, size_t offset, size_t written,
+                                        size_t chunk_len, size_t total)
 {
     if (!active) {
         return DKS_OTA_ERR_NOT_ACTIVE;
@@ -256,13 +229,9 @@ dks_ota_err_t dks_ota_check_local_write(
     return DKS_OTA_OK;
 }
 
-dks_ota_err_t dks_ota_check_local_finish(
-    bool active,
-    dks_ota_local_transport_t active_transport,
-    dks_ota_local_transport_t caller_transport,
-    bool ota_begun,
-    size_t written,
-    size_t total)
+dks_ota_err_t dks_ota_check_local_finish(bool active, dks_ota_local_transport_t active_transport,
+                                         dks_ota_local_transport_t caller_transport, bool ota_begun, size_t written,
+                                         size_t total)
 {
     if (!active) {
         return DKS_OTA_ERR_NOT_ACTIVE;
@@ -298,12 +267,8 @@ uint8_t dks_ota_calc_percent(uint32_t bytes_written, uint32_t total_bytes)
     return (uint8_t)pct;
 }
 
-bool dks_ota_progress_should_send(
-    dks_ota_progress_throttle_t *t,
-    uint32_t bytes_written,
-    uint32_t total_bytes,
-    uint64_t now_ms,
-    uint8_t *out_percent)
+bool dks_ota_progress_should_send(dks_ota_progress_throttle_t *t, uint32_t bytes_written, uint32_t total_bytes,
+                                  uint64_t now_ms, uint8_t *out_percent)
 {
     uint8_t pct = dks_ota_calc_percent(bytes_written, total_bytes);
     if (out_percent) {
@@ -320,9 +285,7 @@ bool dks_ota_progress_should_send(
         send = true;
     } else if (pct >= (uint8_t)(t->last_percent + DKS_OTA_PROGRESS_MIN_PCT)) {
         send = true;
-    } else if (now_ms >= t->last_sent_ms &&
-               (now_ms - t->last_sent_ms) >= DKS_OTA_PROGRESS_MIN_MS &&
-               pct < 100U) {
+    } else if (now_ms >= t->last_sent_ms && (now_ms - t->last_sent_ms) >= DKS_OTA_PROGRESS_MIN_MS && pct < 100U) {
         send = true;
     }
 
@@ -334,10 +297,7 @@ bool dks_ota_progress_should_send(
     return send;
 }
 
-dks_ota_err_t dks_ota_check_abort(
-    bool ota_active,
-    const char *active_release_id,
-    const char *req_release_id)
+dks_ota_err_t dks_ota_check_abort(bool ota_active, const char *active_release_id, const char *req_release_id)
 {
     if (!ota_active) {
         return DKS_OTA_ERR_NOT_ACTIVE;
@@ -392,10 +352,8 @@ static bool is_valid_b64_str(const char *s, size_t min_len, size_t max_len)
             if (pad > 0U) {
                 return false;
             }
-            bool ok = (c >= 'A' && c <= 'Z') ||
-                      (c >= 'a' && c <= 'z') ||
-                      (c >= '0' && c <= '9') ||
-                      c == '+' || c == '/';
+            bool ok =
+                (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/';
             if (!ok) {
                 return false;
             }
@@ -404,14 +362,8 @@ static bool is_valid_b64_str(const char *s, size_t min_len, size_t max_len)
     return pad <= 2U;
 }
 
-bool dks_ota_validate_pq_sig(
-    const cJSON *pq_sig,
-    char *alg_out,
-    size_t alg_cap,
-    char *key_id_out,
-    size_t key_id_cap,
-    char *sig_b64_out,
-    size_t sig_b64_cap)
+bool dks_ota_validate_pq_sig(const cJSON *pq_sig, char *alg_out, size_t alg_cap, char *key_id_out, size_t key_id_cap,
+                             char *sig_b64_out, size_t sig_b64_cap)
 {
     if (!pq_sig) {
         return true;

@@ -6,9 +6,9 @@
 static bool array_has_str(const cJSON *arr, const char *target)
 {
     const cJSON *item = NULL;
-    cJSON_ArrayForEach(item, arr) {
-        if (cJSON_IsString(item) && item->valuestring &&
-            strcmp(item->valuestring, target) == 0) {
+    cJSON_ArrayForEach(item, arr)
+    {
+        if (cJSON_IsString(item) && item->valuestring && strcmp(item->valuestring, target) == 0) {
             return true;
         }
     }
@@ -47,22 +47,16 @@ static void test_info_unlinked_wifi6_with_claim_code(void)
     cJSON *root = cJSON_Parse(buf);
     TEST_ASSERT_NOT_NULL(root);
     TEST_ASSERT_TRUE(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "ok")));
-    TEST_ASSERT_EQUAL_STRING("0123456789abcdef",
-                             cJSON_GetObjectItemCaseSensitive(root, "deviceId")->valuestring);
-    TEST_ASSERT_EQUAL_STRING("p4-wifi6",
-                             cJSON_GetObjectItemCaseSensitive(root, "boardVariant")->valuestring);
-    TEST_ASSERT_EQUAL_STRING("3.0",
-                             cJSON_GetObjectItemCaseSensitive(root, "chipRev")->valuestring);
-    TEST_ASSERT_EQUAL_STRING("ecdsa_efuse",
-                             cJSON_GetObjectItemCaseSensitive(root, "keySource")->valuestring);
+    TEST_ASSERT_EQUAL_STRING("0123456789abcdef", cJSON_GetObjectItemCaseSensitive(root, "deviceId")->valuestring);
+    TEST_ASSERT_EQUAL_STRING("p4-wifi6", cJSON_GetObjectItemCaseSensitive(root, "boardVariant")->valuestring);
+    TEST_ASSERT_EQUAL_STRING("3.0", cJSON_GetObjectItemCaseSensitive(root, "chipRev")->valuestring);
+    TEST_ASSERT_EQUAL_STRING("ecdsa_efuse", cJSON_GetObjectItemCaseSensitive(root, "keySource")->valuestring);
     TEST_ASSERT_TRUE(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "configured")));
     TEST_ASSERT_TRUE(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(root, "linked")));
     TEST_ASSERT_TRUE(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(root, "sec2Required")));
     TEST_ASSERT_TRUE(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "identifying")));
-    TEST_ASSERT_EQUAL_STRING("unlinked",
-                             cJSON_GetObjectItemCaseSensitive(root, "bleReason")->valuestring);
-    TEST_ASSERT_EQUAL_STRING("ABCD-2345",
-                             cJSON_GetObjectItemCaseSensitive(root, "claimCode")->valuestring);
+    TEST_ASSERT_EQUAL_STRING("unlinked", cJSON_GetObjectItemCaseSensitive(root, "bleReason")->valuestring);
+    TEST_ASSERT_EQUAL_STRING("ABCD-2345", cJSON_GetObjectItemCaseSensitive(root, "claimCode")->valuestring);
 
     const cJSON *features = cJSON_GetObjectItemCaseSensitive(root, "features");
     TEST_ASSERT_TRUE(cJSON_IsArray(features));
@@ -113,10 +107,8 @@ static void test_info_linked_eth_omits_claim_code(void)
 
     cJSON *root = cJSON_Parse(buf);
     TEST_ASSERT_NOT_NULL(root);
-    TEST_ASSERT_EQUAL_STRING("p4-eth",
-                             cJSON_GetObjectItemCaseSensitive(root, "boardVariant")->valuestring);
-    TEST_ASSERT_EQUAL_STRING("nvs_sw",
-                             cJSON_GetObjectItemCaseSensitive(root, "keySource")->valuestring);
+    TEST_ASSERT_EQUAL_STRING("p4-eth", cJSON_GetObjectItemCaseSensitive(root, "boardVariant")->valuestring);
+    TEST_ASSERT_EQUAL_STRING("nvs_sw", cJSON_GetObjectItemCaseSensitive(root, "keySource")->valuestring);
     TEST_ASSERT_TRUE(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "linked")));
     TEST_ASSERT_TRUE(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "sec2Required")));
     TEST_ASSERT_TRUE(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(root, "bleReason")));

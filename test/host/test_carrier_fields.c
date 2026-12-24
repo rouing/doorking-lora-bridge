@@ -4,20 +4,10 @@
 static void test_pc7_common_fields_all_carriers(void)
 {
     const dks_prov_carrier_t carriers[] = {
-        DKS_CARRIER_BLE,
-        DKS_CARRIER_LAN,
-        DKS_CARRIER_LAN_SEC2,
-        DKS_CARRIER_BLE_SEC2,
-        DKS_CARRIER_UART,
+        DKS_CARRIER_BLE, DKS_CARRIER_LAN, DKS_CARRIER_LAN_SEC2, DKS_CARRIER_BLE_SEC2, DKS_CARRIER_UART,
     };
     const char *common[] = {
-        "serverHost",
-        "ethUseStatic",
-        "ethIp",
-        "ethNetmask",
-        "ethGateway",
-        "ethDns",
-        "hostname",
+        "serverHost", "ethUseStatic", "ethIp", "ethNetmask", "ethGateway", "ethDns", "hostname",
     };
 
     for (size_t c = 0; c < sizeof(carriers) / sizeof(carriers[0]); c++) {
@@ -30,7 +20,7 @@ static void test_pc7_common_fields_all_carriers(void)
 
 static void test_pc7_wireless_fields(void)
 {
-    const char *wifi_fields[] = { "wifiSsid", "wifiPass", "wifiClear" };
+    const char *wifi_fields[] = {"wifiSsid", "wifiPass", "wifiClear"};
 
     for (size_t f = 0; f < sizeof(wifi_fields) / sizeof(wifi_fields[0]); f++) {
         /* p4-eth (wireless_enabled = false): refused on EVERY carrier */
@@ -52,11 +42,7 @@ static void test_pc7_wireless_fields(void)
 static void test_pc7_removed_and_unknown_fields(void)
 {
     const dks_prov_carrier_t carriers[] = {
-        DKS_CARRIER_BLE,
-        DKS_CARRIER_LAN,
-        DKS_CARRIER_LAN_SEC2,
-        DKS_CARRIER_BLE_SEC2,
-        DKS_CARRIER_UART,
+        DKS_CARRIER_BLE, DKS_CARRIER_LAN, DKS_CARRIER_LAN_SEC2, DKS_CARRIER_BLE_SEC2, DKS_CARRIER_UART,
     };
 
     for (size_t c = 0; c < sizeof(carriers) / sizeof(carriers[0]); c++) {

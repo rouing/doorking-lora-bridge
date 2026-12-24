@@ -29,12 +29,12 @@
 
 static const char *TAG = "ota_mgr";
 
-#define OTA_TASK_STACK_BYTES   8192
-#define OTA_TASK_PRIO          5
-#define OTA_HTTP_SLICE_MS      5000
-#define OTA_STALL_TIMEOUT_MS   60000ULL
-#define OTA_MAX_DOWNLOAD_MS    900000ULL /* 15-minute total download deadline */
-#define OTA_CHUNK_BUF_BYTES    4096
+#define OTA_TASK_STACK_BYTES 8192
+#define OTA_TASK_PRIO 5
+#define OTA_HTTP_SLICE_MS 5000
+#define OTA_STALL_TIMEOUT_MS 60000ULL
+#define OTA_MAX_DOWNLOAD_MS 900000ULL /* 15-minute total download deadline */
+#define OTA_CHUNK_BUF_BYTES 4096
 
 static SemaphoreHandle_t s_ota_mutex = NULL;
 
@@ -95,10 +95,7 @@ bool ota_mgr_is_pending_verify(void)
     return st == ESP_OTA_IMG_PENDING_VERIFY;
 }
 
-static uint64_t now_ms(void)
-{
-    return (uint64_t)(esp_timer_get_time() / 1000ULL);
-}
+static uint64_t now_ms(void) { return (uint64_t)(esp_timer_get_time() / 1000ULL); }
 
 static bool hex_to_bytes32(const char *hex, uint8_t out[32])
 {
@@ -148,8 +145,8 @@ static bool is_abort_requested(void)
 }
 
 /* Return one chunk or EOF, retrying transport timeouts within the stall and total deadlines. */
-static int ota_http_read_chunk(esp_http_client_handle_t client, void *buf, int len,
-                               uint64_t download_start_ms, bool wdt_subscribed, bool *aborted)
+static int ota_http_read_chunk(esp_http_client_handle_t client, void *buf, int len, uint64_t download_start_ms,
+                               bool wdt_subscribed, bool *aborted)
 {
     uint64_t read_start_ms = now_ms();
     for (;;) {
@@ -180,11 +177,8 @@ static int ota_http_read_chunk(esp_http_client_handle_t client, void *buf, int l
     }
 }
 
-static void update_progress_state(
-    dks_ota_progress_throttle_t *throttle,
-    const char *release_id,
-    uint32_t bytes_written,
-    uint32_t total_bytes)
+static void update_progress_state(dks_ota_progress_throttle_t *throttle, const char *release_id, uint32_t bytes_written,
+                                  uint32_t total_bytes)
 {
     uint8_t pct = dks_ota_calc_percent(bytes_written, total_bytes);
     if (s_ota_mutex) {
@@ -296,8 +290,8 @@ static void ota_task(void *arg)
     }
 
     if (content_len != (int64_t)expected_size) {
-        ESP_LOGW(TAG, "OTA Content-Length mismatch (got=%" PRId64 ", expected=%" PRIu32 ")",
-                 content_len, expected_size);
+        ESP_LOGW(TAG, "OTA Content-Length mismatch (got=%" PRId64 ", expected=%" PRIu32 ")", content_len,
+                 expected_size);
         final_err = DKS_OTA_ERR_DOWNLOAD_FAILED;
         goto cleanup;
     }
@@ -306,8 +300,7 @@ static void ota_task(void *arg)
     uint64_t download_start_ms = now_ms();
     size_t hdr_len = 0U;
     while (hdr_len < DKS_OTA_APP_DESC_MIN_LEN) {
-        int r = ota_http_read_chunk(client, s_hdr_buf + hdr_len,
-                                    (int)(DKS_OTA_APP_DESC_MIN_LEN - hdr_len),
+        int r = ota_http_read_chunk(client, s_hdr_buf + hdr_len, (int)(DKS_OTA_APP_DESC_MIN_LEN - hdr_len),
                                     download_start_ms, wdt_subscribed, &aborted_by_req);
         if (r < 0) {
             final_err = DKS_OTA_ERR_DOWNLOAD_FAILED;
@@ -321,8 +314,7 @@ static void ota_task(void *arg)
         hdr_len += (size_t)r;
     }
 
-    dks_ota_err_t desc_err = dks_ota_check_app_desc(
-        s_hdr_buf, hdr_len, esp_app_get_description()->project_name);
+    dks_ota_err_t desc_err = dks_ota_check_app_desc(s_hdr_buf, hdr_len, esp_app_get_description()->project_name);
     if (desc_err != DKS_OTA_OK) {
         ESP_LOGE(TAG, "OTA image header check failed (%s)", dks_ota_err_code(desc_err));
         final_err = desc_err;
@@ -366,11 +358,8 @@ static void ota_task(void *arg)
 
     while (total_written < expected_size) {
         uint32_t remaining = expected_size - total_written;
-        int to_read = (remaining > (uint32_t)sizeof(s_chunk_buf))
-                          ? (int)sizeof(s_chunk_buf)
-                          : (int)remaining;
-        int r = ota_http_read_chunk(client, s_chunk_buf, to_read, download_start_ms,
-                                    wdt_subscribed, &aborted_by_req);
+        int to_read = (remaining > (uint32_t)sizeof(s_chunk_buf)) ? (int)sizeof(s_chunk_buf) : (int)remaining;
+        int r = ota_http_read_chunk(client, s_chunk_buf, to_read, download_start_ms, wdt_subscribed, &aborted_by_req);
         if (r < 0) {
             final_err = DKS_OTA_ERR_DOWNLOAD_FAILED;
             goto cleanup;
@@ -403,12 +392,9 @@ static void ota_task(void *arg)
     size_t sha_len = 0U;
     psa_status_t pst = psa_hash_finish(&hash_op, actual_sha, sizeof(actual_sha), &sha_len);
     hash_begun = false;
-    if (pst != PSA_SUCCESS || sha_len != 32U ||
-        !hex_to_bytes32(expected_sha256, expected_sha_bytes) ||
-        memcmp(actual_sha, expected_sha_bytes, 32U) != 0 ||
-        total_written != expected_size) {
-        ESP_LOGE(TAG, "OTA SHA-256 mismatch (written=%" PRIu32 "/%" PRIu32 ")",
-                 total_written, expected_size);
+    if (pst != PSA_SUCCESS || sha_len != 32U || !hex_to_bytes32(expected_sha256, expected_sha_bytes) ||
+        memcmp(actual_sha, expected_sha_bytes, 32U) != 0 || total_written != expected_size) {
+        ESP_LOGE(TAG, "OTA SHA-256 mismatch (written=%" PRIu32 "/%" PRIu32 ")", total_written, expected_size);
         final_err = DKS_OTA_ERR_SHA256_MISMATCH;
         goto cleanup;
     }
@@ -503,8 +489,7 @@ cleanup:
         }
     }
 
-    ESP_LOGI(TAG, "ota_task stack high-water mark: %u words",
-             (unsigned)uxTaskGetStackHighWaterMark(NULL));
+    ESP_LOGI(TAG, "ota_task stack high-water mark: %u words", (unsigned)uxTaskGetStackHighWaterMark(NULL));
 
     if (wdt_subscribed) {
         (void)esp_task_wdt_delete(NULL);
@@ -567,9 +552,9 @@ static void local_teardown_locked(const char *state)
     snprintf(s_state, sizeof(s_state), "%s", state);
 }
 
-esp_err_t ota_mgr_local_begin(ota_local_transport_t transport,
-                              const char *board_variant, size_t total_size, const char *sha256_hex,
-                              char *upload_token_out, size_t token_cap, char *err_out, size_t err_cap)
+esp_err_t ota_mgr_local_begin(ota_local_transport_t transport, const char *board_variant, size_t total_size,
+                              const char *sha256_hex, char *upload_token_out, size_t token_cap, char *err_out,
+                              size_t err_cap)
 {
     local_set_err(err_out, err_cap, "");
     if (!s_ota_mutex || !upload_token_out || token_cap < OTA_MGR_LOCAL_TOKEN_HEX_LEN + 1U) {
@@ -590,9 +575,8 @@ esp_err_t ota_mgr_local_begin(ota_local_transport_t transport,
     }
     dks_ota_err_t variant_err = dks_ota_validate_variant(board_variant, CONFIG_DKS_BOARD_VARIANT);
     if (variant_err != DKS_OTA_OK) {
-        local_set_err(err_out, err_cap, variant_err == DKS_OTA_ERR_VARIANT_MISMATCH
-                                           ? "variant_mismatch"
-                                           : dks_ota_err_code(variant_err));
+        local_set_err(err_out, err_cap,
+                      variant_err == DKS_OTA_ERR_VARIANT_MISMATCH ? "variant_mismatch" : dks_ota_err_code(variant_err));
         return ESP_ERR_INVALID_ARG;
     }
     const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
@@ -603,8 +587,8 @@ esp_err_t ota_mgr_local_begin(ota_local_transport_t transport,
     }
 
     wdt_mutex_take(s_ota_mutex, "s_ota_mutex");
-    dks_ota_err_t can_err = dks_ota_can_start_local(
-        s_active, s_local.active, ota_mgr_is_pending_verify(), total_size, part ? part->size : 0U);
+    dks_ota_err_t can_err = dks_ota_can_start_local(s_active, s_local.active, ota_mgr_is_pending_verify(), total_size,
+                                                    part ? part->size : 0U);
     if (can_err != DKS_OTA_OK) {
         xSemaphoreGive(s_ota_mutex);
         const char *msg = (can_err == DKS_OTA_ERR_IN_PROGRESS) ? "ota_busy" : dks_ota_err_code(can_err);
@@ -642,8 +626,7 @@ esp_err_t ota_mgr_local_begin(ota_local_transport_t transport,
     return ESP_OK;
 }
 
-esp_err_t ota_mgr_local_write(ota_local_transport_t transport,
-                              size_t offset, const uint8_t *data, size_t len,
+esp_err_t ota_mgr_local_write(ota_local_transport_t transport, size_t offset, const uint8_t *data, size_t len,
                               size_t *expected_offset_out, char *err_out, size_t err_cap)
 {
     local_set_err(err_out, err_cap, "");
@@ -655,23 +638,17 @@ esp_err_t ota_mgr_local_write(ota_local_transport_t transport,
     if (s_local.active && s_local.transport == transport && expected_offset_out) {
         *expected_offset_out = s_local.written;
     }
-    dks_ota_err_t werr = dks_ota_check_local_write(
-        s_local.active,
-        (dks_ota_local_transport_t)s_local.transport,
-        (dks_ota_local_transport_t)transport,
-        offset,
-        s_local.written,
-        len,
-        s_local.total);
+    dks_ota_err_t werr =
+        dks_ota_check_local_write(s_local.active, (dks_ota_local_transport_t)s_local.transport,
+                                  (dks_ota_local_transport_t)transport, offset, s_local.written, len, s_local.total);
     if (werr != DKS_OTA_OK || !data) {
         if (werr == DKS_OTA_OK) {
             werr = DKS_OTA_ERR_INVALID_SIZE;
         }
         xSemaphoreGive(s_ota_mutex);
         local_set_err(err_out, err_cap, dks_ota_err_code(werr));
-        return (werr == DKS_OTA_ERR_NOT_ACTIVE || werr == DKS_OTA_ERR_TRANSPORT_MISMATCH)
-                   ? ESP_ERR_INVALID_STATE
-                   : ESP_ERR_INVALID_ARG;
+        return (werr == DKS_OTA_ERR_NOT_ACTIVE || werr == DKS_OTA_ERR_TRANSPORT_MISMATCH) ? ESP_ERR_INVALID_STATE
+                                                                                          : ESP_ERR_INVALID_ARG;
     }
     bool wdt = (esp_task_wdt_status(NULL) == ESP_OK);
     esp_err_t rc = ESP_OK;
@@ -694,8 +671,8 @@ esp_err_t ota_mgr_local_write(ota_local_transport_t transport,
             xSemaphoreGive(s_ota_mutex);
             return ESP_OK;
         }
-        dks_ota_err_t desc_err = dks_ota_check_app_desc(
-            s_local.hdr_buf, s_local.hdr_len, esp_app_get_description()->project_name);
+        dks_ota_err_t desc_err =
+            dks_ota_check_app_desc(s_local.hdr_buf, s_local.hdr_len, esp_app_get_description()->project_name);
         if (desc_err != DKS_OTA_OK) {
             ESP_LOGE(TAG, "Local OTA header check failed (%s)", dks_ota_err_code(desc_err));
             local_teardown_locked("idle");
@@ -705,8 +682,7 @@ esp_err_t ota_mgr_local_write(ota_local_transport_t transport,
         }
         psa_hash_operation_t hash_init = PSA_HASH_OPERATION_INIT;
         s_local.hash = hash_init;
-        if (psa_crypto_init() != PSA_SUCCESS ||
-            psa_hash_setup(&s_local.hash, PSA_ALG_SHA_256) != PSA_SUCCESS) {
+        if (psa_crypto_init() != PSA_SUCCESS || psa_hash_setup(&s_local.hash, PSA_ALG_SHA_256) != PSA_SUCCESS) {
             local_teardown_locked("idle");
             xSemaphoreGive(s_ota_mutex);
             local_set_err(err_out, err_cap, "hash_failed");
@@ -792,12 +768,8 @@ esp_err_t ota_mgr_local_finish(ota_local_transport_t transport, char *err_out, s
     }
     wdt_mutex_take(s_ota_mutex, "s_ota_mutex");
     dks_ota_err_t ferr = dks_ota_check_local_finish(
-        s_local.active,
-        (dks_ota_local_transport_t)s_local.transport,
-        (dks_ota_local_transport_t)transport,
-        s_local.ota_begun && s_local.hdr_len >= DKS_OTA_APP_DESC_MIN_LEN,
-        s_local.written,
-        s_local.total);
+        s_local.active, (dks_ota_local_transport_t)s_local.transport, (dks_ota_local_transport_t)transport,
+        s_local.ota_begun && s_local.hdr_len >= DKS_OTA_APP_DESC_MIN_LEN, s_local.written, s_local.total);
     if (ferr == DKS_OTA_ERR_NOT_ACTIVE || ferr == DKS_OTA_ERR_TRANSPORT_MISMATCH) {
         xSemaphoreGive(s_ota_mutex);
         local_set_err(err_out, err_cap, dks_ota_err_code(ferr));
@@ -880,8 +852,7 @@ bool ota_mgr_local_verify_token(const char *token)
     }
     size_t n = strnlen(token, OTA_MGR_LOCAL_TOKEN_HEX_LEN + 1U);
     wdt_mutex_take(s_ota_mutex, "s_ota_mutex");
-    bool ok = s_local.active && s_local.transport == OTA_LOCAL_TRANSPORT_LAN &&
-              n == OTA_MGR_LOCAL_TOKEN_HEX_LEN;
+    bool ok = s_local.active && s_local.transport == OTA_LOCAL_TRANSPORT_LAN && n == OTA_MGR_LOCAL_TOKEN_HEX_LEN;
     if (ok) {
         uint8_t diff = 0U;
         for (size_t i = 0U; i < OTA_MGR_LOCAL_TOKEN_HEX_LEN; i++) {
@@ -904,14 +875,9 @@ bool ota_mgr_local_is_active(void)
     return a;
 }
 
-dks_ota_err_t ota_mgr_start(
-    const char *release_id,
-    const char *version,
-    const char *board_variant,
-    const char *sha256_hex,
-    uint32_t expected_size,
-    const char *ota_token,
-    const char **invalid_field_out)
+dks_ota_err_t ota_mgr_start(const char *release_id, const char *version, const char *board_variant,
+                            const char *sha256_hex, uint32_t expected_size, const char *ota_token,
+                            const char **invalid_field_out)
 {
     if (invalid_field_out) {
         *invalid_field_out = NULL;
@@ -940,8 +906,7 @@ dks_ota_err_t ota_mgr_start(
         }
         return DKS_OTA_ERR_INVALID_FIELD;
     }
-    if (!ota_token || ota_token[0] == '\0' ||
-        strnlen(ota_token, sizeof(s_ota_token)) >= sizeof(s_ota_token)) {
+    if (!ota_token || ota_token[0] == '\0' || strnlen(ota_token, sizeof(s_ota_token)) >= sizeof(s_ota_token)) {
         if (invalid_field_out) {
             *invalid_field_out = "otaToken";
         }
@@ -1079,8 +1044,7 @@ void ota_mgr_tick_rollback(void)
     }
 
     wdt_mutex_take(s_ota_mutex, "s_ota_mutex");
-    if (s_local.active &&
-        (uint64_t)(esp_timer_get_time() - s_local.last_activity_us) > OTA_LOCAL_IDLE_TIMEOUT_US) {
+    if (s_local.active && (uint64_t)(esp_timer_get_time() - s_local.last_activity_us) > OTA_LOCAL_IDLE_TIMEOUT_US) {
         ESP_LOGW(TAG, "Local OTA idle timeout; aborting");
         local_teardown_locked("idle");
     }

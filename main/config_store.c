@@ -56,7 +56,7 @@ static void ensure_mutex(void)
 
 static void fill_default_hostname(char *out, size_t out_size)
 {
-    uint8_t mac[6] = { 0 };
+    uint8_t mac[6] = {0};
     if (esp_efuse_mac_get_default(mac) == ESP_OK) {
         snprintf(out, out_size, "doorking-%02x%02x%02x", mac[3], mac[4], mac[5]);
     } else {
@@ -104,10 +104,7 @@ void config_store_defaults(bridge_config_t *cfg)
     cfg->linked = false;
 }
 
-bool config_store_is_host_allowed(const char *server_host)
-{
-    return dks_url_parse_host(server_host, NULL);
-}
+bool config_store_is_host_allowed(const char *server_host) { return dks_url_parse_host(server_host, NULL); }
 
 static bool is_valid_ntp_server(const char *s)
 {
@@ -126,10 +123,7 @@ static bool is_valid_ntp_server(const char *s)
     }
     for (size_t i = 0; i < len; i++) {
         unsigned char c = (unsigned char)s[i];
-        bool ok = (c >= 'a' && c <= 'z') ||
-                  (c >= 'A' && c <= 'Z') ||
-                  (c >= '0' && c <= '9') ||
-                  c == '.' || c == '-';
+        bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-';
         if (!ok) {
             return false;
         }
@@ -182,8 +176,7 @@ bool config_store_validate(const bridge_config_t *cfg)
     if (cfg->dns_primary[0] != '\0' && !dks_ipv4_parse(cfg->dns_primary, NULL)) {
         return false;
     }
-    if (cfg->dns_backup[0] != '\0' &&
-        (cfg->dns_primary[0] == '\0' || !dks_ipv4_parse(cfg->dns_backup, NULL))) {
+    if (cfg->dns_backup[0] != '\0' && (cfg->dns_primary[0] == '\0' || !dks_ipv4_parse(cfg->dns_backup, NULL))) {
         return false;
     }
     if (cfg->eth_phy_mode > 4U) {
@@ -316,14 +309,10 @@ esp_err_t config_store_load(void)
     size_t lu_user_len = sizeof(lu_user);
     size_t lu_salt_len = sizeof(lu_salt);
     size_t lu_ver_len = sizeof(lu_ver);
-    if (nvs_get_str(h, "lu_user", lu_user, &lu_user_len) == ESP_OK &&
-        lu_user[0] != '\0' &&
-        nvs_get_blob(h, "lu_salt", lu_salt, &lu_salt_len) == ESP_OK &&
-        lu_salt_len == DKS_SEC2_SALT_LEN &&
-        nvs_get_blob(h, "lu_ver", lu_ver, &lu_ver_len) == ESP_OK &&
-        lu_ver_len == DKS_SEC2_VERIFIER_LEN &&
-        nvs_get_u32(h, "lu_gen", &lu_gen) == ESP_OK &&
-        lu_gen > 0U) {
+    if (nvs_get_str(h, "lu_user", lu_user, &lu_user_len) == ESP_OK && lu_user[0] != '\0' &&
+        nvs_get_blob(h, "lu_salt", lu_salt, &lu_salt_len) == ESP_OK && lu_salt_len == DKS_SEC2_SALT_LEN &&
+        nvs_get_blob(h, "lu_ver", lu_ver, &lu_ver_len) == ESP_OK && lu_ver_len == DKS_SEC2_VERIFIER_LEN &&
+        nvs_get_u32(h, "lu_gen", &lu_gen) == ESP_OK && lu_gen > 0U) {
         lu_valid = true;
     }
 
@@ -332,8 +321,7 @@ esp_err_t config_store_load(void)
         trial_u8 = 0;
     }
     uint8_t last_chg_u8 = 0;
-    if (nvs_get_u8(h, "last_chg", &last_chg_u8) != ESP_OK ||
-        last_chg_u8 > (uint8_t)DKS_TRIAL_CHG_REVERTED) {
+    if (nvs_get_u8(h, "last_chg", &last_chg_u8) != ESP_OK || last_chg_u8 > (uint8_t)DKS_TRIAL_CHG_REVERTED) {
         last_chg_u8 = (uint8_t)DKS_TRIAL_CHG_NONE;
     }
     bool trial_active = (trial_u8 != 0);
@@ -343,8 +331,7 @@ esp_err_t config_store_load(void)
         memset(&prev, 0, sizeof(prev));
         size_t blob_sz = sizeof(prev);
         esp_err_t berr = nvs_get_blob(h, "prev_net", &prev, &blob_sz);
-        if (berr != ESP_OK || blob_sz != sizeof(config_prev_net_t) ||
-            prev.version != CONFIG_PREV_NET_VERSION) {
+        if (berr != ESP_OK || blob_sz != sizeof(config_prev_net_t) || prev.version != CONFIG_PREV_NET_VERSION) {
             ESP_LOGW(TAG, "Trial flag set without valid prev_net blob; clearing trial");
             trial_active = false;
             clear_bad_trial_nvs = true;
@@ -395,15 +382,10 @@ esp_err_t config_store_load(void)
     }
     xSemaphoreGive(s_cfg_mutex);
 
-    ESP_LOGI(TAG, "Config loaded: host=%s server=%s baud=%u %u%c%u configured=%d linked=%d",
-             loaded.hostname,
-             loaded.server_host[0] ? loaded.server_host : "(unset)",
-             (unsigned)DKS_FIXED_BAUD_RATE,
-             loaded.data_bits,
-             loaded.parity == 0 ? 'N' : (loaded.parity == 1 ? 'O' : 'E'),
-             loaded.stop_bits == 2 ? 2 : 1,
-             loaded.configured ? 1 : 0,
-             loaded.linked ? 1 : 0);
+    ESP_LOGI(TAG, "Config loaded: host=%s server=%s baud=%u %u%c%u configured=%d linked=%d", loaded.hostname,
+             loaded.server_host[0] ? loaded.server_host : "(unset)", (unsigned)DKS_FIXED_BAUD_RATE, loaded.data_bits,
+             loaded.parity == 0 ? 'N' : (loaded.parity == 1 ? 'O' : 'E'), loaded.stop_bits == 2 ? 2 : 1,
+             loaded.configured ? 1 : 0, loaded.linked ? 1 : 0);
     mbedtls_platform_zeroize(&loaded, sizeof(loaded));
     return ESP_OK;
 }
@@ -561,9 +543,7 @@ esp_err_t config_store_update(config_store_mutator_t fn, void *ctx)
     return err;
 }
 
-esp_err_t config_store_set_local_user(const char *username,
-                                      const uint8_t salt[16],
-                                      const uint8_t verifier[384],
+esp_err_t config_store_set_local_user(const char *username, const uint8_t salt[16], const uint8_t verifier[384],
                                       uint32_t generation)
 {
     if (!username || !salt || !verifier || generation == 0U) {
@@ -626,10 +606,7 @@ bool config_store_is_linked(void)
     return linked;
 }
 
-bool config_store_get_local_user(char *out_username,
-                                 size_t user_cap,
-                                 uint8_t out_salt[16],
-                                 uint8_t out_verifier[384],
+bool config_store_get_local_user(char *out_username, size_t user_cap, uint8_t out_salt[16], uint8_t out_verifier[384],
                                  uint32_t *out_generation)
 {
     ensure_mutex();

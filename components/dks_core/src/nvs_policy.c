@@ -16,16 +16,13 @@ dks_nvs_key_action_t dks_nvs_policy_on_key_read(dks_nvs_key_err_t err)
     }
 }
 
-dks_nvs_mount_action_t dks_nvs_policy_on_mount(dks_nvs_mount_err_t err,
-                                               uint8_t attempt)
+dks_nvs_mount_action_t dks_nvs_policy_on_mount(dks_nvs_mount_err_t err, uint8_t attempt)
 {
     if (err == DKS_NVS_MOUNT_ERR_OK) {
         return DKS_NVS_MOUNT_ACT_OK;
     }
 
-    if ((err == DKS_NVS_MOUNT_ERR_NO_FREE_PAGES ||
-         err == DKS_NVS_MOUNT_ERR_NEW_VERSION_FOUND) &&
-        attempt == 0U) {
+    if ((err == DKS_NVS_MOUNT_ERR_NO_FREE_PAGES || err == DKS_NVS_MOUNT_ERR_NEW_VERSION_FOUND) && attempt == 0U) {
         return DKS_NVS_MOUNT_ACT_ERASE_NVS_AND_RETRY;
     }
 

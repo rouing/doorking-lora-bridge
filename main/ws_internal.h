@@ -20,18 +20,18 @@
 extern "C" {
 #endif
 
-#define WS_SERIAL_WRITE_CHUNK      512
+#define WS_SERIAL_WRITE_CHUNK 512
 #define WS_SERIAL_WRITE_TIMEOUT_MS 2000
-#define WS_SEND_TIMEOUT_MS         2000
-#define WS_ERROR_RATE_LIMIT_US     (1000000LL)
-#define WS_MIN_VALID_EPOCH         1704067200LL /* 2024-01-01T00:00:00Z */
+#define WS_SEND_TIMEOUT_MS 2000
+#define WS_ERROR_RATE_LIMIT_US (1000000LL)
+#define WS_MIN_VALID_EPOCH 1704067200LL /* 2024-01-01T00:00:00Z */
 
-#define WS_OP_CONT   0x00
-#define WS_OP_TEXT   0x01
-#define WS_OP_BIN    0x02
-#define WS_OP_CLOSE  0x08
-#define WS_OP_PING   0x09
-#define WS_OP_PONG   0x0A
+#define WS_OP_CONT 0x00
+#define WS_OP_TEXT 0x01
+#define WS_OP_BIN 0x02
+#define WS_OP_CLOSE 0x08
+#define WS_OP_PING 0x09
+#define WS_OP_PONG 0x0A
 
 typedef enum {
     ERR_KIND_OVERFLOW = 0,
@@ -52,11 +52,11 @@ extern SemaphoreHandle_t s_flush_rx_done_sem;
 extern esp_websocket_client_handle_t s_client;
 
 /* Task handles targeted by direct-to-task notifications (replace single-consumer binary semaphores). */
-extern TaskHandle_t s_writer_task;      /* ws_serial_writer: ulTaskNotifyTake wake (TX ring has data) */
-extern TaskHandle_t s_text_tx_task;     /* ws_text_tx: ulTaskNotifyTake wake (text pacer has work) */
-extern TaskHandle_t s_supervisor_task;  /* ws_supervisor: bit-mask notifications below */
+extern TaskHandle_t s_writer_task;     /* ws_serial_writer: ulTaskNotifyTake wake (TX ring has data) */
+extern TaskHandle_t s_text_tx_task;    /* ws_text_tx: ulTaskNotifyTake wake (text pacer has work) */
+extern TaskHandle_t s_supervisor_task; /* ws_supervisor: bit-mask notifications below */
 #define WS_NOTIFY_BIT_CONN_DONE (1u << 0)
-#define WS_NOTIFY_BIT_KICK      (1u << 1)
+#define WS_NOTIFY_BIT_KICK (1u << 1)
 
 /* Shared connection / session / metrics state (protected by s_state_mutex) */
 extern bool s_connected;

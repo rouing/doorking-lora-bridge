@@ -68,7 +68,7 @@ static void test_log_page_uint32_wrap(void)
     dks_log_ring_init(&r, buf, sizeof(buf));
     r.write_seq = 0xFFFFFFF0U;
 
-    const char *p1 = "0123456789ABCDEF"; /* 16 bytes -> write_seq = 0x00000000 */
+    const char *p1 = "0123456789ABCDEF";                 /* 16 bytes -> write_seq = 0x00000000 */
     const char *p2 = "ghijklmnopqrstuvwxyz0123456789AB"; /* 32 bytes -> write_seq = 0x00000020 */
     dks_log_ring_append(&r, (const uint8_t *)p1, 16U);
     TEST_ASSERT_EQUAL_UINT32(0x00000000U, r.write_seq);
@@ -107,14 +107,7 @@ static void test_log_page_invalid_utf8_replaced(void)
     dks_log_ring_init(&r, buf, sizeof(buf));
 
     /* Valid "ok ", valid 2-byte UTF-8 C3 A9 ('é'), invalid 0x80, invalid surrogate ED A0 80, NUL 0x00, " end" */
-    const uint8_t raw[] = {
-        'o', 'k', ' ',
-        0xC3, 0xA9,
-        0x80,
-        0xED, 0xA0, 0x80,
-        0x00,
-        ' ', 'e', 'n', 'd'
-    };
+    const uint8_t raw[] = {'o', 'k', ' ', 0xC3, 0xA9, 0x80, 0xED, 0xA0, 0x80, 0x00, ' ', 'e', 'n', 'd'};
     dks_log_ring_append(&r, raw, sizeof(raw));
 
     char out[64];

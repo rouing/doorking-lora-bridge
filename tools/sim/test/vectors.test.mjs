@@ -51,14 +51,8 @@ test('claim_code.json: negative unhyphenated case and invalid formats', () => {
   assert.equal(isValidClaimCode(neg.canonicalClaimCode), true);
   assert.equal(isValidClaimCode(neg.unhyphenatedClaimCode), false);
 
-  const canonHash = computeClaimCodeHash(
-    claimVectors.deviceId,
-    neg.canonicalClaimCode,
-  );
-  const unhyphHash = computeClaimCodeHash(
-    claimVectors.deviceId,
-    neg.unhyphenatedClaimCode,
-  );
+  const canonHash = computeClaimCodeHash(claimVectors.deviceId, neg.canonicalClaimCode);
+  const unhyphHash = computeClaimCodeHash(claimVectors.deviceId, neg.unhyphenatedClaimCode);
   assert.equal(canonHash, neg.canonicalHash);
   assert.equal(unhyphHash, neg.unhyphenatedHash);
   assert.notEqual(canonHash, unhyphHash);

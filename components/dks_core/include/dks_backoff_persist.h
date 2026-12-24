@@ -7,9 +7,9 @@
 extern "C" {
 #endif
 
-#define DKS_BACKOFF_RTC_MAGIC          0x444B4231U /* "DKB1" */
-#define DKS_BACKOFF_PERSIST_MIN_WAIT_S 1800U       /* 30 min */
-#define DKS_BACKOFF_PERSIST_MAX_BTN_S  120U        /* 120 s */
+#define DKS_BACKOFF_RTC_MAGIC 0x444B4231U    /* "DKB1" */
+#define DKS_BACKOFF_PERSIST_MIN_WAIT_S 1800U /* 30 min */
+#define DKS_BACKOFF_PERSIST_MAX_BTN_S 120U   /* 120 s */
 
 typedef struct {
     uint32_t magic;
@@ -38,9 +38,7 @@ bool dks_backoff_should_persist(uint32_t total_wait_s, bool mandated);
  * Stores wait_remaining_s as given (caller passes 0 for non-persisted waits).
  * pending_btn_remaining_s is clamped to <= 120 s.
  */
-bool dks_backoff_persist_encode(uint32_t server_url_hash,
-                                uint32_t wait_remaining_s,
-                                uint32_t pending_btn_remaining_s,
+bool dks_backoff_persist_encode(uint32_t server_url_hash, uint32_t wait_remaining_s, uint32_t pending_btn_remaining_s,
                                 dks_backoff_rtc_record_t *out_rec);
 
 /**
@@ -48,10 +46,8 @@ bool dks_backoff_persist_encode(uint32_t server_url_hash,
  * Returns false if magic/CRC is invalid or server_url_hash does not match expected_url_hash.
  * Returns any decoded wait_remaining_s as stored; pending_btn_remaining_s is clamped to <= 120 s.
  */
-bool dks_backoff_persist_decode(const dks_backoff_rtc_record_t *rec,
-                                uint32_t expected_url_hash,
-                                uint32_t *wait_remaining_s_out,
-                                uint32_t *pending_btn_remaining_s_out);
+bool dks_backoff_persist_decode(const dks_backoff_rtc_record_t *rec, uint32_t expected_url_hash,
+                                uint32_t *wait_remaining_s_out, uint32_t *pending_btn_remaining_s_out);
 
 /**
  * Zeroize RTC backoff record.

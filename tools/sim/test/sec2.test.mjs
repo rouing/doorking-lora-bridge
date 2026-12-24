@@ -35,7 +35,13 @@ function makeSrpCred(username, password) {
   };
 }
 
-function runLanSec2Handshake(device, username, password, nowMs = Date.now(), cookieSessionId = null) {
+function runLanSec2Handshake(
+  device,
+  username,
+  password,
+  nowMs = Date.now(),
+  cookieSessionId = null,
+) {
   const { a, ABuf } = srpClientCreateA();
   const r0 = device.handleLanSec2Session({
     cookieSessionId,
@@ -74,7 +80,11 @@ export function inspectSetupPageSec2Readiness(htmlPath = SETUP_HTML_PATH) {
   const openIdx = html.indexOf('<script>');
   const closeIdx = html.indexOf('</script>');
   assert.ok(openIdx !== -1 && closeIdx > openIdx, 'expected exact 1 <script> in setup_page.html');
-  assert.equal(html.indexOf('<script>', openIdx + 8), -1, 'expected exact 1 <script> in setup_page.html');
+  assert.equal(
+    html.indexOf('<script>', openIdx + 8),
+    -1,
+    'expected exact 1 <script> in setup_page.html',
+  );
   const script = html.slice(openIdx + '<script>'.length, closeIdx);
   const hasSec2Markers =
     script.includes('/api/prov/sec2/session') && script.includes('/api/prov/sec2/cmd');
@@ -228,7 +238,13 @@ test('RC-22: local_auth_grant is RAM-only, single-use, validated, and cleared on
     assert.equal(device.localAuthGrant, null);
 
     // Second handshake with the same grant fails; break-glass user works
-    const hs2 = runLanSec2Handshake(device, grantCred.username, grantCred.password, Date.now(), hs1.cookieId);
+    const hs2 = runLanSec2Handshake(
+      device,
+      grantCred.username,
+      grantCred.password,
+      Date.now(),
+      hs1.cookieId,
+    );
     assert.equal(hs2.ok, false);
     assert.equal(hs2.status, 401);
     assert.equal(hs2.body.error, 'sec2_auth_failed');

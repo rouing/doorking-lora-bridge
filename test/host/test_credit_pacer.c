@@ -43,7 +43,4 @@ static void test_credit_pacer_200ms_and_zero_rule(void)
     TEST_ASSERT_EQUAL_INT64(INT64_MAX, dks_credit_pacer_next_due_us(&p, 0U));
 }
 
-void register_credit_pacer_tests(void)
-{
-    RUN_TEST(test_credit_pacer_200ms_and_zero_rule);
-}
+void register_credit_pacer_tests(void) { RUN_TEST(test_credit_pacer_200ms_and_zero_rule); }

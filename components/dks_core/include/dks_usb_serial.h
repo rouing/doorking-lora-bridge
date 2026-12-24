@@ -21,15 +21,13 @@ typedef struct {
     const char *name;
 } dks_usb_allow_entry_t;
 
-#define DKS_CP210X_REQ_TYPE_OUT     0x41U
-#define DKS_CP210X_REQ_IFC_ENABLE   0x00U
+#define DKS_CP210X_REQ_TYPE_OUT 0x41U
+#define DKS_CP210X_REQ_IFC_ENABLE 0x00U
 #define DKS_CP210X_REQ_SET_LINE_CTL 0x03U
-#define DKS_CP210X_REQ_SET_MHS      0x07U
+#define DKS_CP210X_REQ_SET_MHS 0x07U
 #define DKS_CP210X_REQ_SET_BAUDRATE 0x1EU
 
-const dks_usb_allow_entry_t *dks_usb_allowlist_match(const dks_usb_allow_entry_t *entries,
-                                                     size_t count,
-                                                     uint16_t vid,
+const dks_usb_allow_entry_t *dks_usb_allowlist_match(const dks_usb_allow_entry_t *entries, size_t count, uint16_t vid,
                                                      uint16_t pid);
 
 uint16_t dks_cp210x_encode_line_ctl(uint8_t data_bits, uint8_t parity, uint8_t stop_bits);

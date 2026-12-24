@@ -26,10 +26,7 @@ static bool has_forbidden_host_chars(const char *s, size_t len)
     return false;
 }
 
-bool dks_http_check_host(const char *host_hdr,
-                         const char *current_ip,
-                         const char *hostname,
-                         char *bare_host_out,
+bool dks_http_check_host(const char *host_hdr, const char *current_ip, const char *hostname, char *bare_host_out,
                          size_t bare_host_size)
 {
     if (bare_host_out && bare_host_size > 0U) {
@@ -69,8 +66,7 @@ bool dks_http_check_host(const char *host_hdr,
         size_t hn_len = strlen(hostname);
         static const char k_local[] = ".local";
         size_t local_len = sizeof(k_local) - 1U;
-        if (bare_len == hn_len + local_len &&
-            ascii_ieq(host_hdr, hostname, hn_len) &&
+        if (bare_len == hn_len + local_len && ascii_ieq(host_hdr, hostname, hn_len) &&
             ascii_ieq(host_hdr + hn_len, k_local, local_len)) {
             matched = true;
         }
@@ -145,7 +141,4 @@ bool dks_http_check_json_content_type(const char *ct_hdr)
     return (*p == '\0' || *p == ';');
 }
 
-bool dks_http_check_bridge_header(const char *hdr)
-{
-    return hdr != NULL && strcmp(hdr, "1") == 0;
-}
+bool dks_http_check_bridge_header(const char *hdr) { return hdr != NULL && strcmp(hdr, "1") == 0; }

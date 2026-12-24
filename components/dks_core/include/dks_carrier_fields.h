@@ -25,9 +25,7 @@ typedef enum {
  *   `hostname`: allowed on all carriers.
  * - `baudRate` and any unknown field: refused on all carriers.
  */
-bool dks_carrier_field_allowed(dks_prov_carrier_t carrier,
-                               bool wireless_enabled,
-                               const char *field_name);
+bool dks_carrier_field_allowed(dks_prov_carrier_t carrier, bool wireless_enabled, const char *field_name);
 
 /**
  * True iff a provisioning carrier is transported over BLE.

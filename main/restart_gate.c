@@ -25,10 +25,7 @@ static dks_port_state_t current_port_state(void)
     return DKS_PORT_FREE;
 }
 
-bool dks_restart_gate_is_pending(void)
-{
-    return atomic_load(&s_restart_pending);
-}
+bool dks_restart_gate_is_pending(void) { return atomic_load(&s_restart_pending); }
 
 dks_restart_action_t dks_restart_gate_check(dks_restart_kind_t kind)
 {
@@ -50,26 +47,20 @@ dks_restart_action_t dks_restart_gate_reserve(dks_restart_kind_t kind)
     return act;
 }
 
-void dks_restart_gate_release(void)
-{
-    atomic_store(&s_restart_pending, false);
-}
+void dks_restart_gate_release(void) { atomic_store(&s_restart_pending, false); }
 
-static esp_err_t restart_exec_reserved(dks_restart_reason_t reason,
-                                       dks_restart_kind_t kind,
+static esp_err_t restart_exec_reserved(dks_restart_reason_t reason, dks_restart_kind_t kind,
                                        dks_pre_restart_cb_t pre_restart_cb)
 {
     dks_restart_action_t act = dks_restart_gate_check(kind);
     if (act == DKS_RESTART_REFUSE_SESSION_OPEN || act == DKS_RESTART_REFUSE_BUSY) {
         atomic_store(&s_restart_pending, false);
-        ESP_LOGW(TAG, "Restart refused (reason=%d, kind=%d, action=%d)",
-                 (int)reason, (int)kind, (int)act);
+        ESP_LOGW(TAG, "Restart refused (reason=%d, kind=%d, action=%d)", (int)reason, (int)kind, (int)act);
         return ESP_ERR_INVALID_STATE;
     }
 
     while (act == DKS_RESTART_WAIT_RCT) {
-        ESP_LOGI(TAG, "Restart waiting for active serial port transaction/session (reason=%d)",
-                 (int)reason);
+        ESP_LOGI(TAG, "Restart waiting for active serial port transaction/session (reason=%d)", (int)reason);
         (void)esp_task_wdt_reset();
         vTaskDelay(pdMS_TO_TICKS(1000));
         act = dks_restart_gate_check(kind);
@@ -79,8 +70,7 @@ static esp_err_t restart_exec_reserved(dks_restart_reason_t reason,
         pre_restart_cb();
     }
 
-    if (reason == DKS_RESTART_REASON_RESET_SETTINGS ||
-        reason == DKS_RESTART_REASON_FACTORY_RESET) {
+    if (reason == DKS_RESTART_REASON_RESET_SETTINGS || reason == DKS_RESTART_REASON_FACTORY_RESET) {
         ws_bridge_clear_rtc_backoff();
     } else {
         ws_bridge_flush_rtc_state();
@@ -91,15 +81,14 @@ static esp_err_t restart_exec_reserved(dks_restart_reason_t reason,
     return ESP_OK;
 }
 
-esp_err_t dks_restart_with_hook(dks_restart_reason_t reason,
-                                dks_restart_kind_t kind,
+esp_err_t dks_restart_with_hook(dks_restart_reason_t reason, dks_restart_kind_t kind,
                                 dks_pre_restart_cb_t pre_restart_cb)
 {
     bool expected = false;
     bool we_reserved = atomic_compare_exchange_strong(&s_restart_pending, &expected, true);
     if (!we_reserved) {
-        ESP_LOGW(TAG, "Restart already pending; refusing concurrent restart (reason=%d, kind=%d)",
-                 (int)reason, (int)kind);
+        ESP_LOGW(TAG, "Restart already pending; refusing concurrent restart (reason=%d, kind=%d)", (int)reason,
+                 (int)kind);
         return ESP_ERR_INVALID_STATE;
     }
 
@@ -161,9 +150,7 @@ esp_err_t dks_restart_gate_commit_ms(dks_restart_reason_t reason, uint32_t delay
     return ESP_OK;
 }
 
-esp_err_t dks_restart_schedule_ms(dks_restart_reason_t reason,
-                                  dks_restart_kind_t kind,
-                                  uint32_t delay_ms)
+esp_err_t dks_restart_schedule_ms(dks_restart_reason_t reason, dks_restart_kind_t kind, uint32_t delay_ms)
 {
     bool expected = false;
     if (!atomic_compare_exchange_strong(&s_restart_pending, &expected, true)) {

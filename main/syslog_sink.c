@@ -20,14 +20,14 @@
  * cause unbounded recursion or deadlock.
  */
 
-#define SYSLOG_QUEUE_DEPTH        32U
-#define SYSLOG_TASK_STACK_BYTES   3072U
-#define SYSLOG_TASK_PRIO          (tskIDLE_PRIORITY + 1U)
-#define SYSLOG_DNS_REFRESH_US     (60LL * 1000000LL)
-#define SYSLOG_DNS_RETRY_US       (5LL * 1000000LL)
-#define SYSLOG_DEFAULT_PORT       514U
-#define SYSLOG_HOSTNAME_MAX       64U
-#define SYSLOG_APP_NAME           "dks-bridge"
+#define SYSLOG_QUEUE_DEPTH 32U
+#define SYSLOG_TASK_STACK_BYTES 3072U
+#define SYSLOG_TASK_PRIO (tskIDLE_PRIORITY + 1U)
+#define SYSLOG_DNS_REFRESH_US (60LL * 1000000LL)
+#define SYSLOG_DNS_RETRY_US (5LL * 1000000LL)
+#define SYSLOG_DEFAULT_PORT 514U
+#define SYSLOG_HOSTNAME_MAX 64U
+#define SYSLOG_APP_NAME "dks-bridge"
 
 typedef struct {
     uint8_t severity;
@@ -184,14 +184,8 @@ static void syslog_sender_task(void *arg)
         }
 
         int64_t epoch_s = (int64_t)time(NULL);
-        size_t pkt_len = dks_syslog_format(
-            pkt, sizeof(pkt),
-            DKS_SYSLOG_FACILITY_LOCAL0,
-            item.severity,
-            epoch_s,
-            hostname,
-            SYSLOG_APP_NAME,
-            item.line);
+        size_t pkt_len = dks_syslog_format(pkt, sizeof(pkt), DKS_SYSLOG_FACILITY_LOCAL0, item.severity, epoch_s,
+                                           hostname, SYSLOG_APP_NAME, item.line);
 
         if (pkt_len == 0U) {
             continue;
@@ -203,8 +197,7 @@ static void syslog_sender_task(void *arg)
         dest.sin_port = htons(port);
         dest.sin_addr = cached_ip;
 
-        ssize_t sent = sendto(sock, pkt, pkt_len, 0,
-                              (const struct sockaddr *)&dest, sizeof(dest));
+        ssize_t sent = sendto(sock, pkt, pkt_len, 0, (const struct sockaddr *)&dest, sizeof(dest));
         if (sent < 0) {
             int err = errno;
             if (err != EAGAIN && err != EWOULDBLOCK && err != ENOMEM) {
@@ -236,13 +229,8 @@ void syslog_sink_init(void)
         return;
     }
 
-    BaseType_t rc = xTaskCreate(
-        syslog_sender_task,
-        "syslog_sink",
-        SYSLOG_TASK_STACK_BYTES,
-        NULL,
-        SYSLOG_TASK_PRIO,
-        &s_task);
+    BaseType_t rc =
+        xTaskCreate(syslog_sender_task, "syslog_sink", SYSLOG_TASK_STACK_BYTES, NULL, SYSLOG_TASK_PRIO, &s_task);
     if (rc != pdPASS) {
         vQueueDelete(s_queue);
         s_queue = NULL;

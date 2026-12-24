@@ -26,12 +26,12 @@
 #endif
 
 #define NET_DIAG_PING_DEFAULT_COUNT 4U
-#define NET_DIAG_PING_MAX_COUNT     20U
-#define NET_DIAG_PING_INTERVAL_MS   1000U
-#define NET_DIAG_PING_TIMEOUT_MS    1000U
-#define NET_DIAG_WDT_SLICE_MS       1000U
+#define NET_DIAG_PING_MAX_COUNT 20U
+#define NET_DIAG_PING_INTERVAL_MS 1000U
+#define NET_DIAG_PING_TIMEOUT_MS 1000U
+#define NET_DIAG_WDT_SLICE_MS 1000U
 #define NET_DIAG_PING_STOP_WAIT_SLICES 10U
-#define NET_DIAG_LINE_BUF_SZ        256U
+#define NET_DIAG_LINE_BUF_SZ 256U
 
 typedef struct {
     net_diag_print_fn print_cb;
@@ -43,8 +43,7 @@ typedef struct {
     uint32_t recv_count;
 } net_diag_ping_ctx_t;
 
-static void diag_printf(net_diag_print_fn cb, void *ctx, const char *fmt, ...)
-    __attribute__((format(printf, 3, 4)));
+static void diag_printf(net_diag_print_fn cb, void *ctx, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 
 static void diag_printf(net_diag_print_fn cb, void *ctx, const char *fmt, ...)
 {
@@ -88,8 +87,7 @@ static void ping_on_success(esp_ping_handle_t hdl, void *args)
         snprintf(ip_buf, sizeof(ip_buf), "?");
     }
 
-    diag_printf(pctx->print_cb, pctx->user_ctx,
-                "%" PRIu32 " bytes from %s: icmp_seq=%u ttl=%u time=%" PRIu32 " ms",
+    diag_printf(pctx->print_cb, pctx->user_ctx, "%" PRIu32 " bytes from %s: icmp_seq=%u ttl=%u time=%" PRIu32 " ms",
                 recv_len, ip_buf, (unsigned)seqno, (unsigned)ttl, elapsed_ms);
 }
 
@@ -108,9 +106,7 @@ static void ping_on_timeout(esp_ping_handle_t hdl, void *args)
         snprintf(ip_buf, sizeof(ip_buf), "?");
     }
 
-    diag_printf(pctx->print_cb, pctx->user_ctx,
-                "Request timeout for icmp_seq=%u (%s)",
-                (unsigned)seqno, ip_buf);
+    diag_printf(pctx->print_cb, pctx->user_ctx, "Request timeout for icmp_seq=%u (%s)", (unsigned)seqno, ip_buf);
 }
 
 static void ping_on_end(esp_ping_handle_t hdl, void *args)
@@ -162,9 +158,7 @@ static bool is_esp_ip_unset(const esp_ip_addr_t *addr)
     }
 #if CONFIG_LWIP_IPV6
     if (addr->type == ESP_IPADDR_TYPE_V6) {
-        return (addr->u_addr.ip6.addr[0] == 0U &&
-                addr->u_addr.ip6.addr[1] == 0U &&
-                addr->u_addr.ip6.addr[2] == 0U &&
+        return (addr->u_addr.ip6.addr[0] == 0U && addr->u_addr.ip6.addr[1] == 0U && addr->u_addr.ip6.addr[2] == 0U &&
                 addr->u_addr.ip6.addr[3] == 0U);
     }
 #endif
@@ -202,8 +196,7 @@ esp_err_t net_diag_ping(const char *host, uint32_t count, net_diag_print_fn prin
             freeaddrinfo(res);
         }
 #if LWIP_NETDB_HAS_GAI_STRERROR
-        diag_printf(print_cb, ctx, "ping: cannot resolve %s: %s (err=%d)",
-                    host, gai_strerror(gai_err), gai_err);
+        diag_printf(print_cb, ctx, "ping: cannot resolve %s: %s (err=%d)", host, gai_strerror(gai_err), gai_err);
 #else
         diag_printf(print_cb, ctx, "ping: cannot resolve %s (err=%d)", host, gai_err);
 #endif
@@ -274,8 +267,7 @@ esp_err_t net_diag_ping(const char *host, uint32_t count, net_diag_print_fn prin
     if (!ipaddr_ntoa_r(&target_addr, target_ip, sizeof(target_ip))) {
         snprintf(target_ip, sizeof(target_ip), "?");
     }
-    diag_printf(print_cb, ctx, "PING %s (%s): %" PRIu32 " data bytes",
-                host, target_ip, ping_cfg.data_size);
+    diag_printf(print_cb, ctx, "PING %s (%s): %" PRIu32 " data bytes", host, target_ip, ping_cfg.data_size);
 
     esp_ping_handle_t ping_hdl = NULL;
     esp_err_t err = esp_ping_new_session(&ping_cfg, &cbs, &ping_hdl);
@@ -334,8 +326,7 @@ esp_err_t net_diag_ping(const char *host, uint32_t count, net_diag_print_fn prin
     uint32_t avg_ms = (pctx->ok_replies > 0U) ? (pctx->sum_rtt_ms / pctx->ok_replies) : 0U;
     free(pctx);
 
-    diag_printf(print_cb, ctx,
-                "%" PRIu32 " transmitted, %" PRIu32 " received, %" PRIu32 "%% loss, avg %" PRIu32 " ms",
+    diag_printf(print_cb, ctx, "%" PRIu32 " transmitted, %" PRIu32 " received, %" PRIu32 "%% loss, avg %" PRIu32 " ms",
                 sent, recv, loss_pct, avg_ms);
 
     (void)esp_task_wdt_reset();
@@ -367,8 +358,7 @@ esp_err_t net_diag_lookup(const char *host, net_diag_print_fn print_cb, void *ct
             freeaddrinfo(res);
         }
 #if LWIP_NETDB_HAS_GAI_STRERROR
-        diag_printf(print_cb, ctx, "lookup %s failed: %s (err=%d)",
-                    host, gai_strerror(gai_err), gai_err);
+        diag_printf(print_cb, ctx, "lookup %s failed: %s (err=%d)", host, gai_strerror(gai_err), gai_err);
 #else
         diag_printf(print_cb, ctx, "lookup %s failed: err=%d", host, gai_err);
 #endif
@@ -412,23 +402,18 @@ esp_err_t net_diag_print_info(net_diag_print_fn print_cb, void *ctx)
 {
     size_t if_count = 0U;
 
-    for (esp_netif_t *netif = esp_netif_next_unsafe(NULL);
-         netif != NULL;
-         netif = esp_netif_next_unsafe(netif)) {
+    for (esp_netif_t *netif = esp_netif_next_unsafe(NULL); netif != NULL; netif = esp_netif_next_unsafe(netif)) {
         if_count++;
         const char *ifkey = esp_netif_get_ifkey(netif);
         const char *desc = esp_netif_get_desc(netif);
         bool up = esp_netif_is_netif_up(netif);
 
-        diag_printf(print_cb, ctx, "Interface %s (%s): %s",
-                    ifkey ? ifkey : "?",
-                    desc ? desc : "-",
-                    up ? "UP" : "DOWN");
+        diag_printf(print_cb, ctx, "Interface %s (%s): %s", ifkey ? ifkey : "?", desc ? desc : "-", up ? "UP" : "DOWN");
 
         uint8_t mac[6] = {0};
         if (esp_netif_get_mac(netif, mac) == ESP_OK) {
-            diag_printf(print_cb, ctx, "  MAC: %02x:%02x:%02x:%02x:%02x:%02x",
-                        mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+            diag_printf(print_cb, ctx, "  MAC: %02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2], mac[3], mac[4],
+                        mac[5]);
         }
 
         esp_netif_ip_info_t ip_info;
@@ -440,8 +425,7 @@ esp_err_t net_diag_print_info(net_diag_print_fn print_cb, void *ctx)
             format_esp_ip4(&ip_info.ip, ip_buf, sizeof(ip_buf));
             format_esp_ip4(&ip_info.netmask, mask_buf, sizeof(mask_buf));
             format_esp_ip4(&ip_info.gw, gw_buf, sizeof(gw_buf));
-            diag_printf(print_cb, ctx, "  IPv4: %s  mask: %s  gw: %s",
-                        ip_buf, mask_buf, gw_buf);
+            diag_printf(print_cb, ctx, "  IPv4: %s  mask: %s  gw: %s", ip_buf, mask_buf, gw_buf);
         }
 
         esp_netif_dns_info_t dns_main;
@@ -451,8 +435,7 @@ esp_err_t net_diag_print_info(net_diag_print_fn print_cb, void *ctx)
         char dns1_buf[IPADDR_STRLEN_MAX] = "-";
         char dns2_buf[IPADDR_STRLEN_MAX] = "-";
 
-        if (esp_netif_get_dns_info(netif, ESP_NETIF_DNS_MAIN, &dns_main) == ESP_OK &&
-            !is_esp_ip_unset(&dns_main.ip)) {
+        if (esp_netif_get_dns_info(netif, ESP_NETIF_DNS_MAIN, &dns_main) == ESP_OK && !is_esp_ip_unset(&dns_main.ip)) {
             format_esp_ip_addr(&dns_main.ip, dns1_buf, sizeof(dns1_buf));
         }
         if (esp_netif_get_dns_info(netif, ESP_NETIF_DNS_BACKUP, &dns_backup) == ESP_OK &&
@@ -466,11 +449,11 @@ esp_err_t net_diag_print_info(net_diag_print_fn print_cb, void *ctx)
         int ip6_count = esp_netif_get_all_ip6(netif, ip6_addrs);
         for (int i = 0; i < ip6_count; i++) {
             esp_ip6_addr_type_t addr_type = esp_netif_ip6_get_addr_type(&ip6_addrs[i]);
-            const char *scope = (addr_type == ESP_IP6_ADDR_IS_LINK_LOCAL) ? "link-local"
-                              : (addr_type == ESP_IP6_ADDR_IS_GLOBAL) ? "global"
-                              : (addr_type == ESP_IP6_ADDR_IS_UNIQUE_LOCAL) ? "ula"
-                              : (addr_type == ESP_IP6_ADDR_IS_SITE_LOCAL) ? "site-local"
-                              : "other";
+            const char *scope = (addr_type == ESP_IP6_ADDR_IS_LINK_LOCAL)     ? "link-local"
+                                : (addr_type == ESP_IP6_ADDR_IS_GLOBAL)       ? "global"
+                                : (addr_type == ESP_IP6_ADDR_IS_UNIQUE_LOCAL) ? "ula"
+                                : (addr_type == ESP_IP6_ADDR_IS_SITE_LOCAL)   ? "site-local"
+                                                                              : "other";
             char ip6_buf[INET6_ADDRSTRLEN] = {0};
             if (inet_ntop(AF_INET6, ip6_addrs[i].addr, ip6_buf, sizeof(ip6_buf))) {
                 diag_printf(print_cb, ctx, "  IPv6 (%s): %s", scope, ip6_buf);
@@ -483,8 +466,7 @@ esp_err_t net_diag_print_info(net_diag_print_fn print_cb, void *ctx)
             eth_mgr_get_status(&eth_st);
             if (eth_st.initialized) {
                 if (eth_st.link_up) {
-                    diag_printf(print_cb, ctx, "  PHY: link UP (%u Mbps, %s duplex)",
-                                (unsigned)eth_st.speed_mbps,
+                    diag_printf(print_cb, ctx, "  PHY: link UP (%u Mbps, %s duplex)", (unsigned)eth_st.speed_mbps,
                                 eth_st.full_duplex ? "full" : "half");
                 } else {
                     diag_printf(print_cb, ctx, "  PHY: link DOWN");
@@ -500,13 +482,9 @@ esp_err_t net_diag_print_info(net_diag_print_fn print_cb, void *ctx)
                 char ssid[33];
                 memcpy(ssid, ap_info.ssid, 32U);
                 ssid[32] = '\0';
-                diag_printf(print_cb, ctx,
-                            "  Wi-Fi: SSID=\"%s\" BSSID=%02x:%02x:%02x:%02x:%02x:%02x ch=%u rssi=%d dBm",
-                            ssid,
-                            ap_info.bssid[0], ap_info.bssid[1], ap_info.bssid[2],
-                            ap_info.bssid[3], ap_info.bssid[4], ap_info.bssid[5],
-                            (unsigned)ap_info.primary,
-                            (int)ap_info.rssi);
+                diag_printf(print_cb, ctx, "  Wi-Fi: SSID=\"%s\" BSSID=%02x:%02x:%02x:%02x:%02x:%02x ch=%u rssi=%d dBm",
+                            ssid, ap_info.bssid[0], ap_info.bssid[1], ap_info.bssid[2], ap_info.bssid[3],
+                            ap_info.bssid[4], ap_info.bssid[5], (unsigned)ap_info.primary, (int)ap_info.rssi);
             } else {
                 diag_printf(print_cb, ctx, "  Wi-Fi: not associated");
             }

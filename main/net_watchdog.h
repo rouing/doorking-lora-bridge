@@ -7,10 +7,10 @@
 extern "C" {
 #endif
 
-#define NET_WDT_MAX_REBOOTS       2U
+#define NET_WDT_MAX_REBOOTS 2U
 #define NET_WDT_DEFAULT_TIMEOUT_S 600U
-#define NET_WDT_MIN_TIMEOUT_S     120U
-#define NET_WDT_MAX_TIMEOUT_S     3600U
+#define NET_WDT_MIN_TIMEOUT_S 120U
+#define NET_WDT_MAX_TIMEOUT_S 3600U
 
 typedef struct {
     bool enabled;

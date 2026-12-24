@@ -8,14 +8,14 @@
 extern "C" {
 #endif
 
-#define DKS_SEC2_IDLE_TIMEOUT_S     300U
-#define DKS_SEC2_SALT_LEN           16U
-#define DKS_SEC2_VERIFIER_LEN       384U
-#define DKS_SEC2_GRANT_ID_MAX       65U  /* 1..64 ASCII + NUL */
-#define DKS_SEC2_USERNAME_MAX       33U  /* 1..32 printable ASCII + NUL */
-#define DKS_SEC2_LOCKOUT_THRESHOLD  5U
-#define DKS_SEC2_LOCKOUT_S          60U
-#define DKS_SEC2_CMD_MIN_PAYLOAD    17U  /* > 16 bytes (security2.c:552 underflow guard) */
+#define DKS_SEC2_IDLE_TIMEOUT_S 300U
+#define DKS_SEC2_SALT_LEN 16U
+#define DKS_SEC2_VERIFIER_LEN 384U
+#define DKS_SEC2_GRANT_ID_MAX 65U /* 1..64 ASCII + NUL */
+#define DKS_SEC2_USERNAME_MAX 33U /* 1..32 printable ASCII + NUL */
+#define DKS_SEC2_LOCKOUT_THRESHOLD 5U
+#define DKS_SEC2_LOCKOUT_S 60U
+#define DKS_SEC2_CMD_MIN_PAYLOAD 17U /* > 16 bytes (security2.c:552 underflow guard) */
 
 typedef enum {
     DKS_SEC2_TRANSPORT_LAN = 0,
@@ -127,20 +127,12 @@ bool dks_sec2_decode_salt_b64(const char *b64, uint8_t out_salt[DKS_SEC2_SALT_LE
 bool dks_sec2_decode_verifier_b64(const char *b64, uint8_t out_verifier[DKS_SEC2_VERIFIER_LEN]);
 
 /* Install or replace the RAM-only single-use online grant (RC-22). */
-bool dks_sec2_set_grant(
-    dks_sec2_mgr_t *mgr,
-    const char *grant_id,
-    const uint8_t salt[DKS_SEC2_SALT_LEN],
-    const uint8_t verifier[DKS_SEC2_VERIFIER_LEN],
-    uint64_t expires_uptime_s);
+bool dks_sec2_set_grant(dks_sec2_mgr_t *mgr, const char *grant_id, const uint8_t salt[DKS_SEC2_SALT_LEN],
+                        const uint8_t verifier[DKS_SEC2_VERIFIER_LEN], uint64_t expires_uptime_s);
 
 /* Install or replace the persisted break-glass user (RC-23). */
-bool dks_sec2_set_break_glass_user(
-    dks_sec2_mgr_t *mgr,
-    const char *username,
-    const uint8_t salt[DKS_SEC2_SALT_LEN],
-    const uint8_t verifier[DKS_SEC2_VERIFIER_LEN],
-    uint32_t generation);
+bool dks_sec2_set_break_glass_user(dks_sec2_mgr_t *mgr, const char *username, const uint8_t salt[DKS_SEC2_SALT_LEN],
+                                   const uint8_t verifier[DKS_SEC2_VERIFIER_LEN], uint32_t generation);
 
 /* Clear the RAM-only online grant (e.g. on WS disconnect). */
 void dks_sec2_on_ws_disconnect(dks_sec2_mgr_t *mgr);
@@ -156,30 +148,19 @@ uint32_t dks_sec2_tick(dks_sec2_mgr_t *mgr, uint64_t now_s);
  * Evaluate an incoming Security 2 request against PC-17 state table, lockout/backoff,
  * idle timeout, and the >16-byte /sec2/cmd payload guard.
  */
-dks_sec2_decision_t dks_sec2_eval_request(
-    dks_sec2_mgr_t *mgr,
-    dks_sec2_transport_t transport,
-    bool cookie_present,
-    uint32_t cookie_val,
-    dks_sec2_msg_type_t msg_type,
-    size_t payload_len,
-    uint64_t now_s,
-    uint32_t next_cookie);
+dks_sec2_decision_t dks_sec2_eval_request(dks_sec2_mgr_t *mgr, dks_sec2_transport_t transport, bool cookie_present,
+                                          uint32_t cookie_val, dks_sec2_msg_type_t msg_type, size_t payload_len,
+                                          uint64_t now_s, uint32_t next_cookie);
 
 /* Record Cmd1 verification result (updates auth state, consumes grant, or increments backoff). */
-dks_sec2_cmd1_result_t dks_sec2_on_cmd1_result(
-    dks_sec2_mgr_t *mgr,
-    dks_sec2_transport_t transport,
-    bool ok,
-    uint64_t now_s);
+dks_sec2_cmd1_result_t dks_sec2_on_cmd1_result(dks_sec2_mgr_t *mgr, dks_sec2_transport_t transport, bool ok,
+                                               uint64_t now_s);
 
 /* Close session on /sec2/cmd decrypt/handler error or explicit close, applying deferred swap. */
 void dks_sec2_close_session(dks_sec2_mgr_t *mgr, dks_sec2_transport_t transport);
 
 /* Query the currently active credential for a transport instance. */
-const dks_sec2_cred_slot_t *dks_sec2_get_active_cred(
-    const dks_sec2_mgr_t *mgr,
-    dks_sec2_transport_t transport);
+const dks_sec2_cred_slot_t *dks_sec2_get_active_cred(const dks_sec2_mgr_t *mgr, dks_sec2_transport_t transport);
 
 #ifdef __cplusplus
 }

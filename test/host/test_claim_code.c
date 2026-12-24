@@ -15,17 +15,13 @@ static const uint32_t k_sha256_k[64] = {
     0x748f82eeU, 0x78a5636fU, 0x84c87814U, 0x8cc70208U, 0x90befffaU, 0xa4506cebU, 0xbef9a3f7U, 0xc67178f2U,
 };
 
-static uint32_t rotr32(uint32_t x, uint32_t n)
-{
-    return (x >> n) | (x << (32U - n));
-}
+static uint32_t rotr32(uint32_t x, uint32_t n) { return (x >> n) | (x << (32U - n)); }
 
 static bool ref_sha256(void *ctx, const uint8_t *data, size_t len, uint8_t digest[32])
 {
     (void)ctx;
     uint32_t h[8] = {
-        0x6a09e667U, 0xbb67ae85U, 0x3c6ef372U, 0xa54ff53aU,
-        0x510e527fU, 0x9b05688cU, 0x1f83d9abU, 0x5be0cd19U,
+        0x6a09e667U, 0xbb67ae85U, 0x3c6ef372U, 0xa54ff53aU, 0x510e527fU, 0x9b05688cU, 0x1f83d9abU, 0x5be0cd19U,
     };
 
     uint8_t block[128];
@@ -46,9 +42,7 @@ static bool ref_sha256(void *ctx, const uint8_t *data, size_t len, uint8_t diges
         uint32_t w[64];
         const uint8_t *p = block + b * 64U;
         for (size_t i = 0; i < 16U; i++) {
-            w[i] = ((uint32_t)p[i * 4U] << 24) |
-                   ((uint32_t)p[i * 4U + 1U] << 16) |
-                   ((uint32_t)p[i * 4U + 2U] << 8) |
+            w[i] = ((uint32_t)p[i * 4U] << 24) | ((uint32_t)p[i * 4U + 1U] << 16) | ((uint32_t)p[i * 4U + 2U] << 8) |
                    ((uint32_t)p[i * 4U + 3U]);
         }
         for (size_t i = 16U; i < 64U; i++) {
@@ -65,11 +59,23 @@ static bool ref_sha256(void *ctx, const uint8_t *data, size_t len, uint8_t diges
             uint32_t S0 = rotr32(a, 2U) ^ rotr32(a, 13U) ^ rotr32(a, 22U);
             uint32_t maj = (a & b0) ^ (a & c) ^ (b0 & c);
             uint32_t t2 = S0 + maj;
-            hh = g; g = f; f = e; e = d + t1;
-            d = c; c = b0; b0 = a; a = t1 + t2;
+            hh = g;
+            g = f;
+            f = e;
+            e = d + t1;
+            d = c;
+            c = b0;
+            b0 = a;
+            a = t1 + t2;
         }
-        h[0] += a; h[1] += b0; h[2] += c; h[3] += d;
-        h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
+        h[0] += a;
+        h[1] += b0;
+        h[2] += c;
+        h[3] += d;
+        h[4] += e;
+        h[5] += f;
+        h[6] += g;
+        h[7] += hh;
     }
 
     for (size_t i = 0; i < 8U; i++) {
@@ -86,23 +92,21 @@ static void test_claim_code_encode_and_hash_vectors(void)
     uint8_t digest[32];
     TEST_ASSERT_TRUE(ref_sha256(NULL, (const uint8_t *)"abc", 3U, digest));
     static const uint8_t k_abc_sha256[32] = {
-        0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea,
-        0x41, 0x41, 0x40, 0xde, 0x5d, 0xae, 0x22, 0x23,
-        0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c,
-        0xb4, 0x10, 0xff, 0x61, 0xf2, 0x00, 0x15, 0xad,
+        0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40, 0xde, 0x5d, 0xae, 0x22, 0x23,
+        0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c, 0xb4, 0x10, 0xff, 0x61, 0xf2, 0x00, 0x15, 0xad,
     };
     TEST_ASSERT_EQUAL_UINT8_ARRAY(k_abc_sha256, digest, 32U);
 
     char code[DKS_CLAIM_CODE_BUF_SIZE];
-    const uint8_t r0[5] = { 0x00, 0x00, 0x00, 0x00, 0x00 };
+    const uint8_t r0[5] = {0x00, 0x00, 0x00, 0x00, 0x00};
     TEST_ASSERT_TRUE(dks_claim_code_encode(r0, code));
     TEST_ASSERT_EQUAL_STRING("0000-0000", code);
 
-    const uint8_t rmax[5] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+    const uint8_t rmax[5] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
     TEST_ASSERT_TRUE(dks_claim_code_encode(rmax, code));
     TEST_ASSERT_EQUAL_STRING("ZZZZ-ZZZZ", code);
 
-    const uint8_t rvec[5] = { 0x01, 0x23, 0x45, 0x67, 0x89 };
+    const uint8_t rvec[5] = {0x01, 0x23, 0x45, 0x67, 0x89};
     TEST_ASSERT_TRUE(dks_claim_code_encode(rvec, code));
     TEST_ASSERT_TRUE(dks_claim_code_is_valid(code));
 

@@ -7,10 +7,10 @@
 extern "C" {
 #endif
 
-#define DKS_FIXED_BAUD_RATE  19200U
-#define DKS_FIXED_DATA_BITS  8U
-#define DKS_FIXED_PARITY     0U
-#define DKS_FIXED_STOP_BITS  0U
+#define DKS_FIXED_BAUD_RATE 19200U
+#define DKS_FIXED_DATA_BITS 8U
+#define DKS_FIXED_PARITY 0U
+#define DKS_FIXED_STOP_BITS 0U
 
 typedef struct {
     const char *hostname;

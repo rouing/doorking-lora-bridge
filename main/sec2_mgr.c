@@ -18,20 +18,20 @@
 
 static const char *TAG = "sec2_mgr";
 
-#define SEC2_PROV_EP_NAME    "dks-prov"
+#define SEC2_PROV_EP_NAME "dks-prov"
 #define SEC2_SESSION_EP_NAME "protocomm-session"
-#define SEC2_MAX_REQ_JSON    4096U
-#define SEC2_RESP_BUF_SIZE   1024U
+#define SEC2_MAX_REQ_JSON 4096U
+#define SEC2_RESP_BUF_SIZE 1024U
 
 static SemaphoreHandle_t s_mutex = NULL;
 static dks_sec2_mgr_t s_mgr;
-static protocomm_t *s_pc[DKS_SEC2_TRANSPORT_COUNT] = { NULL, NULL };
-static bool s_has_open_sid[DKS_SEC2_TRANSPORT_COUNT] = { false, false };
-static uint32_t s_open_sid[DKS_SEC2_TRANSPORT_COUNT] = { 0, 0 };
+static protocomm_t *s_pc[DKS_SEC2_TRANSPORT_COUNT] = {NULL, NULL};
+static bool s_has_open_sid[DKS_SEC2_TRANSPORT_COUNT] = {false, false};
+static uint32_t s_open_sid[DKS_SEC2_TRANSPORT_COUNT] = {0, 0};
 /* A protocomm request is in flight with s_mutex released (3072-bit SRP math is slow). */
-static bool s_req_busy[DKS_SEC2_TRANSPORT_COUNT] = { false, false };
-static bool s_close_deferred[DKS_SEC2_TRANSPORT_COUNT] = { false, false };
-static bool s_logout_req[DKS_SEC2_TRANSPORT_COUNT] = { false, false };
+static bool s_req_busy[DKS_SEC2_TRANSPORT_COUNT] = {false, false};
+static bool s_close_deferred[DKS_SEC2_TRANSPORT_COUNT] = {false, false};
+static bool s_logout_req[DKS_SEC2_TRANSPORT_COUNT] = {false, false};
 
 static uint8_t s_param_salt[DKS_SEC2_TRANSPORT_COUNT][DKS_SEC2_SALT_LEN];
 static uint8_t s_param_verifier[DKS_SEC2_TRANSPORT_COUNT][DKS_SEC2_VERIFIER_LEN];
@@ -41,10 +41,7 @@ static dks_sec2_transport_t s_transport_tags[DKS_SEC2_TRANSPORT_COUNT] = {
     [DKS_SEC2_TRANSPORT_BLE] = DKS_SEC2_TRANSPORT_BLE,
 };
 
-static uint64_t get_uptime_s(void)
-{
-    return (uint64_t)(esp_timer_get_time() / 1000000ULL);
-}
+static uint64_t get_uptime_s(void) { return (uint64_t)(esp_timer_get_time() / 1000000ULL); }
 
 static bool transport_enabled(dks_sec2_transport_t t)
 {
@@ -89,19 +86,12 @@ static void sync_params_locked(dks_sec2_transport_t t)
     s_sec2_params[t].verifier_len = DKS_SEC2_VERIFIER_LEN;
 }
 
-static esp_err_t dks_prov_ep_handler(
-    uint32_t session_id,
-    const uint8_t *inbuf,
-    ssize_t inlen,
-    uint8_t **outbuf,
-    ssize_t *outlen,
-    void *priv_data)
+static esp_err_t dks_prov_ep_handler(uint32_t session_id, const uint8_t *inbuf, ssize_t inlen, uint8_t **outbuf,
+                                     ssize_t *outlen, void *priv_data)
 {
     (void)session_id;
     dks_sec2_transport_t t = *(const dks_sec2_transport_t *)priv_data;
-    prov_carrier_t carrier = (t == DKS_SEC2_TRANSPORT_BLE)
-                                 ? PROV_CARRIER_BLE_SEC2
-                                 : PROV_CARRIER_LAN_SEC2;
+    prov_carrier_t carrier = (t == DKS_SEC2_TRANSPORT_BLE) ? PROV_CARRIER_BLE_SEC2 : PROV_CARRIER_LAN_SEC2;
 
     if (!inbuf || inlen <= 0 || (size_t)inlen > SEC2_MAX_REQ_JSON || !outbuf || !outlen) {
         return ESP_ERR_INVALID_ARG;
@@ -149,8 +139,7 @@ static esp_err_t init_transport_protocomm(dks_sec2_transport_t t)
     }
 
     sync_params_locked(t);
-    esp_err_t err = protocomm_set_security(s_pc[t], SEC2_SESSION_EP_NAME,
-                                           &protocomm_security2, &s_sec2_params[t]);
+    esp_err_t err = protocomm_set_security(s_pc[t], SEC2_SESSION_EP_NAME, &protocomm_security2, &s_sec2_params[t]);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "protocomm_set_security(%d) failed: %s", (int)t, esp_err_to_name(err));
         protocomm_delete(s_pc[t]);
@@ -158,8 +147,7 @@ static esp_err_t init_transport_protocomm(dks_sec2_transport_t t)
         return err;
     }
 
-    err = protocomm_add_endpoint(s_pc[t], SEC2_PROV_EP_NAME,
-                                 dks_prov_ep_handler, &s_transport_tags[t]);
+    err = protocomm_add_endpoint(s_pc[t], SEC2_PROV_EP_NAME, dks_prov_ep_handler, &s_transport_tags[t]);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "protocomm_add_endpoint(%d) failed: %s", (int)t, esp_err_to_name(err));
         protocomm_delete(s_pc[t]);
@@ -202,11 +190,8 @@ esp_err_t sec2_mgr_init(void)
     return err;
 }
 
-bool sec2_mgr_set_grant(
-    const char *grant_id,
-    const uint8_t salt[DKS_SEC2_SALT_LEN],
-    const uint8_t verifier[DKS_SEC2_VERIFIER_LEN],
-    uint64_t expires_uptime_s)
+bool sec2_mgr_set_grant(const char *grant_id, const uint8_t salt[DKS_SEC2_SALT_LEN],
+                        const uint8_t verifier[DKS_SEC2_VERIFIER_LEN], uint64_t expires_uptime_s)
 {
     if (!s_mutex) {
         return false;
@@ -217,11 +202,8 @@ bool sec2_mgr_set_grant(
     return ok;
 }
 
-bool sec2_mgr_set_local_user(
-    const char *username,
-    const uint8_t salt[DKS_SEC2_SALT_LEN],
-    const uint8_t verifier[DKS_SEC2_VERIFIER_LEN],
-    uint32_t generation)
+bool sec2_mgr_set_local_user(const char *username, const uint8_t salt[DKS_SEC2_SALT_LEN],
+                             const uint8_t verifier[DKS_SEC2_VERIFIER_LEN], uint32_t generation)
 {
     if (!s_mutex) {
         return false;
@@ -313,16 +295,13 @@ dks_sec2_msg_type_t sec2_mgr_classify_session_msg(const uint8_t *buf, size_t len
     }
 
     dks_sec2_msg_type_t res = DKS_SEC2_MSG_INVALID;
-    if (sd->sec_ver == SEC_SCHEME_VERSION__SecScheme2 &&
-        sd->proto_case == SESSION_DATA__PROTO_SEC2 &&
+    if (sd->sec_ver == SEC_SCHEME_VERSION__SecScheme2 && sd->proto_case == SESSION_DATA__PROTO_SEC2 &&
         sd->sec2 != NULL) {
-        if (sd->sec2->msg == SEC2_MSG_TYPE__S2Session_Command0 &&
-            sd->sec2->payload_case == SEC2_PAYLOAD__PAYLOAD_SC0 &&
+        if (sd->sec2->msg == SEC2_MSG_TYPE__S2Session_Command0 && sd->sec2->payload_case == SEC2_PAYLOAD__PAYLOAD_SC0 &&
             sd->sec2->sc0 != NULL) {
             res = DKS_SEC2_MSG_CMD0;
         } else if (sd->sec2->msg == SEC2_MSG_TYPE__S2Session_Command1 &&
-                   sd->sec2->payload_case == SEC2_PAYLOAD__PAYLOAD_SC1 &&
-                   sd->sec2->sc1 != NULL) {
+                   sd->sec2->payload_case == SEC2_PAYLOAD__PAYLOAD_SC1 && sd->sec2->sc1 != NULL) {
             res = DKS_SEC2_MSG_CMD1;
         }
     }
@@ -341,14 +320,9 @@ void sec2_mgr_request_logout(dks_sec2_transport_t transport)
     xSemaphoreGive(s_mutex);
 }
 
-void sec2_mgr_handle_request(
-    dks_sec2_transport_t transport,
-    bool cookie_present,
-    uint32_t cookie_val,
-    dks_sec2_msg_type_t msg_type,
-    const uint8_t *inbuf,
-    size_t inlen,
-    sec2_mgr_reply_t *out_reply)
+void sec2_mgr_handle_request(dks_sec2_transport_t transport, bool cookie_present, uint32_t cookie_val,
+                             dks_sec2_msg_type_t msg_type, const uint8_t *inbuf, size_t inlen,
+                             sec2_mgr_reply_t *out_reply)
 {
     if (!out_reply) {
         return;
@@ -383,15 +357,8 @@ void sec2_mgr_handle_request(
         }
     }
 
-    dks_sec2_decision_t dec = dks_sec2_eval_request(
-        &s_mgr,
-        transport,
-        cookie_present,
-        cookie_val,
-        msg_type,
-        inlen,
-        now_s,
-        next_cookie);
+    dks_sec2_decision_t dec =
+        dks_sec2_eval_request(&s_mgr, transport, cookie_present, cookie_val, msg_type, inlen, now_s, next_cookie);
 
     if (dec.close_protocomm) {
         close_protocomm_locked(transport);
@@ -406,8 +373,7 @@ void sec2_mgr_handle_request(
         return;
     }
 
-    if (dec.action == DKS_SEC2_ACTION_OPEN_SESSION ||
-        dec.action == DKS_SEC2_ACTION_REPLACE_SESSION) {
+    if (dec.action == DKS_SEC2_ACTION_OPEN_SESSION || dec.action == DKS_SEC2_ACTION_REPLACE_SESSION) {
         close_protocomm_locked(transport);
 
         const dks_sec2_cred_slot_t *cred = dks_sec2_get_active_cred(&s_mgr, transport);
@@ -434,9 +400,7 @@ void sec2_mgr_handle_request(
         s_open_sid[transport] = dec.new_cookie;
     }
 
-    const char *ep_name = (msg_type == DKS_SEC2_MSG_APP_CMD)
-                              ? SEC2_PROV_EP_NAME
-                              : SEC2_SESSION_EP_NAME;
+    const char *ep_name = (msg_type == DKS_SEC2_MSG_APP_CMD) ? SEC2_PROV_EP_NAME : SEC2_SESSION_EP_NAME;
     uint8_t *resp_buf = NULL;
     ssize_t resp_len = 0;
     protocomm_t *pc = s_pc[transport];
@@ -445,14 +409,7 @@ void sec2_mgr_handle_request(
     s_logout_req[transport] = false;
     xSemaphoreGive(s_mutex);
 
-    esp_err_t req_err = protocomm_req_handle(
-        pc,
-        ep_name,
-        sid,
-        inbuf,
-        (ssize_t)inlen,
-        &resp_buf,
-        &resp_len);
+    esp_err_t req_err = protocomm_req_handle(pc, ep_name, sid, inbuf, (ssize_t)inlen, &resp_buf, &resp_len);
 
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     s_req_busy[transport] = false;

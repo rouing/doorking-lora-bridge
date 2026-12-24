@@ -15,17 +15,17 @@
 static const char *TAG = "eth_mgr";
 
 /* Waveshare ESP32-P4-POE-ETH / ESP32-P4-NANO-WIFI6-DB internal EMAC + IP101GRI RMII */
-#define ETH_RMII_CRS_DV_GPIO   28
-#define ETH_RMII_RXD0_GPIO     29
-#define ETH_RMII_RXD1_GPIO     30
-#define ETH_RMII_MDC_GPIO      31
-#define ETH_RMII_TXD0_GPIO     34
-#define ETH_RMII_TXD1_GPIO     35
-#define ETH_RMII_TX_EN_GPIO    49
-#define ETH_RMII_REF_CLK_GPIO  50
-#define ETH_PHY_RST_GPIO       51
-#define ETH_RMII_MDIO_GPIO     52
-#define ETH_PHY_ADDR           1
+#define ETH_RMII_CRS_DV_GPIO 28
+#define ETH_RMII_RXD0_GPIO 29
+#define ETH_RMII_RXD1_GPIO 30
+#define ETH_RMII_MDC_GPIO 31
+#define ETH_RMII_TXD0_GPIO 34
+#define ETH_RMII_TXD1_GPIO 35
+#define ETH_RMII_TX_EN_GPIO 49
+#define ETH_RMII_REF_CLK_GPIO 50
+#define ETH_PHY_RST_GPIO 51
+#define ETH_RMII_MDIO_GPIO 52
+#define ETH_PHY_ADDR 1
 
 static SemaphoreHandle_t s_status_mutex = NULL;
 static esp_eth_handle_t s_eth_handle = NULL;
@@ -69,10 +69,7 @@ esp_err_t eth_mgr_set_phy_mode(uint8_t mode)
     return err;
 }
 
-uint8_t eth_mgr_get_phy_mode(void)
-{
-    return s_phy_mode;
-}
+uint8_t eth_mgr_get_phy_mode(void) { return s_phy_mode; }
 
 static void eth_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data)
 {
@@ -97,8 +94,7 @@ static void eth_event_handler(void *arg, esp_event_base_t event_base, int32_t ev
         s_status.full_duplex = full_duplex;
         xSemaphoreGive(s_status_mutex);
 
-        ESP_LOGI(TAG, "Ethernet link UP (%u Mbps %s duplex)",
-                 speed_mbps, full_duplex ? "full" : "half");
+        ESP_LOGI(TAG, "Ethernet link UP (%u Mbps %s duplex)", speed_mbps, full_duplex ? "full" : "half");
         if (s_eth_netif != NULL) {
             esp_err_t ll_err = esp_netif_create_ip6_linklocal(s_eth_netif);
             if (ll_err != ESP_OK) {
@@ -144,8 +140,7 @@ static void apply_dns_to_netif(esp_netif_t *netif, const bridge_config_t *cfg)
     if (!netif || !cfg) {
         return;
     }
-    const char *primary = (cfg->dns_primary[0] != '\0') ? cfg->dns_primary
-                                                        : (cfg->eth_use_static ? cfg->eth_dns : "");
+    const char *primary = (cfg->dns_primary[0] != '\0') ? cfg->dns_primary : (cfg->eth_use_static ? cfg->eth_dns : "");
     if (primary[0] != '\0') {
         esp_netif_dns_info_t dns_info = {0};
         if (esp_netif_str_to_ip4(primary, &dns_info.ip.u_addr.ip4) == ESP_OK) {
@@ -233,10 +228,8 @@ static esp_err_t apply_static_ip(esp_netif_t *netif, const bridge_config_t *cfg)
 
     apply_dns_to_netif(netif, cfg);
 
-    ESP_LOGI(TAG, "Configured Ethernet static IP: %s / %s gw=%s dns=%s",
-             cfg->eth_ip, cfg->eth_netmask,
-             cfg->eth_gateway[0] ? cfg->eth_gateway : "none",
-             cfg->eth_dns[0] ? cfg->eth_dns : "none");
+    ESP_LOGI(TAG, "Configured Ethernet static IP: %s / %s gw=%s dns=%s", cfg->eth_ip, cfg->eth_netmask,
+             cfg->eth_gateway[0] ? cfg->eth_gateway : "none", cfg->eth_dns[0] ? cfg->eth_dns : "none");
     return ESP_OK;
 }
 
@@ -298,10 +291,8 @@ esp_err_t eth_mgr_init(const bridge_config_t *cfg)
         return err;
     }
 
-    snprintf(s_status.mac_str, sizeof(s_status.mac_str),
-             "%02X:%02X:%02X:%02X:%02X:%02X",
-             eth_mac[0], eth_mac[1], eth_mac[2],
-             eth_mac[3], eth_mac[4], eth_mac[5]);
+    snprintf(s_status.mac_str, sizeof(s_status.mac_str), "%02X:%02X:%02X:%02X:%02X:%02X", eth_mac[0], eth_mac[1],
+             eth_mac[2], eth_mac[3], eth_mac[4], eth_mac[5]);
 
     esp_netif_config_t eth_netif_cfg = ESP_NETIF_DEFAULT_ETH();
     s_eth_netif = esp_netif_new(&eth_netif_cfg);
@@ -344,8 +335,8 @@ esp_err_t eth_mgr_init(const bridge_config_t *cfg)
     if (cfg->eth_phy_mode != 0U) {
         err = apply_phy_mode_stopped(s_eth_handle, cfg->eth_phy_mode);
         if (err != ESP_OK) {
-            ESP_LOGW(TAG, "PHY mode %u apply failed (%s); using auto-negotiation",
-                     (unsigned)cfg->eth_phy_mode, esp_err_to_name(err));
+            ESP_LOGW(TAG, "PHY mode %u apply failed (%s); using auto-negotiation", (unsigned)cfg->eth_phy_mode,
+                     esp_err_to_name(err));
             bool autoneg = true;
             (void)esp_eth_ioctl(s_eth_handle, ETH_CMD_S_AUTONEGO, &autoneg);
         } else {
@@ -363,8 +354,8 @@ esp_err_t eth_mgr_init(const bridge_config_t *cfg)
     s_status.initialized = true;
     xSemaphoreGive(s_status_mutex);
 
-    ESP_LOGI(TAG, "W5500 Ethernet initialized (MAC %s, %s)",
-             s_status.mac_str, cfg->eth_use_static ? "Static IP" : "DHCP");
+    ESP_LOGI(TAG, "W5500 Ethernet initialized (MAC %s, %s)", s_status.mac_str,
+             cfg->eth_use_static ? "Static IP" : "DHCP");
     return ESP_OK;
 }
 
@@ -383,12 +374,6 @@ void eth_mgr_get_status(eth_status_t *out)
     xSemaphoreGive(s_status_mutex);
 }
 
-void eth_mgr_apply_dns(const bridge_config_t *cfg)
-{
-    apply_dns_to_netif(s_eth_netif, cfg);
-}
+void eth_mgr_apply_dns(const bridge_config_t *cfg) { apply_dns_to_netif(s_eth_netif, cfg); }
 
-esp_netif_t *eth_mgr_get_netif(void)
-{
-    return s_eth_netif;
-}
+esp_netif_t *eth_mgr_get_netif(void) { return s_eth_netif; }

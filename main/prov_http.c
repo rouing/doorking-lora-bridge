@@ -23,9 +23,9 @@
 
 static const char *TAG = "prov_http";
 
-#define PROV_HTTP_MAX_BODY_LEN      1024U
+#define PROV_HTTP_MAX_BODY_LEN 1024U
 #define PROV_HTTP_SEC2_MAX_BODY_LEN 4096U
-#define PROV_HTTP_RESP_BUF_SIZE     1024U
+#define PROV_HTTP_RESP_BUF_SIZE 1024U
 
 extern const uint8_t _binary_setup_page_html_start[];
 extern const uint8_t _binary_setup_page_html_end[];
@@ -39,8 +39,8 @@ static esp_err_t send_json_error_retry(httpd_req_t *req, const char *status, con
     char buf[160];
     int n;
     if (retry_after_s > 0U) {
-        n = snprintf(buf, sizeof(buf), "{\"ok\":false,\"error\":\"%s\",\"retryAfter\":%u}",
-                     err_code, (unsigned)retry_after_s);
+        n = snprintf(buf, sizeof(buf), "{\"ok\":false,\"error\":\"%s\",\"retryAfter\":%u}", err_code,
+                     (unsigned)retry_after_s);
     } else {
         n = snprintf(buf, sizeof(buf), "{\"ok\":false,\"error\":\"%s\"}", err_code);
     }
@@ -118,24 +118,15 @@ static bool validate_host_and_origin(httpd_req_t *req)
     const char *hostname = NULL;
     if (cfg.mdns_enabled) {
         hostname = (cfg.mdns_hostname[0] != '\0')
-            ? cfg.mdns_hostname
-            : ((cfg.hostname[0] != '\0') ? cfg.hostname : CONFIG_DEFAULT_HOSTNAME);
+                       ? cfg.mdns_hostname
+                       : ((cfg.hostname[0] != '\0') ? cfg.hostname : CONFIG_DEFAULT_HOSTNAME);
     }
     char bare_host[128] = {0};
 
-    bool host_ok = dks_http_check_host(
-        host_hdr,
-        eth.has_ip ? eth.ip_str : NULL,
-        hostname,
-        bare_host,
-        sizeof(bare_host));
+    bool host_ok =
+        dks_http_check_host(host_hdr, eth.has_ip ? eth.ip_str : NULL, hostname, bare_host, sizeof(bare_host));
     if (!host_ok && wifi.connected) {
-        host_ok = dks_http_check_host(
-            host_hdr,
-            wifi.ip_str,
-            hostname,
-            bare_host,
-            sizeof(bare_host));
+        host_ok = dks_http_check_host(host_hdr, wifi.ip_str, hostname, bare_host, sizeof(bare_host));
     }
     if (!host_ok) {
         (void)send_json_error(req, "403 Forbidden", "host_not_allowed");
@@ -162,8 +153,7 @@ static esp_err_t handle_get_root(httpd_req_t *req)
         return ESP_OK;
     }
 
-    size_t html_len = (size_t)((uintptr_t)_binary_setup_page_html_end -
-                               (uintptr_t)_binary_setup_page_html_start);
+    size_t html_len = (size_t)((uintptr_t)_binary_setup_page_html_end - (uintptr_t)_binary_setup_page_html_start);
     if (html_len > 0 && _binary_setup_page_html_start[html_len - 1] == '\0') {
         html_len--;
     }
@@ -240,15 +230,12 @@ static esp_err_t handle_post_cmd(httpd_req_t *req)
         const cJSON *ok_item = cJSON_GetObjectItemCaseSensitive(resp_json, "ok");
         if (!cJSON_IsTrue(ok_item)) {
             const cJSON *err_item = cJSON_GetObjectItemCaseSensitive(resp_json, "error");
-            const char *err_code = (cJSON_IsString(err_item) && err_item->valuestring)
-                                       ? err_item->valuestring
-                                       : "";
+            const char *err_code = (cJSON_IsString(err_item) && err_item->valuestring) ? err_item->valuestring : "";
             if (strcmp(err_code, "session_open") == 0 || strcmp(err_code, "busy") == 0) {
                 http_status = "409 Conflict";
             } else if (strcmp(err_code, "auth_required") == 0) {
                 http_status = "401 Unauthorized";
-            } else if (strcmp(err_code, "save_failed") == 0 ||
-                       strcmp(err_code, "internal_error") == 0) {
+            } else if (strcmp(err_code, "save_failed") == 0 || strcmp(err_code, "internal_error") == 0) {
                 http_status = "500 Internal Server Error";
             } else {
                 http_status = "400 Bad Request";
@@ -266,15 +253,24 @@ static esp_err_t handle_post_cmd(httpd_req_t *req)
 static const char *http_status_line(uint16_t code)
 {
     switch (code) {
-    case 200: return "200 OK";
-    case 400: return "400 Bad Request";
-    case 401: return "401 Unauthorized";
-    case 403: return "403 Forbidden";
-    case 409: return "409 Conflict";
-    case 413: return "413 Content Too Large";
-    case 415: return "415 Unsupported Media Type";
-    case 429: return "429 Too Many Requests";
-    default:  return "500 Internal Server Error";
+    case 200:
+        return "200 OK";
+    case 400:
+        return "400 Bad Request";
+    case 401:
+        return "401 Unauthorized";
+    case 403:
+        return "403 Forbidden";
+    case 409:
+        return "409 Conflict";
+    case 413:
+        return "413 Content Too Large";
+    case 415:
+        return "415 Unsupported Media Type";
+    case 429:
+        return "429 Too Many Requests";
+    default:
+        return "500 Internal Server Error";
     }
 }
 
@@ -379,13 +375,11 @@ static esp_err_t send_sec2_reply(httpd_req_t *req, const sec2_mgr_reply_t *rep)
 {
     char cookie_hdr[96];
     if (rep->cookie_op == DKS_SEC2_COOKIE_SET) {
-        snprintf(cookie_hdr, sizeof(cookie_hdr),
-                 "session=%u; Path=/api/prov/sec2; HttpOnly; SameSite=Strict",
+        snprintf(cookie_hdr, sizeof(cookie_hdr), "session=%u; Path=/api/prov/sec2; HttpOnly; SameSite=Strict",
                  (unsigned)rep->new_cookie);
         httpd_resp_set_hdr(req, "Set-Cookie", cookie_hdr);
     } else if (rep->cookie_op == DKS_SEC2_COOKIE_CLEAR) {
-        httpd_resp_set_hdr(req, "Set-Cookie",
-                           "session=; Path=/api/prov/sec2; HttpOnly; SameSite=Strict; Max-Age=0");
+        httpd_resp_set_hdr(req, "Set-Cookie", "session=; Path=/api/prov/sec2; HttpOnly; SameSite=Strict; Max-Age=0");
     }
 
     char retry_hdr[16];
@@ -430,8 +424,7 @@ static esp_err_t handle_post_sec2_session(httpd_req_t *req)
     parse_session_cookie(req, &cookie_present, &cookie_val);
 
     sec2_mgr_reply_t rep;
-    sec2_mgr_handle_request(DKS_SEC2_TRANSPORT_LAN, cookie_present, cookie_val,
-                            msg_type, body, body_len, &rep);
+    sec2_mgr_handle_request(DKS_SEC2_TRANSPORT_LAN, cookie_present, cookie_val, msg_type, body, body_len, &rep);
     free(body);
 
     esp_err_t res = send_sec2_reply(req, &rep);
@@ -457,8 +450,8 @@ static esp_err_t handle_post_sec2_cmd(httpd_req_t *req)
     parse_session_cookie(req, &cookie_present, &cookie_val);
 
     sec2_mgr_reply_t rep;
-    sec2_mgr_handle_request(DKS_SEC2_TRANSPORT_LAN, cookie_present, cookie_val,
-                            DKS_SEC2_MSG_APP_CMD, body, body_len, &rep);
+    sec2_mgr_handle_request(DKS_SEC2_TRANSPORT_LAN, cookie_present, cookie_val, DKS_SEC2_MSG_APP_CMD, body, body_len,
+                            &rep);
     free(body);
 
     esp_err_t res = send_sec2_reply(req, &rep);
@@ -509,8 +502,8 @@ static esp_err_t json_err_handler(httpd_req_t *req, httpd_err_code_t err)
     return ESP_FAIL;
 }
 
-#define PROV_HTTP_OTA_BUF_BYTES     4096U
-#define PROV_HTTP_OTA_MAX_TIMEOUTS  12U /* 12 * 5 s = 60 s consecutive recv stall timeout */
+#define PROV_HTTP_OTA_BUF_BYTES 4096U
+#define PROV_HTTP_OTA_MAX_TIMEOUTS 12U                          /* 12 * 5 s = 60 s consecutive recv stall timeout */
 #define PROV_HTTP_OTA_MAX_DURATION_US (300LL * 1000LL * 1000LL) /* 300 s total upload deadline */
 
 /* Streaming LAN OTA. Auth: one-time upload token minted by the Security 2-gated ota_begin op. */
@@ -572,8 +565,8 @@ static esp_err_t handle_post_ota(httpd_req_t *req)
         }
         timeouts = 0U;
         size_t expected = 0U;
-        if (ota_mgr_local_write(OTA_LOCAL_TRANSPORT_LAN, offset, buf, (size_t)r,
-                                &expected, err, sizeof(err)) != ESP_OK) {
+        if (ota_mgr_local_write(OTA_LOCAL_TRANSPORT_LAN, offset, buf, (size_t)r, &expected, err, sizeof(err)) !=
+            ESP_OK) {
             free(buf);
             ota_mgr_local_abort(OTA_LOCAL_TRANSPORT_LAN);
             httpd_resp_set_hdr(req, "Connection", "close");
@@ -654,16 +647,11 @@ esp_err_t prov_http_start(void)
     (void)httpd_register_uri_handler(s_server, &uri_sec2_cmd);
 
     static const httpd_err_code_t k_err_codes[] = {
-        HTTPD_400_BAD_REQUEST,
-        HTTPD_404_NOT_FOUND,
-        HTTPD_405_METHOD_NOT_ALLOWED,
-        HTTPD_408_REQ_TIMEOUT,
-        HTTPD_411_LENGTH_REQUIRED,
-        HTTPD_413_CONTENT_TOO_LARGE,
-        HTTPD_414_URI_TOO_LONG,
-        HTTPD_431_REQ_HDR_FIELDS_TOO_LARGE,
-        HTTPD_500_INTERNAL_SERVER_ERROR,
-        HTTPD_501_METHOD_NOT_IMPLEMENTED,
+        HTTPD_400_BAD_REQUEST,           HTTPD_404_NOT_FOUND,
+        HTTPD_405_METHOD_NOT_ALLOWED,    HTTPD_408_REQ_TIMEOUT,
+        HTTPD_411_LENGTH_REQUIRED,       HTTPD_413_CONTENT_TOO_LARGE,
+        HTTPD_414_URI_TOO_LONG,          HTTPD_431_REQ_HDR_FIELDS_TOO_LARGE,
+        HTTPD_500_INTERNAL_SERVER_ERROR, HTTPD_501_METHOD_NOT_IMPLEMENTED,
         HTTPD_505_VERSION_NOT_SUPPORTED,
     };
     for (size_t i = 0; i < sizeof(k_err_codes) / sizeof(k_err_codes[0]); i++) {

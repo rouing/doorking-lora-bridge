@@ -156,9 +156,7 @@ static void ws_link_net_wdt_tick(void)
     bool ws_ok = s_connected && s_authenticated;
     xSemaphoreGive(s_state_mutex);
 
-    net_watchdog_tick(eth.link_up || wifi.connected,
-                      eth.has_ip || wifi.connected,
-                      ws_ok,
+    net_watchdog_tick(eth.link_up || wifi.connected, eth.has_ip || wifi.connected, ws_ok,
                       dks_url_is_valid_wss(s_server_url));
 }
 
@@ -194,8 +192,8 @@ static bool ota_version_arg_valid(const char *v)
     }
     for (size_t i = 0; i < n; i++) {
         char c = v[i];
-        bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                  c == '.' || c == '-' || c == '_' || c == '+';
+        bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == '-' ||
+                  c == '_' || c == '+';
         if (!ok) {
             return false;
         }
@@ -369,8 +367,7 @@ static void ws_event_handler(void *handler_args, esp_event_base_t base, int32_t 
 
         if (op == WS_OP_CLOSE) {
             if (data->data_ptr != NULL && data->data_len >= 2) {
-                uint16_t code = ((uint16_t)(uint8_t)data->data_ptr[0] << 8) |
-                                (uint16_t)(uint8_t)data->data_ptr[1];
+                uint16_t code = ((uint16_t)(uint8_t)data->data_ptr[0] << 8) | (uint16_t)(uint8_t)data->data_ptr[1];
                 wdt_mutex_take(s_state_mutex, "s_state_mutex");
                 s_last_close_code = code;
                 xSemaphoreGive(s_state_mutex);
@@ -884,10 +881,8 @@ static void ws_supervisor_task(void *arg)
             int64_t now_us = esp_timer_get_time();
 
             /* Enforce 10 s challenge timeout after WS connect */
-            if (!challenge_rx &&
-                (now_us - conn_at_us) >= (int64_t)BRIDGE_CHALLENGE_TIMEOUT_S * 1000000LL) {
-                ESP_LOGW(TAG, "Challenge timeout (%ds); dropping and reconnecting",
-                         BRIDGE_CHALLENGE_TIMEOUT_S);
+            if (!challenge_rx && (now_us - conn_at_us) >= (int64_t)BRIDGE_CHALLENGE_TIMEOUT_S * 1000000LL) {
+                ESP_LOGW(TAG, "Challenge timeout (%ds); dropping and reconnecting", BRIDGE_CHALLENGE_TIMEOUT_S);
                 wdt_mutex_take(s_state_mutex, "s_state_mutex");
                 snprintf(s_last_error, sizeof(s_last_error), "challenge_timeout");
                 xSemaphoreGive(s_state_mutex);
@@ -900,8 +895,7 @@ static void ws_supervisor_task(void *arg)
                 idle_timeout_s = ping_sec * 2;
             }
             if ((now_us - last_rx_us) >= (int64_t)idle_timeout_s * 1000000LL) {
-                ESP_LOGW(TAG, "WebSocket idle timeout (%" PRIu32 "s with no frames); reconnecting",
-                         idle_timeout_s);
+                ESP_LOGW(TAG, "WebSocket idle timeout (%" PRIu32 "s with no frames); reconnecting", idle_timeout_s);
                 break;
             }
 
@@ -950,8 +944,8 @@ static void ws_supervisor_task(void *arg)
 
             int64_t status_ref_us = (last_status_sent_us > auth_at_us) ? last_status_sent_us : auth_at_us;
             bool periodic_due = ((now_us - status_ref_us) >= (int64_t)BRIDGE_STATUS_INTERVAL_S * 1000000LL);
-            bool min_interval_ok = (last_status_sent_us == 0) ||
-                                   ((now_us - last_status_sent_us) >= (int64_t)BRIDGE_STATUS_MIN_INTERVAL_S * 1000000LL);
+            bool min_interval_ok = (last_status_sent_us == 0) || ((now_us - last_status_sent_us) >=
+                                                                  (int64_t)BRIDGE_STATUS_MIN_INTERVAL_S * 1000000LL);
             if (force_status || ((status_dirty || periodic_due) && min_interval_ok)) {
                 last_status_sent_us = now_us;
                 status_dirty = false;
@@ -1022,8 +1016,7 @@ esp_err_t ws_bridge_init(const bridge_config_t *cfg)
         return ESP_ERR_INVALID_ARG;
     }
 
-    _Static_assert(CONFIG_SERVER_URL_MAX >= sizeof("wss://" BRIDGE_DEFAULT_PATH)
-                                          + DKS_URL_AUTHORITY_MAX - 1U,
+    _Static_assert(CONFIG_SERVER_URL_MAX >= sizeof("wss://" BRIDGE_DEFAULT_PATH) + DKS_URL_AUTHORITY_MAX - 1U,
                    "WebSocket URL buffer cannot hold the longest server host");
     if (dks_url_parse_host(cfg->server_host, NULL)) {
         snprintf(s_server_url, sizeof(s_server_url), "wss://%s" BRIDGE_DEFAULT_PATH, cfg->server_host);
@@ -1260,8 +1253,7 @@ void ws_bridge_note_button_press(void)
 {
     if (s_state_mutex) {
         wdt_mutex_take(s_state_mutex, "s_state_mutex");
-        s_pending_button_deadline_us =
-            esp_timer_get_time() + (int64_t)DKS_BACKOFF_PERSIST_MAX_BTN_S * 1000000LL;
+        s_pending_button_deadline_us = esp_timer_get_time() + (int64_t)DKS_BACKOFF_PERSIST_MAX_BTN_S * 1000000LL;
         xSemaphoreGive(s_state_mutex);
     }
     ws_bridge_flush_rtc_state();

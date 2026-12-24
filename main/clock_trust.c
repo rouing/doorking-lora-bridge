@@ -62,25 +62,25 @@ bool clock_trust_resolve_tz(const char *input, char *out_posix, size_t out_cap)
         const char *alias;
         const char *posix;
     } k_tz_aliases[] = {
-        { "UTC",                 "UTC0" },
-        { "clear",               "UTC0" },
-        { "America/New_York",    "EST5EDT,M3.2.0,M11.1.0" },
-        { "EST",                 "EST5EDT,M3.2.0,M11.1.0" },
-        { "Eastern",             "EST5EDT,M3.2.0,M11.1.0" },
-        { "America/Chicago",     "CST6CDT,M3.2.0,M11.1.0" },
-        { "CST",                 "CST6CDT,M3.2.0,M11.1.0" },
-        { "Central",             "CST6CDT,M3.2.0,M11.1.0" },
-        { "America/Denver",      "MST7MDT,M3.2.0,M11.1.0" },
-        { "MST",                 "MST7MDT,M3.2.0,M11.1.0" },
-        { "Mountain",            "MST7MDT,M3.2.0,M11.1.0" },
-        { "America/Phoenix",     "MST7" },
-        { "America/Los_Angeles", "PST8PDT,M3.2.0,M11.1.0" },
-        { "PST",                 "PST8PDT,M3.2.0,M11.1.0" },
-        { "Pacific",             "PST8PDT,M3.2.0,M11.1.0" },
-        { "America/Anchorage",   "AKST9AKDT,M3.2.0,M11.1.0" },
-        { "AKST",                "AKST9AKDT,M3.2.0,M11.1.0" },
-        { "Pacific/Honolulu",    "HST10" },
-        { "HST",                 "HST10" },
+        {"UTC", "UTC0"},
+        {"clear", "UTC0"},
+        {"America/New_York", "EST5EDT,M3.2.0,M11.1.0"},
+        {"EST", "EST5EDT,M3.2.0,M11.1.0"},
+        {"Eastern", "EST5EDT,M3.2.0,M11.1.0"},
+        {"America/Chicago", "CST6CDT,M3.2.0,M11.1.0"},
+        {"CST", "CST6CDT,M3.2.0,M11.1.0"},
+        {"Central", "CST6CDT,M3.2.0,M11.1.0"},
+        {"America/Denver", "MST7MDT,M3.2.0,M11.1.0"},
+        {"MST", "MST7MDT,M3.2.0,M11.1.0"},
+        {"Mountain", "MST7MDT,M3.2.0,M11.1.0"},
+        {"America/Phoenix", "MST7"},
+        {"America/Los_Angeles", "PST8PDT,M3.2.0,M11.1.0"},
+        {"PST", "PST8PDT,M3.2.0,M11.1.0"},
+        {"Pacific", "PST8PDT,M3.2.0,M11.1.0"},
+        {"America/Anchorage", "AKST9AKDT,M3.2.0,M11.1.0"},
+        {"AKST", "AKST9AKDT,M3.2.0,M11.1.0"},
+        {"Pacific/Honolulu", "HST10"},
+        {"HST", "HST10"},
     };
 
     for (size_t i = 0; i < sizeof(k_tz_aliases) / sizeof(k_tz_aliases[0]); i++) {
@@ -134,12 +134,8 @@ static int dks_crt_verify_cb(void *buf, mbedtls_x509_crt *crt, int depth, uint32
     }
 
     if (depth == 0 && crt != NULL) {
-        int64_t not_after = dks_clock_utc_to_epoch(crt->valid_to.year,
-                                                   crt->valid_to.mon,
-                                                   crt->valid_to.day,
-                                                   crt->valid_to.hour,
-                                                   crt->valid_to.min,
-                                                   crt->valid_to.sec);
+        int64_t not_after = dks_clock_utc_to_epoch(crt->valid_to.year, crt->valid_to.mon, crt->valid_to.day,
+                                                   crt->valid_to.hour, crt->valid_to.min, crt->valid_to.sec);
         if (not_after > 0) {
             portENTER_CRITICAL(&s_lock);
             s_last_leaf_not_after = not_after;
@@ -199,8 +195,8 @@ void clock_trust_boot(void)
         (void)settimeofday(&tv, NULL);
     }
 
-    ESP_LOGI(TAG, "Boot clock initialized (epoch=%" PRId64 ", build=%" PRId64 ", floor=%" PRId64 ")",
-             boot_s, (int64_t)DKS_BUILD_EPOCH, saved);
+    ESP_LOGI(TAG, "Boot clock initialized (epoch=%" PRId64 ", build=%" PRId64 ", floor=%" PRId64 ")", boot_s,
+             (int64_t)DKS_BUILD_EPOCH, saved);
 }
 
 static void sntp_sync_cb(struct timeval *tv)
@@ -218,8 +214,7 @@ static void sntp_sync_cb(struct timeval *tv)
             .tv_usec = 0,
         };
         (void)settimeofday(&restore_tv, NULL);
-        ESP_LOGW(TAG, "SNTP time %" PRId64 " is below clock floor %" PRId64 "; restored floor",
-                 synced_s, floor_s);
+        ESP_LOGW(TAG, "SNTP time %" PRId64 " is below clock floor %" PRId64 "; restored floor", synced_s, floor_s);
         return;
     }
 
@@ -278,9 +273,7 @@ void clock_trust_start_sntp(void)
 
     portENTER_CRITICAL(&s_lock);
     s_ntp_enabled = cfg.ntp_enabled;
-    strlcpy(s_configured_server,
-            cfg.ntp_server[0] ? cfg.ntp_server : "pool.ntp.org",
-            sizeof(s_configured_server));
+    strlcpy(s_configured_server, cfg.ntp_server[0] ? cfg.ntp_server : "pool.ntp.org", sizeof(s_configured_server));
     portEXIT_CRITICAL(&s_lock);
 
     if (!cfg.ntp_enabled) {
@@ -368,8 +361,7 @@ void clock_trust_get_ntp_status(clock_trust_ntp_status_t *out)
 
     out->now_epoch = (int64_t)time(NULL);
     out->floor_epoch = dks_clock_at_boot((int64_t)DKS_BUILD_EPOCH, saved_floor);
-    strlcpy(out->configured_server,
-            cfg.ntp_server[0] ? cfg.ntp_server : "pool.ntp.org",
+    strlcpy(out->configured_server, cfg.ntp_server[0] ? cfg.ntp_server : "pool.ntp.org",
             sizeof(out->configured_server));
 
     if (started) {
@@ -403,8 +395,7 @@ bool clock_trust_on_welcome(int64_t server_time_s)
     portENTER_CRITICAL(&s_lock);
     int64_t leaf_not_after = s_ws_leaf_not_after;
     dks_clock_state_t prev = s_state;
-    dks_clock_action_t act = dks_clock_after_welcome(
-        &s_state, now_s, uptime_s, server_time_s, leaf_not_after);
+    dks_clock_action_t act = dks_clock_after_welcome(&s_state, now_s, uptime_s, server_time_s, leaf_not_after);
     portEXIT_CRITICAL(&s_lock);
 
     bool synced = false;
@@ -418,8 +409,8 @@ bool clock_trust_on_welcome(int64_t server_time_s)
             portENTER_CRITICAL(&s_lock);
             strlcpy(s_clock_source, "server", sizeof(s_clock_source));
             portEXIT_CRITICAL(&s_lock);
-            ESP_LOGI(TAG, "System clock stepped to %" PRId64 " (leaf_not_after=%" PRId64 ")",
-                     act.new_clock_s, leaf_not_after);
+            ESP_LOGI(TAG, "System clock stepped to %" PRId64 " (leaf_not_after=%" PRId64 ")", act.new_clock_s,
+                     leaf_not_after);
         } else {
             ESP_LOGW(TAG, "settimeofday(%" PRId64 ") failed", act.new_clock_s);
             portENTER_CRITICAL(&s_lock);

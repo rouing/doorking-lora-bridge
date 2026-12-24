@@ -10,19 +10,11 @@ typedef struct {
 } at_param_spec_t;
 
 static const at_param_spec_t k_settable_params[] = {
-    { "SF",    true,  7U,  12U,    false },
-    { "BW",    true,  0U,  2U,     false },
-    { "CR",    true,  1U,  4U,     false },
-    { "PWR",   true,  10U, 22U,    false },
-    { "NETID", true,  0U,  65535U, false },
-    { "LBT",   true,  0U,  1U,     false },
-    { "MODE",  true,  1U,  1U,     false },
-    { "TXCH",  true,  0U,  80U,    false },
-    { "RXCH",  true,  0U,  80U,    false },
-    { "RSSI",  true,  0U,  0U,     false },
-    { "ADDR",  true,  0U,  65535U, false },
-    { "KEY",   true,  0U,  65535U, false },
-    { "COMM",  true,  0U,  0U,     true  },
+    {"SF", true, 7U, 12U, false},   {"BW", true, 0U, 2U, false},        {"CR", true, 1U, 4U, false},
+    {"PWR", true, 10U, 22U, false}, {"NETID", true, 0U, 65535U, false}, {"LBT", true, 0U, 1U, false},
+    {"MODE", true, 1U, 1U, false},  {"TXCH", true, 0U, 80U, false},     {"RXCH", true, 0U, 80U, false},
+    {"RSSI", true, 0U, 0U, false},  {"ADDR", true, 0U, 65535U, false},  {"KEY", true, 0U, 65535U, false},
+    {"COMM", true, 0U, 0U, true},
 };
 
 static bool is_allowed_char(char c)
@@ -69,12 +61,8 @@ static const at_param_spec_t *find_param(const char *name)
     return NULL;
 }
 
-bool dks_at_validate_cmd(
-    const char *raw_cmd,
-    const dks_at_profile_t *profile,
-    char *norm_out,
-    size_t norm_size,
-    uint32_t *timeout_ms_out)
+bool dks_at_validate_cmd(const char *raw_cmd, const dks_at_profile_t *profile, char *norm_out, size_t norm_size,
+                         uint32_t *timeout_ms_out)
 {
     if (raw_cmd == NULL || raw_cmd[0] == '\0') {
         return false;
@@ -111,11 +99,8 @@ bool dks_at_validate_cmd(
     }
 
     /* Explicitly refused prefixes */
-    if (strcmp(body, "EXIT") == 0 ||
-        strncmp(body, "EXIT=", 5) == 0 ||
-        strncmp(body, "EXIT?", 5) == 0 ||
-        strncmp(body, "ALLP", 4) == 0 ||
-        strncmp(body, "RESTORE", 7) == 0) {
+    if (strcmp(body, "EXIT") == 0 || strncmp(body, "EXIT=", 5) == 0 || strncmp(body, "EXIT?", 5) == 0 ||
+        strncmp(body, "ALLP", 4) == 0 || strncmp(body, "RESTORE", 7) == 0) {
         return false;
     }
 
@@ -187,11 +172,7 @@ bool dks_at_validate_cmd(
     return true;
 }
 
-bool dks_at_check_budget(
-    const char *const *cmds,
-    size_t count,
-    const dks_at_profile_t *profile,
-    size_t *bad_index_out)
+bool dks_at_check_budget(const char *const *cmds, size_t count, const dks_at_profile_t *profile, size_t *bad_index_out)
 {
     if (count > DKS_AT_MAX_CMDS) {
         if (bad_index_out != NULL) {

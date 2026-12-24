@@ -20,7 +20,4 @@ static void test_close_drain_4000ms_and_timeout_drop(void)
     TEST_ASSERT_TRUE(dks_close_drain_should_drop(&d, t0 + 200001LL, false));
 }
 
-void register_close_drain_tests(void)
-{
-    RUN_TEST(test_close_drain_4000ms_and_timeout_drop);
-}
+void register_close_drain_tests(void) { RUN_TEST(test_close_drain_4000ms_and_timeout_drop); }

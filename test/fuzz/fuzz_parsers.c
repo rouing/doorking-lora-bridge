@@ -74,12 +74,7 @@ static void fuzz_at_grammar(const uint8_t *payload, size_t len)
 
     char norm[DKS_AT_CMD_MAX_LEN + 1U];
     uint32_t timeout_ms = 0U;
-    (void)dks_at_validate_cmd(
-        str,
-        dks_at_profile_default(),
-        norm,
-        sizeof(norm),
-        &timeout_ms);
+    (void)dks_at_validate_cmd(str, dks_at_profile_default(), norm, sizeof(norm), &timeout_ms);
 
     free(str);
 }
@@ -119,15 +114,7 @@ static void fuzz_sec2(const uint8_t *payload, size_t len)
         bool cookie_present = (payload[1] & 1U) != 0U;
         dks_sec2_msg_type_t msg_type = (dks_sec2_msg_type_t)(payload[2] % 4U);
         uint32_t cookie_val = (uint32_t)payload[3];
-        (void)dks_sec2_eval_request(
-            &mgr,
-            tr,
-            cookie_present,
-            cookie_val,
-            msg_type,
-            len,
-            100U,
-            0x12345678U);
+        (void)dks_sec2_eval_request(&mgr, tr, cookie_present, cookie_val, msg_type, len, 100U, 0x12345678U);
         (void)dks_sec2_on_cmd1_result(&mgr, tr, (payload[1] & 2U) != 0U, 101U);
         dks_sec2_close_session(&mgr, tr);
     }

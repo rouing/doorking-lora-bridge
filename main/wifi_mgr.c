@@ -18,13 +18,13 @@
 
 static const char *TAG = "wifi_mgr";
 
-#define WIFI_FALLBACK_TIMEOUT     pdMS_TO_TICKS(15000)
-#define WIFI_RECONNECT_PERIOD_US  (15ULL * 1000000ULL)
+#define WIFI_FALLBACK_TIMEOUT pdMS_TO_TICKS(15000)
+#define WIFI_RECONNECT_PERIOD_US (15ULL * 1000000ULL)
 
-#define BIT_STA_GOT_IP            BIT0
-#define BIT_ETH_GOT_IP            BIT1
-#define BIT_SCAN_DONE             BIT2
-#define BIT_STA_DISCONNECTED      BIT3
+#define BIT_STA_GOT_IP BIT0
+#define BIT_ETH_GOT_IP BIT1
+#define BIT_SCAN_DONE BIT2
+#define BIT_STA_DISCONNECTED BIT3
 
 static EventGroupHandle_t s_wifi_events = NULL;
 static SemaphoreHandle_t s_status_mutex = NULL;
@@ -59,10 +59,7 @@ static esp_err_t wifi_connect_sta(void)
     return esp_wifi_connect();
 }
 #else
-static esp_err_t wifi_connect_sta(void)
-{
-    return esp_wifi_connect();
-}
+static esp_err_t wifi_connect_sta(void) { return esp_wifi_connect(); }
 #endif
 
 static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data)
@@ -102,7 +99,8 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
 
             xEventGroupSetBits(s_wifi_events, BIT_STA_DISCONNECTED);
             ESP_LOGW(TAG, "STA disconnected (reason=%u)", reason);
-            if (atomic_load_explicit(&s_has_sta_creds, memory_order_acquire) && atomic_load_explicit(&s_initial_phase, memory_order_acquire)) {
+            if (atomic_load_explicit(&s_has_sta_creds, memory_order_acquire) &&
+                atomic_load_explicit(&s_initial_phase, memory_order_acquire)) {
                 atomic_store_explicit(&s_reconnect_requested, true, memory_order_release);
             }
             break;
@@ -141,7 +139,8 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
 static void reconnect_timer_cb(void *arg)
 {
     (void)arg;
-    if (!atomic_load_explicit(&s_has_sta_creds, memory_order_acquire) || atomic_load_explicit(&s_initial_phase, memory_order_acquire)) {
+    if (!atomic_load_explicit(&s_has_sta_creds, memory_order_acquire) ||
+        atomic_load_explicit(&s_initial_phase, memory_order_acquire)) {
         return;
     }
 
@@ -244,13 +243,8 @@ esp_err_t wifi_mgr_init(const bridge_config_t *cfg)
         s_wifi_started = true;
 
         ESP_LOGI(TAG, "Waiting up to 15s for Ethernet or Wi-Fi STA '%s'...", cfg->wifi_ssid);
-        EventBits_t bits = xEventGroupWaitBits(
-            s_wifi_events,
-            BIT_STA_GOT_IP | BIT_ETH_GOT_IP,
-            pdFALSE,
-            pdFALSE,
-            WIFI_FALLBACK_TIMEOUT
-        );
+        EventBits_t bits = xEventGroupWaitBits(s_wifi_events, BIT_STA_GOT_IP | BIT_ETH_GOT_IP, pdFALSE, pdFALSE,
+                                               WIFI_FALLBACK_TIMEOUT);
         atomic_store_explicit(&s_initial_phase, false, memory_order_release);
 
         if ((bits & (BIT_STA_GOT_IP | BIT_ETH_GOT_IP)) == 0) {
@@ -258,13 +252,7 @@ esp_err_t wifi_mgr_init(const bridge_config_t *cfg)
         }
     } else {
         ESP_LOGI(TAG, "No Wi-Fi credentials configured; waiting up to 15s for PoE Ethernet IP...");
-        EventBits_t bits = xEventGroupWaitBits(
-            s_wifi_events,
-            BIT_ETH_GOT_IP,
-            pdFALSE,
-            pdTRUE,
-            WIFI_FALLBACK_TIMEOUT
-        );
+        EventBits_t bits = xEventGroupWaitBits(s_wifi_events, BIT_ETH_GOT_IP, pdFALSE, pdTRUE, WIFI_FALLBACK_TIMEOUT);
 
         if ((bits & BIT_ETH_GOT_IP) != 0) {
             ESP_LOGI(TAG, "PoE Ethernet IP ready and no Wi-Fi SSID configured; keeping Wi-Fi off");
@@ -303,8 +291,7 @@ void wifi_mgr_get_status(wifi_status_t *out)
 
     xSemaphoreTake(s_status_mutex, portMAX_DELAY);
     *out = s_status;
-    if (out->connected && !ota_mgr_is_active() &&
-        (s_last_rssi_us == 0 || (now_us - s_last_rssi_us) >= 15000000LL)) {
+    if (out->connected && !ota_mgr_is_active() && (s_last_rssi_us == 0 || (now_us - s_last_rssi_us) >= 15000000LL)) {
         s_last_rssi_us = now_us;
         need_rssi = true;
     }
@@ -363,8 +350,7 @@ esp_err_t wifi_mgr_scan(wifi_ap_record_t *records, uint16_t max_records, uint16_
         if (wdt_sub) {
             (void)esp_task_wdt_reset();
         }
-        EventBits_t bits = xEventGroupWaitBits(
-            s_wifi_events, BIT_SCAN_DONE, pdTRUE, pdTRUE, pdMS_TO_TICKS(1000));
+        EventBits_t bits = xEventGroupWaitBits(s_wifi_events, BIT_SCAN_DONE, pdTRUE, pdTRUE, pdMS_TO_TICKS(1000));
         if ((bits & BIT_SCAN_DONE) != 0) {
             scan_done = true;
             break;
@@ -408,11 +394,8 @@ esp_err_t wifi_mgr_scan(wifi_ap_record_t *records, uint16_t max_records, uint16_
     return ESP_OK;
 }
 
-static void restore_prev_sta(const wifi_config_t *prev_cfg,
-                             bool have_prev_cfg,
-                             bool prev_has_creds,
-                             wifi_mgr_mode_t prev_mode,
-                             const char *prev_ssid)
+static void restore_prev_sta(const wifi_config_t *prev_cfg, bool have_prev_cfg, bool prev_has_creds,
+                             wifi_mgr_mode_t prev_mode, const char *prev_ssid)
 {
     (void)esp_wifi_disconnect();
     if (have_prev_cfg) {
@@ -443,8 +426,7 @@ void wifi_mgr_restore_from_config(const bridge_config_t *cfg)
     if (has_creds) {
         copy_str_field(sta_cfg.sta.ssid, sizeof(sta_cfg.sta.ssid), cfg->wifi_ssid);
         copy_str_field(sta_cfg.sta.password, sizeof(sta_cfg.sta.password), cfg->wifi_pass);
-        sta_cfg.sta.threshold.authmode =
-            (cfg->wifi_pass[0] != '\0') ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+        sta_cfg.sta.threshold.authmode = (cfg->wifi_pass[0] != '\0') ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
         sta_cfg.sta.pmf_cfg.capable = true;
         sta_cfg.sta.pmf_cfg.required = false;
         sta_cfg.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
@@ -470,8 +452,8 @@ void wifi_mgr_restore_from_config(const bridge_config_t *cfg)
     }
 }
 
-static esp_err_t try_join_impl(const char *ssid, const char *pass, uint32_t timeout_ms,
-                               const char **reason_out, wifi_config_t *prev_cfg)
+static esp_err_t try_join_impl(const char *ssid, const char *pass, uint32_t timeout_ms, const char **reason_out,
+                               wifi_config_t *prev_cfg)
 {
     if (reason_out) {
         *reason_out = "invalid_arg";
@@ -579,12 +561,8 @@ static esp_err_t try_join_impl(const char *ssid, const char *pass, uint32_t time
             break;
         }
         uint32_t slice_ms = (rem_ms > 1000LL) ? 1000U : (uint32_t)rem_ms;
-        EventBits_t bits = xEventGroupWaitBits(
-            s_wifi_events,
-            BIT_STA_GOT_IP | BIT_STA_DISCONNECTED,
-            pdFALSE,
-            pdFALSE,
-            pdMS_TO_TICKS(slice_ms));
+        EventBits_t bits = xEventGroupWaitBits(s_wifi_events, BIT_STA_GOT_IP | BIT_STA_DISCONNECTED, pdFALSE, pdFALSE,
+                                               pdMS_TO_TICKS(slice_ms));
         if ((bits & BIT_STA_GOT_IP) != 0) {
             if (reason_out) {
                 *reason_out = "ok";
@@ -603,8 +581,7 @@ static esp_err_t try_join_impl(const char *ssid, const char *pass, uint32_t time
     if (reason_out) {
         if (disc_reason == WIFI_REASON_NO_AP_FOUND) {
             *reason_out = "ap_not_found";
-        } else if (disc_reason == WIFI_REASON_AUTH_FAIL ||
-                   disc_reason == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT ||
+        } else if (disc_reason == WIFI_REASON_AUTH_FAIL || disc_reason == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT ||
                    disc_reason == WIFI_REASON_HANDSHAKE_TIMEOUT) {
             *reason_out = "auth_failed";
         } else if (disc_reason != 0) {
@@ -650,7 +627,4 @@ void wifi_mgr_apply_dns(const bridge_config_t *cfg)
     }
 }
 
-esp_netif_t *wifi_mgr_get_netif(void)
-{
-    return s_sta_netif;
-}
+esp_netif_t *wifi_mgr_get_netif(void) { return s_sta_netif; }

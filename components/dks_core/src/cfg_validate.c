@@ -10,7 +10,7 @@ bool dks_ipv4_parse(const char *str, uint8_t out[4])
         return false;
     }
 
-    uint8_t octets[4] = { 0, 0, 0, 0 };
+    uint8_t octets[4] = {0, 0, 0, 0};
     const char *p = str;
 
     for (uint8_t idx = 0; idx < 4U; idx++) {
@@ -69,9 +69,7 @@ bool dks_hostname_valid(const char *hostname)
     }
     for (size_t i = 0; i < len; i++) {
         unsigned char c = (unsigned char)hostname[i];
-        bool ok = (c >= 'a' && c <= 'z') ||
-                  (c >= '0' && c <= '9') ||
-                  (c == '-');
+        bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (c == '-');
         if (!ok) {
             return false;
         }
@@ -92,12 +90,10 @@ bool dks_cfg_validate(const dks_cfg_fields_t *cfg)
         if (!dks_ipv4_parse(cfg->eth_ip, NULL) || !dks_ipv4_parse(cfg->eth_netmask, NULL)) {
             return false;
         }
-        if (cfg->eth_gateway && cfg->eth_gateway[0] != '\0' &&
-            !dks_ipv4_parse(cfg->eth_gateway, NULL)) {
+        if (cfg->eth_gateway && cfg->eth_gateway[0] != '\0' && !dks_ipv4_parse(cfg->eth_gateway, NULL)) {
             return false;
         }
-        if (cfg->eth_dns && cfg->eth_dns[0] != '\0' &&
-            !dks_ipv4_parse(cfg->eth_dns, NULL)) {
+        if (cfg->eth_dns && cfg->eth_dns[0] != '\0' && !dks_ipv4_parse(cfg->eth_dns, NULL)) {
             return false;
         }
     }
@@ -109,10 +105,8 @@ bool dks_cfg_validate(const dks_cfg_fields_t *cfg)
     }
 
     /* UD-F4 = A: fixed 19200 8N1 only */
-    if (cfg->baud_rate != DKS_FIXED_BAUD_RATE ||
-        cfg->data_bits != DKS_FIXED_DATA_BITS ||
-        cfg->parity != DKS_FIXED_PARITY ||
-        cfg->stop_bits != DKS_FIXED_STOP_BITS) {
+    if (cfg->baud_rate != DKS_FIXED_BAUD_RATE || cfg->data_bits != DKS_FIXED_DATA_BITS ||
+        cfg->parity != DKS_FIXED_PARITY || cfg->stop_bits != DKS_FIXED_STOP_BITS) {
         return false;
     }
 

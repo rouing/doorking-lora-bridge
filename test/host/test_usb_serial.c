@@ -4,8 +4,8 @@
 static void test_usb_allowlist_match(void)
 {
     static const dks_usb_allow_entry_t entries[] = {
-        { 0x1A86U, 0x55D3U, DKS_USB_DRV_CDC_ACM, "CH343" },
-        { 0x10C4U, 0xEA60U, DKS_USB_DRV_CP210X,  "CP210x" },
+        {0x1A86U, 0x55D3U, DKS_USB_DRV_CDC_ACM, "CH343"},
+        {0x10C4U, 0xEA60U, DKS_USB_DRV_CP210X, "CP210x"},
     };
 
     const dks_usb_allow_entry_t *hit = dks_usb_allowlist_match(entries, 2, 0x1A86U, 0x55D3U);
@@ -32,7 +32,7 @@ static void test_cp210x_encode_line_ctl(void)
 
 static void test_cp210x_encode_baud_le(void)
 {
-    uint8_t out[4] = { 0xFFU, 0xFFU, 0xFFU, 0xFFU };
+    uint8_t out[4] = {0xFFU, 0xFFU, 0xFFU, 0xFFU};
     dks_cp210x_encode_baud_le(19200U, out);
     TEST_ASSERT_EQUAL_HEX8(0x00U, out[0]);
     TEST_ASSERT_EQUAL_HEX8(0x4BU, out[1]);

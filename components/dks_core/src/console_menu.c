@@ -206,13 +206,8 @@ static bool appendf(char *out, size_t out_cap, size_t *pos, const char *fmt, ...
     return true;
 }
 
-bool dks_menu_render(
-    const dks_menu_gate_t *gates,
-    size_t count,
-    size_t selected,
-    size_t window_rows,
-    char *out,
-    size_t out_cap)
+bool dks_menu_render(const dks_menu_gate_t *gates, size_t count, size_t selected, size_t window_rows, char *out,
+                     size_t out_cap)
 {
     if (!out || out_cap == 0U || (count > 0U && !gates)) {
         return false;
@@ -227,8 +222,7 @@ bool dks_menu_render(
     }
 
     if (count == 0U) {
-        if (!appendf(out, out_cap, &pos,
-                     "No gates available.\r\nPress Esc or q to cancel.\r\n")) {
+        if (!appendf(out, out_cap, &pos, "No gates available.\r\nPress Esc or q to cancel.\r\n")) {
             out[0] = '\0';
             return false;
         }
@@ -256,9 +250,7 @@ bool dks_menu_render(
         end = start + window_rows;
     }
 
-    if (!appendf(out, out_cap, &pos,
-                 "Select gate (Up/Down + Enter, or 1-%zu + Enter, Esc/q to cancel):\r\n",
-                 count)) {
+    if (!appendf(out, out_cap, &pos, "Select gate (Up/Down + Enter, or 1-%zu + Enter, Esc/q to cancel):\r\n", count)) {
         out[0] = '\0';
         return false;
     }
@@ -274,13 +266,10 @@ bool dks_menu_render(
         const char *tag = gates[i].is_current ? " [current]" : "";
         bool ok;
         if (i == selected) {
-            ok = appendf(out, out_cap, &pos,
-                         "\x1b[7m> %zu) %s (%s)%s\x1b[0m\r\n",
-                         i + 1U, gates[i].name, gates[i].phone, tag);
+            ok = appendf(out, out_cap, &pos, "\x1b[7m> %zu) %s (%s)%s\x1b[0m\r\n", i + 1U, gates[i].name,
+                         gates[i].phone, tag);
         } else {
-            ok = appendf(out, out_cap, &pos,
-                         "  %zu) %s (%s)%s\r\n",
-                         i + 1U, gates[i].name, gates[i].phone, tag);
+            ok = appendf(out, out_cap, &pos, "  %zu) %s (%s)%s\r\n", i + 1U, gates[i].name, gates[i].phone, tag);
         }
         if (!ok) {
             out[0] = '\0';

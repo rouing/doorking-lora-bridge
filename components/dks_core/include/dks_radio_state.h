@@ -32,11 +32,8 @@ void dks_radio_rtc_clear(dks_radio_rtc_record_t *rec);
 /**
  * Encode radio state, rct_in_progress, and update_mode_marked into an RTC record with IEEE CRC32.
  */
-void dks_radio_rtc_encode(
-    dks_radio_rtc_record_t *rec,
-    dks_radio_state_t state,
-    bool rct_in_progress,
-    bool update_mode_marked);
+void dks_radio_rtc_encode(dks_radio_rtc_record_t *rec, dks_radio_state_t state, bool rct_in_progress,
+                          bool update_mode_marked);
 
 /**
  * Decode an RTC record at boot.
@@ -46,11 +43,8 @@ void dks_radio_rtc_encode(
  *     returns false (preserving update_mode_marked if CRC was valid).
  *   - Otherwise restores radio_state and update_mode_marked and returns true.
  */
-bool dks_radio_rtc_decode(
-    const dks_radio_rtc_record_t *rec,
-    bool is_power_on_reset,
-    dks_radio_state_t *state_out,
-    bool *update_mode_out);
+bool dks_radio_rtc_decode(const dks_radio_rtc_record_t *rec, bool is_power_on_reset, dks_radio_state_t *state_out,
+                          bool *update_mode_out);
 
 /**
  * Returns "ok", "busy", or "unknown".

@@ -1,8 +1,6 @@
 #include "dks_usb_serial.h"
 
-const dks_usb_allow_entry_t *dks_usb_allowlist_match(const dks_usb_allow_entry_t *entries,
-                                                     size_t count,
-                                                     uint16_t vid,
+const dks_usb_allow_entry_t *dks_usb_allowlist_match(const dks_usb_allow_entry_t *entries, size_t count, uint16_t vid,
                                                      uint16_t pid)
 {
     if (entries == NULL || count == 0) {

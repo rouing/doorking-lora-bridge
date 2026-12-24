@@ -23,9 +23,9 @@
 
 static const char *TAG = "c6_ota";
 
-#define C6_OTA_RTC_MAGIC     0xC607A001u
-#define C6_OTA_MAX_ATTEMPTS  2u
-#define C6_OTA_CHUNK_CAP     1400u
+#define C6_OTA_RTC_MAGIC 0xC607A001u
+#define C6_OTA_MAX_ATTEMPTS 2u
+#define C6_OTA_CHUNK_CAP 1400u
 #define C6_OTA_BOOT_WAIT_SLICES 5
 #define C6_OTA_BOOT_SLICE_MS 500u
 
@@ -62,8 +62,7 @@ esp_err_t c6_ota_ensure_updated(void)
         return ESP_ERR_TIMEOUT;
     }
 
-    const size_t total_size =
-        (size_t)((uintptr_t)_binary_c6_cp_fw_bin_end - (uintptr_t)_binary_c6_cp_fw_bin_start);
+    const size_t total_size = (size_t)((uintptr_t)_binary_c6_cp_fw_bin_end - (uintptr_t)_binary_c6_cp_fw_bin_start);
     if (total_size == 0u) {
         ESP_LOGE(TAG, "Embedded c6_cp_fw.bin is empty");
         return ESP_ERR_INVALID_SIZE;
@@ -74,8 +73,7 @@ esp_err_t c6_ota_ensure_updated(void)
     /* A reboot before authenticated welcome would roll a pending P4 image back. */
     const bool pending_verify = ota_mgr_is_pending_verify();
     if (ver_err == ESP_OK) {
-        if (slave_ver.major1 == ESP_HOSTED_VERSION_MAJOR_1 &&
-            slave_ver.minor1 == ESP_HOSTED_VERSION_MINOR_1 &&
+        if (slave_ver.major1 == ESP_HOSTED_VERSION_MAJOR_1 && slave_ver.minor1 == ESP_HOSTED_VERSION_MINOR_1 &&
             slave_ver.patch1 == ESP_HOSTED_VERSION_PATCH_1) {
             s_rtc_guard.attempts = 0;
             ESP_LOGI(TAG, "ESP32-C6 coprocessor v%" PRIu32 ".%" PRIu32 ".%" PRIu32 " matches host; skipping OTA",
@@ -85,27 +83,24 @@ esp_err_t c6_ota_ensure_updated(void)
         if (slave_ver.major1 > ESP_HOSTED_VERSION_MAJOR_1 ||
             (slave_ver.major1 == ESP_HOSTED_VERSION_MAJOR_1 &&
              (slave_ver.minor1 > ESP_HOSTED_VERSION_MINOR_1 ||
-              (slave_ver.minor1 == ESP_HOSTED_VERSION_MINOR_1 &&
-               slave_ver.patch1 > ESP_HOSTED_VERSION_PATCH_1)))) {
+              (slave_ver.minor1 == ESP_HOSTED_VERSION_MINOR_1 && slave_ver.patch1 > ESP_HOSTED_VERSION_PATCH_1)))) {
             s_rtc_guard.attempts = 0;
-            ESP_LOGW(TAG, "ESP32-C6 coprocessor v%" PRIu32 ".%" PRIu32 ".%" PRIu32
+            ESP_LOGW(TAG,
+                     "ESP32-C6 coprocessor v%" PRIu32 ".%" PRIu32 ".%" PRIu32
                      " is newer than host v%u.%u.%u; skipping OTA",
-                     slave_ver.major1, slave_ver.minor1, slave_ver.patch1,
-                     (unsigned)ESP_HOSTED_VERSION_MAJOR_1,
-                     (unsigned)ESP_HOSTED_VERSION_MINOR_1,
-                     (unsigned)ESP_HOSTED_VERSION_PATCH_1);
+                     slave_ver.major1, slave_ver.minor1, slave_ver.patch1, (unsigned)ESP_HOSTED_VERSION_MAJOR_1,
+                     (unsigned)ESP_HOSTED_VERSION_MINOR_1, (unsigned)ESP_HOSTED_VERSION_PATCH_1);
             return ESP_OK;
         }
         if (pending_verify) {
             ESP_LOGW(TAG, "P4 app is PENDING_VERIFY; deferring ESP32-C6 OTA until after host OTA is confirmed");
             return ESP_OK;
         }
-        ESP_LOGW(TAG, "ESP32-C6 coprocessor v%" PRIu32 ".%" PRIu32 ".%" PRIu32
+        ESP_LOGW(TAG,
+                 "ESP32-C6 coprocessor v%" PRIu32 ".%" PRIu32 ".%" PRIu32
                  " needs embedded v%u.%u.%u update; starting SDIO OTA",
-                 slave_ver.major1, slave_ver.minor1, slave_ver.patch1,
-                 (unsigned)ESP_HOSTED_VERSION_MAJOR_1,
-                 (unsigned)ESP_HOSTED_VERSION_MINOR_1,
-                 (unsigned)ESP_HOSTED_VERSION_PATCH_1);
+                 slave_ver.major1, slave_ver.minor1, slave_ver.patch1, (unsigned)ESP_HOSTED_VERSION_MAJOR_1,
+                 (unsigned)ESP_HOSTED_VERSION_MINOR_1, (unsigned)ESP_HOSTED_VERSION_PATCH_1);
     } else {
         if (pending_verify) {
             ESP_LOGW(TAG, "P4 app is PENDING_VERIFY and C6 version query failed (%s); deferring C6 OTA",
@@ -122,12 +117,11 @@ esp_err_t c6_ota_ensure_updated(void)
     }
     s_rtc_guard.attempts++;
 
-    const size_t chunk_max = (EH_HOST_CP_OTA_CHUNK_MAX > C6_OTA_CHUNK_CAP)
-        ? C6_OTA_CHUNK_CAP
-        : (size_t)EH_HOST_CP_OTA_CHUNK_MAX;
+    const size_t chunk_max =
+        (EH_HOST_CP_OTA_CHUNK_MAX > C6_OTA_CHUNK_CAP) ? C6_OTA_CHUNK_CAP : (size_t)EH_HOST_CP_OTA_CHUNK_MAX;
 
-    ESP_LOGI(TAG, "Starting ESP32-C6 coprocessor OTA (%zu bytes, attempt %u/%u)",
-             total_size, (unsigned)s_rtc_guard.attempts, (unsigned)C6_OTA_MAX_ATTEMPTS);
+    ESP_LOGI(TAG, "Starting ESP32-C6 coprocessor OTA (%zu bytes, attempt %u/%u)", total_size,
+             (unsigned)s_rtc_guard.attempts, (unsigned)C6_OTA_MAX_ATTEMPTS);
 
     esp_err_t err = eh_host_cp_ota_begin();
     if (err != ESP_OK) {
@@ -143,8 +137,8 @@ esp_err_t c6_ota_ensure_updated(void)
         size_t n = (remain > chunk_max) ? chunk_max : remain;
         err = eh_host_cp_ota_write(_binary_c6_cp_fw_bin_start + offset, (uint32_t)n);
         if (err != ESP_OK) {
-            ESP_LOGE(TAG, "eh_host_cp_ota_write failed at offset %zu/%zu: %s",
-                     offset, total_size, esp_err_to_name(err));
+            ESP_LOGE(TAG, "eh_host_cp_ota_write failed at offset %zu/%zu: %s", offset, total_size,
+                     esp_err_to_name(err));
             (void)eh_host_cp_ota_end();
             return err;
         }
@@ -155,8 +149,7 @@ esp_err_t c6_ota_ensure_updated(void)
 
         unsigned pct = (unsigned)((offset * 100ULL) / total_size);
         if (pct >= next_pct) {
-            ESP_LOGI(TAG, "ESP32-C6 OTA progress: %u%% (%zu/%zu bytes)",
-                     pct, offset, total_size);
+            ESP_LOGI(TAG, "ESP32-C6 OTA progress: %u%% (%zu/%zu bytes)", pct, offset, total_size);
             while (next_pct <= pct) {
                 next_pct += 10u;
             }
@@ -169,8 +162,7 @@ esp_err_t c6_ota_ensure_updated(void)
         return err;
     }
 
-    if (ver_err == ESP_OK &&
-        (slave_ver.major1 > 2u || (slave_ver.major1 == 2u && slave_ver.minor1 > 5u))) {
+    if (ver_err == ESP_OK && (slave_ver.major1 > 2u || (slave_ver.major1 == 2u && slave_ver.minor1 > 5u))) {
         err = eh_host_cp_ota_activate();
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "eh_host_cp_ota_activate failed: %s", esp_err_to_name(err));

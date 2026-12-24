@@ -4,8 +4,7 @@
 
 static void test_e220_decode_encode_roundtrip(void)
 {
-    const uint8_t rep[14] = { 0xC1, 0x00, 0x0B, 0x12, 0x34, 0x85, 0xE1, 0x17,
-                              0xDB, 0xAB, 0xCD, 0x32, 0x0A, 0x16 };
+    const uint8_t rep[14] = {0xC1, 0x00, 0x0B, 0x12, 0x34, 0x85, 0xE1, 0x17, 0xDB, 0xAB, 0xCD, 0x32, 0x0A, 0x16};
     dks_e220_cfg_t c;
     TEST_ASSERT_TRUE(dks_e220_decode_read_reply(rep, &c));
     TEST_ASSERT_EQUAL_HEX16(0x1234, c.address);
@@ -29,7 +28,7 @@ static void test_e220_decode_encode_roundtrip(void)
 
     uint8_t w[11];
     dks_e220_encode_write_req(&c, w);
-    const uint8_t hdr[3] = { 0xC0, 0x00, 0x08 };
+    const uint8_t hdr[3] = {0xC0, 0x00, 0x08};
     TEST_ASSERT_EQUAL_HEX8_ARRAY(hdr, w, 3);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(&rep[3], &w[3], 8);
 }
@@ -44,7 +43,7 @@ static void test_e220_factory_reset_vector(void)
     c.wor_cycle_idx = 3;
     uint8_t w[11];
     dks_e220_encode_write_req(&c, w);
-    const uint8_t exp[11] = { 0xC0, 0x00, 0x08, 0x00, 0x00, 0x62, 0x00, 0x12, 0x03, 0x00, 0x00 };
+    const uint8_t exp[11] = {0xC0, 0x00, 0x08, 0x00, 0x00, 0x62, 0x00, 0x12, 0x03, 0x00, 0x00};
     TEST_ASSERT_EQUAL_HEX8_ARRAY(exp, w, 11);
 }
 
@@ -52,8 +51,14 @@ static void test_e220_doorking_preset(void)
 {
     dks_e220_cfg_t c;
     memset(&c, 0, sizeof(c));
-    c.baud_idx = 7; c.parity_idx = 2; c.air_rate_idx = 1; c.packet_size_idx = 3;
-    c.power_idx = 3; c.rssi_byte = true; c.fixed_mode = true; c.channel_rssi = true;
+    c.baud_idx = 7;
+    c.parity_idx = 2;
+    c.air_rate_idx = 1;
+    c.packet_size_idx = 3;
+    c.power_idx = 3;
+    c.rssi_byte = true;
+    c.fixed_mode = true;
+    c.channel_rssi = true;
     c.channel = 9;
     dks_e220_apply_doorking_preset(&c);
     uint8_t w[11];
@@ -68,8 +73,12 @@ static void test_e220_encode_clamps(void)
 {
     dks_e220_cfg_t c;
     memset(&c, 0, sizeof(c));
-    c.baud_idx = 200; c.parity_idx = 9; c.air_rate_idx = 99; c.packet_size_idx = 8;
-    c.power_idx = 5; c.wor_cycle_idx = 12;
+    c.baud_idx = 200;
+    c.parity_idx = 9;
+    c.air_rate_idx = 99;
+    c.packet_size_idx = 8;
+    c.power_idx = 5;
+    c.wor_cycle_idx = 12;
     uint8_t w[11];
     dks_e220_encode_write_req(&c, w);
     TEST_ASSERT_EQUAL_HEX8(0xFF, w[5]);
@@ -88,16 +97,17 @@ static void test_e220_freq(void)
 
 static void test_e220_bad_header(void)
 {
-    uint8_t rep[14] = { 0xC1, 0x00, 0x0B };
+    uint8_t rep[14] = {0xC1, 0x00, 0x0B};
     dks_e220_cfg_t c;
     TEST_ASSERT_TRUE(dks_e220_decode_read_reply(rep, &c));
     rep[0] = 0xC0;
     TEST_ASSERT_FALSE(dks_e220_decode_read_reply(rep, &c));
-    rep[0] = 0xC1; rep[2] = 0x08;
+    rep[0] = 0xC1;
+    rep[2] = 0x08;
     TEST_ASSERT_FALSE(dks_e220_decode_read_reply(rep, &c));
 
-    const uint8_t okw[11] = { 0xC1, 0x00, 0x08 };
-    const uint8_t badw[11] = { 0xC1, 0x00, 0x0B };
+    const uint8_t okw[11] = {0xC1, 0x00, 0x08};
+    const uint8_t badw[11] = {0xC1, 0x00, 0x0B};
     TEST_ASSERT_TRUE(dks_e220_validate_write_reply(okw));
     TEST_ASSERT_FALSE(dks_e220_validate_write_reply(badw));
 }

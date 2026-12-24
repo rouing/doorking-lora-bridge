@@ -38,17 +38,9 @@ void dks_text_pacer_init(dks_text_pacer_t *p, int64_t now_us)
     p->last_refill_us = now_us;
 }
 
-void dks_text_pacer_reset(dks_text_pacer_t *p, int64_t now_us)
-{
-    dks_text_pacer_init(p, now_us);
-}
+void dks_text_pacer_reset(dks_text_pacer_t *p, int64_t now_us) { dks_text_pacer_init(p, now_us); }
 
-static bool push_ring(dks_text_slot_t *q,
-                      size_t cap,
-                      size_t *head,
-                      size_t *count,
-                      const char *msg,
-                      size_t len)
+static bool push_ring(dks_text_slot_t *q, size_t cap, size_t *head, size_t *count, const char *msg, size_t len)
 {
     if (*count >= cap) {
         return false;
@@ -61,12 +53,7 @@ static bool push_ring(dks_text_slot_t *q,
     return true;
 }
 
-static void pop_ring(dks_text_slot_t *q,
-                     size_t cap,
-                     size_t *head,
-                     size_t *count,
-                     char *out_buf,
-                     size_t out_cap,
+static void pop_ring(dks_text_slot_t *q, size_t cap, size_t *head, size_t *count, char *out_buf, size_t out_cap,
                      size_t *out_len)
 {
     const dks_text_slot_t *slot = &q[*head];
@@ -83,10 +70,7 @@ static void pop_ring(dks_text_slot_t *q,
     (*count)--;
 }
 
-bool dks_text_pacer_enqueue(dks_text_pacer_t *p,
-                            dks_text_prio_t prio,
-                            const char *msg,
-                            size_t len)
+bool dks_text_pacer_enqueue(dks_text_pacer_t *p, dks_text_prio_t prio, const char *msg, size_t len)
 {
     if (!p || !msg || len == 0 || len > DKS_TEXT_PACER_MAX_MSG) {
         return false;
@@ -128,13 +112,8 @@ size_t dks_text_pacer_pending_count(const dks_text_pacer_t *p)
     return p->q1_count + p->q2_count + p->q3_count + p->q4_count;
 }
 
-bool dks_text_pacer_dequeue_gated(dks_text_pacer_t *p,
-                                  int64_t now_us,
-                                  bool allow_app_msgs,
-                                  char *out_buf,
-                                  size_t out_cap,
-                                  size_t *out_len,
-                                  int64_t *out_next_token_us)
+bool dks_text_pacer_dequeue_gated(dks_text_pacer_t *p, int64_t now_us, bool allow_app_msgs, char *out_buf,
+                                  size_t out_cap, size_t *out_len, int64_t *out_next_token_us)
 {
     if (!p || !out_buf || out_cap < 2U) {
         if (out_next_token_us) {
@@ -197,13 +176,8 @@ bool dks_text_pacer_dequeue_gated(dks_text_pacer_t *p,
     return true;
 }
 
-bool dks_text_pacer_dequeue(dks_text_pacer_t *p,
-                            int64_t now_us,
-                            char *out_buf,
-                            size_t out_cap,
-                            size_t *out_len,
+bool dks_text_pacer_dequeue(dks_text_pacer_t *p, int64_t now_us, char *out_buf, size_t out_cap, size_t *out_len,
                             int64_t *out_next_token_us)
 {
-    return dks_text_pacer_dequeue_gated(
-        p, now_us, true, out_buf, out_cap, out_len, out_next_token_us);
+    return dks_text_pacer_dequeue_gated(p, now_us, true, out_buf, out_cap, out_len, out_next_token_us);
 }

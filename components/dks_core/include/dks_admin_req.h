@@ -14,19 +14,19 @@
 extern "C" {
 #endif
 
-#define DKS_ADMIN_MAX_BYTES         4096U
-#define DKS_ADMIN_MAX_RADIO_CMDS    8U
+#define DKS_ADMIN_MAX_BYTES 4096U
+#define DKS_ADMIN_MAX_RADIO_CMDS 8U
 #define DKS_ADMIN_MAX_RADIO_CMD_LEN 48U
-#define DKS_ADMIN_MAX_LOGS_LEN      2048U
-#define DKS_ADMIN_SEC2_TTL_DEFAULT  300U
-#define DKS_ADMIN_SEC2_TTL_MIN      30U
-#define DKS_ADMIN_SEC2_TTL_MAX      600U
-#define DKS_ADMIN_LOG_TAG_MAX       31U
-#define DKS_ADMIN_COREDUMP_CHUNK    2048U
-#define DKS_ADMIN_RTC_EPOCH_MIN     1700000000LL
-#define DKS_ADMIN_RTC_EPOCH_MAX     4102444800LL
-#define DKS_ADMIN_TZ_MAX            63U
-#define DKS_ADMIN_HOST_MAX          64U
+#define DKS_ADMIN_MAX_LOGS_LEN 2048U
+#define DKS_ADMIN_SEC2_TTL_DEFAULT 300U
+#define DKS_ADMIN_SEC2_TTL_MIN 30U
+#define DKS_ADMIN_SEC2_TTL_MAX 600U
+#define DKS_ADMIN_LOG_TAG_MAX 31U
+#define DKS_ADMIN_COREDUMP_CHUNK 2048U
+#define DKS_ADMIN_RTC_EPOCH_MIN 1700000000LL
+#define DKS_ADMIN_RTC_EPOCH_MAX 4102444800LL
+#define DKS_ADMIN_TZ_MAX 63U
+#define DKS_ADMIN_HOST_MAX 64U
 
 typedef enum {
     DKS_ADMIN_OP_NONE = 0,
@@ -153,31 +153,17 @@ typedef struct {
 } dks_admin_parse_err_t;
 
 /* Parse and validate an incoming RC-1 admin JSON request using the default AT profile. */
-bool dks_admin_parse_request(
-    const char *json,
-    size_t len,
-    dks_admin_req_t *out,
-    dks_admin_parse_err_t *err);
+bool dks_admin_parse_request(const char *json, size_t len, dks_admin_req_t *out, dks_admin_parse_err_t *err);
 
 /* Parse and validate an incoming RC-1 admin JSON request with an explicit AT profile. */
-bool dks_admin_parse_request_with_profile(
-    const char *json,
-    size_t len,
-    const dks_at_profile_t *profile,
-    dks_admin_req_t *out,
-    dks_admin_parse_err_t *err);
+bool dks_admin_parse_request_with_profile(const char *json, size_t len, const dks_at_profile_t *profile,
+                                          dks_admin_req_t *out, dks_admin_parse_err_t *err);
 
 /* True for ops that require no active serial session (RC-5). */
 bool dks_admin_op_requires_no_session(dks_admin_op_t op);
 
 /* Build an admin_result error JSON frame <= 4,096 bytes. */
-bool dks_admin_build_error(
-    int32_t id,
-    const char *error,
-    const char *field,
-    int index,
-    char *out,
-    size_t out_cap);
+bool dks_admin_build_error(int32_t id, const char *error, const char *field, int index, char *out, size_t out_cap);
 
 /*
  * Serialize `root` into `out` (capped at min(out_cap, DKS_ADMIN_MAX_BYTES + 1)),

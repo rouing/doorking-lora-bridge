@@ -49,23 +49,20 @@
 #endif
 
 /* Compile-time reserved GPIO guard for optional external button / LED (C-18, C-30) */
-#define DKS_GPIO_IS_RMII(g) \
-    ((g) == 28 || (g) == 29 || (g) == 30 || (g) == 31 || \
-     (g) == 34 || (g) == 35 || (g) == 49 || (g) == 50 || \
+#define DKS_GPIO_IS_RMII(g)                                                                                            \
+    ((g) == 28 || (g) == 29 || (g) == 30 || (g) == 31 || (g) == 34 || (g) == 35 || (g) == 49 || (g) == 50 ||           \
      (g) == 51 || (g) == 52)
 #define DKS_GPIO_IS_UART0(g) ((g) == 37 || (g) == 38)
 #define DKS_GPIO_IS_STRAP(g) ((g) >= 34 && (g) <= 38)
-#define DKS_GPIO_IS_BOARD_WIRED(g) \
-    ((g) == 0 || (g) == 1 || ((g) >= 24 && (g) <= 27) || (g) == 45 || (g) == 53)
+#define DKS_GPIO_IS_BOARD_WIRED(g) ((g) == 0 || (g) == 1 || ((g) >= 24 && (g) <= 27) || (g) == 45 || (g) == 53)
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
-#define DKS_GPIO_IS_HOSTED(g) \
-    ((g) == 6 || ((g) >= 14 && (g) <= 19) || (g) == 54)
+#define DKS_GPIO_IS_HOSTED(g) ((g) == 6 || ((g) >= 14 && (g) <= 19) || (g) == 54)
 #else
 #define DKS_GPIO_IS_HOSTED(g) (0)
 #endif
-#define DKS_GPIO_IS_RESERVED(g) \
-    (DKS_GPIO_IS_RMII(g) || DKS_GPIO_IS_UART0(g) || DKS_GPIO_IS_STRAP(g) || \
-     DKS_GPIO_IS_BOARD_WIRED(g) || DKS_GPIO_IS_HOSTED(g))
+#define DKS_GPIO_IS_RESERVED(g)                                                                                        \
+    (DKS_GPIO_IS_RMII(g) || DKS_GPIO_IS_UART0(g) || DKS_GPIO_IS_STRAP(g) || DKS_GPIO_IS_BOARD_WIRED(g) ||              \
+     DKS_GPIO_IS_HOSTED(g))
 
 #if defined(CONFIG_DKS_EXT_BTN_GPIO) && (CONFIG_DKS_EXT_BTN_GPIO >= 0)
 #if DKS_GPIO_IS_RESERVED(CONFIG_DKS_EXT_BTN_GPIO)
@@ -79,24 +76,23 @@
 #endif
 #endif
 
-#if defined(CONFIG_DKS_EXT_BTN_GPIO) && defined(CONFIG_DKS_EXT_LED_GPIO) && \
-    (CONFIG_DKS_EXT_BTN_GPIO >= 0) && (CONFIG_DKS_EXT_LED_GPIO >= 0) && \
-    (CONFIG_DKS_EXT_BTN_GPIO == CONFIG_DKS_EXT_LED_GPIO)
+#if defined(CONFIG_DKS_EXT_BTN_GPIO) && defined(CONFIG_DKS_EXT_LED_GPIO) && (CONFIG_DKS_EXT_BTN_GPIO >= 0) &&          \
+    (CONFIG_DKS_EXT_LED_GPIO >= 0) && (CONFIG_DKS_EXT_BTN_GPIO == CONFIG_DKS_EXT_LED_GPIO)
 #error "CONFIG_DKS_EXT_BTN_GPIO and CONFIG_DKS_EXT_LED_GPIO must not use the same GPIO"
 #endif
 
 static const char *TAG = "main";
 
 #if CONFIG_DKS_EXT_BTN_GPIO >= 0
-#define SUPERVISOR_TICK_MS        100  /* button sampling needs 100 ms resolution */
+#define SUPERVISOR_TICK_MS 100 /* button sampling needs 100 ms resolution */
 #else
-#define SUPERVISOR_TICK_MS        1000 /* no button: fewer idle wakeups */
+#define SUPERVISOR_TICK_MS 1000 /* no button: fewer idle wakeups */
 #endif
-#define WDT_FEED_TICKS            (500 / SUPERVISOR_TICK_MS > 0 ? 500 / SUPERVISOR_TICK_MS : 1) /* ~500 ms (1 tick at 1 s) */
-#define RECOVERY_CHECK_TICKS      (1000 / SUPERVISOR_TICK_MS) /* once per second */
+#define WDT_FEED_TICKS (500 / SUPERVISOR_TICK_MS > 0 ? 500 / SUPERVISOR_TICK_MS : 1) /* ~500 ms (1 tick at 1 s) */
+#define RECOVERY_CHECK_TICKS (1000 / SUPERVISOR_TICK_MS)                             /* once per second */
 #if CONFIG_DKS_EXT_BTN_GPIO >= 0
-#define PROV_SHORT_MIN_TICKS      1   /* 1 * 100 ms = 100 ms */
-#define PROV_SHORT_MAX_TICKS      20  /* 20 * 100 ms = 2000 ms */
+#define PROV_SHORT_MIN_TICKS 1        /* 1 * 100 ms = 100 ms */
+#define PROV_SHORT_MAX_TICKS 20       /* 20 * 100 ms = 2000 ms */
 #define SETTINGS_RESET_HOLD_TICKS 50  /* 50 * 100 ms = 5 s */
 #define FULL_KEY_RESET_HOLD_TICKS 150 /* 150 * 100 ms = 15 s */
 #endif
@@ -144,11 +140,10 @@ static void dks_nvs_init(void)
 
     bool flash_enc = esp_efuse_is_flash_encryption_enabled();
     if (flash_enc) {
-        const esp_partition_t *keys_part = esp_partition_find_first(
-            ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_NVS_KEYS, NULL);
-        dks_nvs_key_err_t kerr = keys_part
-            ? map_key_err(nvs_flash_read_security_cfg(keys_part, &sec_cfg))
-            : DKS_NVS_KEY_ERR_PART_MISSING;
+        const esp_partition_t *keys_part =
+            esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_NVS_KEYS, NULL);
+        dks_nvs_key_err_t kerr =
+            keys_part ? map_key_err(nvs_flash_read_security_cfg(keys_part, &sec_cfg)) : DKS_NVS_KEY_ERR_PART_MISSING;
         dks_nvs_key_action_t kact = dks_nvs_policy_on_key_read(kerr);
 
         esp_err_t key_res = ESP_OK;
@@ -175,9 +170,8 @@ static void dks_nvs_init(void)
     }
 
     for (uint8_t attempt = 0; attempt < 2U; attempt++) {
-        esp_err_t err = flash_enc
-            ? nvs_flash_secure_init_partition(NVS_DEFAULT_PART_NAME, &sec_cfg)
-            : nvs_flash_init_partition(NVS_DEFAULT_PART_NAME);
+        esp_err_t err = flash_enc ? nvs_flash_secure_init_partition(NVS_DEFAULT_PART_NAME, &sec_cfg)
+                                  : nvs_flash_init_partition(NVS_DEFAULT_PART_NAME);
         dks_nvs_mount_action_t act = dks_nvs_policy_on_mount(map_mount_err(err), attempt);
         if (act == DKS_NVS_MOUNT_ACT_OK) {
             mbedtls_platform_zeroize(&sec_cfg, sizeof(sec_cfg));
@@ -187,16 +181,14 @@ static void dks_nvs_init(void)
             ESP_LOGW(TAG, "Erasing NVS partition (%s) and retrying mount", esp_err_to_name(err));
             esp_err_t erase_err = nvs_flash_erase_partition(NVS_DEFAULT_PART_NAME);
             if (erase_err != ESP_OK) {
-                ESP_LOGE(TAG, "nvs_flash_erase_partition failed (%s); restarting",
-                         esp_err_to_name(erase_err));
+                ESP_LOGE(TAG, "nvs_flash_erase_partition failed (%s); restarting", esp_err_to_name(erase_err));
                 mbedtls_platform_zeroize(&sec_cfg, sizeof(sec_cfg));
                 (void)dks_restart(DKS_RESTART_REASON_RESET_SETTINGS, DKS_RESTART_LOCAL_RESET);
             }
             device_identity_note_nvs_erased();
             continue;
         }
-        ESP_LOGE(TAG, "NVS mount failed (%s, attempt=%u); restarting",
-                 esp_err_to_name(err), (unsigned)attempt);
+        ESP_LOGE(TAG, "NVS mount failed (%s, attempt=%u); restarting", esp_err_to_name(err), (unsigned)attempt);
         mbedtls_platform_zeroize(&sec_cfg, sizeof(sec_cfg));
         (void)dks_restart(DKS_RESTART_REASON_RESET_SETTINGS, DKS_RESTART_LOCAL_RESET);
     }
@@ -216,8 +208,8 @@ static void init_mdns(const bridge_config_t *cfg)
     }
 
     const char *host = (cfg && cfg->mdns_hostname[0] != '\0')
-        ? cfg->mdns_hostname
-        : ((cfg && cfg->hostname[0] != '\0') ? cfg->hostname : CONFIG_DEFAULT_HOSTNAME);
+                           ? cfg->mdns_hostname
+                           : ((cfg && cfg->hostname[0] != '\0') ? cfg->hostname : CONFIG_DEFAULT_HOSTNAME);
     err = mdns_hostname_set(host);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "mdns_hostname_set(%s) failed: %s", host, esp_err_to_name(err));
@@ -239,18 +231,17 @@ static void init_mdns(const bridge_config_t *cfg)
     }
 
     mdns_txt_item_t bridge_txt[] = {
-        { "id", device_identity_get_id() },
-        { "fw", esp_app_get_description()->version },
-        { "variant", CONFIG_DKS_BOARD_VARIANT },
+        {"id", device_identity_get_id()},
+        {"fw", esp_app_get_description()->version},
+        {"variant", CONFIG_DKS_BOARD_VARIANT},
     };
-    err = mdns_service_add(inst_name, "_dks-bridge", "_tcp", 80,
-                           bridge_txt, sizeof(bridge_txt) / sizeof(bridge_txt[0]));
+    err =
+        mdns_service_add(inst_name, "_dks-bridge", "_tcp", 80, bridge_txt, sizeof(bridge_txt) / sizeof(bridge_txt[0]));
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "mdns_service_add(_dks-bridge._tcp) failed: %s", esp_err_to_name(err));
     }
 
-    ESP_LOGI(TAG, "mDNS initialized: http://%s.local (%s, _http._tcp + _dks-bridge._tcp)",
-             host, inst_name);
+    ESP_LOGI(TAG, "mDNS initialized: http://%s.local (%s, _http._tcp + _dks-bridge._tcp)", host, inst_name);
 }
 
 #if CONFIG_DKS_EXT_BTN_GPIO >= 0
@@ -284,8 +275,7 @@ static void supervisor_task(void *arg)
     };
     esp_err_t gpio_err = gpio_config(&btn_cfg);
     if (gpio_err != ESP_OK) {
-        ESP_LOGW(TAG, "External button GPIO%d config failed: %s",
-                 CONFIG_DKS_EXT_BTN_GPIO, esp_err_to_name(gpio_err));
+        ESP_LOGW(TAG, "External button GPIO%d config failed: %s", CONFIG_DKS_EXT_BTN_GPIO, esp_err_to_name(gpio_err));
     }
     uint32_t btn_hold_ticks = 0;
 #endif
@@ -315,8 +305,7 @@ static void supervisor_task(void *arg)
             btn_hold_ticks++;
             if (btn_hold_ticks >= FULL_KEY_RESET_HOLD_TICKS) {
                 ESP_LOGW(TAG, "Full factory reset triggered via external button");
-                (void)dks_restart_with_hook(DKS_RESTART_REASON_FACTORY_RESET,
-                                            DKS_RESTART_LOCAL_RESET,
+                (void)dks_restart_with_hook(DKS_RESTART_REASON_FACTORY_RESET, DKS_RESTART_LOCAL_RESET,
                                             factory_reset_hook);
             } else if (btn_hold_ticks == SETTINGS_RESET_HOLD_TICKS) {
                 ESP_LOGW(TAG, "External button held >= 5s: release before 15s for settings wipe");
@@ -324,8 +313,7 @@ static void supervisor_task(void *arg)
         } else {
             if (btn_hold_ticks >= SETTINGS_RESET_HOLD_TICKS && btn_hold_ticks < FULL_KEY_RESET_HOLD_TICKS) {
                 ESP_LOGW(TAG, "Settings reset triggered via external button");
-                (void)dks_restart_with_hook(DKS_RESTART_REASON_RESET_SETTINGS,
-                                            DKS_RESTART_LOCAL_RESET,
+                (void)dks_restart_with_hook(DKS_RESTART_REASON_RESET_SETTINGS, DKS_RESTART_LOCAL_RESET,
                                             settings_reset_hook);
             } else if (btn_hold_ticks >= PROV_SHORT_MIN_TICKS && btn_hold_ticks <= PROV_SHORT_MAX_TICKS) {
                 ESP_LOGI(TAG, "External button short press detected; kicking reconnect");
@@ -352,8 +340,7 @@ static void supervisor_task(void *arg)
             config_store_poll_commit_retry();
 
             bool reverted = false;
-            if (config_store_revert_trial_if_due(esp_timer_get_time() / 1000000LL, &reverted) == ESP_OK &&
-                reverted) {
+            if (config_store_revert_trial_if_due(esp_timer_get_time() / 1000000LL, &reverted) == ESP_OK && reverted) {
                 ESP_LOGW(TAG, "Trial period (300s) expired without welcome; reverted config and restarting");
                 (void)dks_restart(DKS_RESTART_REASON_TRIAL_REVERT, DKS_RESTART_TIMER);
             }
@@ -380,8 +367,7 @@ static void supervisor_task(void *arg)
                 if (disconn_start_us == 0) {
                     disconn_start_us = now_us;
                 } else if ((now_us - disconn_start_us) >= (int64_t)BRIDGE_AUTO_RECOVERY_S * 1000000LL) {
-                    ESP_LOGW(TAG,
-                             "WebSocket continuously disconnected for >= %ds; triggering auto-recovery reboot",
+                    ESP_LOGW(TAG, "WebSocket continuously disconnected for >= %ds; triggering auto-recovery reboot",
                              BRIDGE_AUTO_RECOVERY_S);
                     if (dks_restart(DKS_RESTART_REASON_AUTO_RECOVERY, DKS_RESTART_TIMER) == ESP_OK) {
                         disconn_start_us = 0;
@@ -411,20 +397,18 @@ void app_main(void)
     device_identity_init_reason_t id_reason = device_identity_get_init_reason();
     const char *id = device_identity_get_id();
 
-    printf("\nDKS RS-232 USB Bridge v%s (boardVariant=%s, chipRev=%u.%u, keySource=%s, idReason=%s)\n",
-           fw_ver, CONFIG_DKS_BOARD_VARIANT, chip_major, chip_minor, key_src, id_reason_str);
+    printf("\nDKS RS-232 USB Bridge v%s (boardVariant=%s, chipRev=%u.%u, keySource=%s, idReason=%s)\n", fw_ver,
+           CONFIG_DKS_BOARD_VARIANT, chip_major, chip_minor, key_src, id_reason_str);
     if (strlen(id) == DEVICE_ID_HEX_LEN) {
         printf("Bridge ID: %.4s-%.4s-%.4s-%.4s\n", id, id + 4, id + 8, id + 12);
-        ESP_LOGI(TAG, "Bridge ID: %.4s-%.4s-%.4s-%.4s (variant=%s rev=%u.%u key=%s reason=%s)",
-                 id, id + 4, id + 8, id + 12,
-                 CONFIG_DKS_BOARD_VARIANT, chip_major, chip_minor, key_src, id_reason_str);
+        ESP_LOGI(TAG, "Bridge ID: %.4s-%.4s-%.4s-%.4s (variant=%s rev=%u.%u key=%s reason=%s)", id, id + 4, id + 8,
+                 id + 12, CONFIG_DKS_BOARD_VARIANT, chip_major, chip_minor, key_src, id_reason_str);
     } else {
         printf("Bridge ID: %s\n", id);
     }
     fflush(stdout);
 
-    if (id_reason == DEVICE_ID_REASON_GENERATED_FIRST_BOOT ||
-        id_reason == DEVICE_ID_REASON_REGENERATED_CORRUPT ||
+    if (id_reason == DEVICE_ID_REASON_GENERATED_FIRST_BOOT || id_reason == DEVICE_ID_REASON_REGENERATED_CORRUPT ||
         id_reason == DEVICE_ID_REASON_GENERATED_NVS_ERASED) {
         ext_led_blink_new_id();
     }
@@ -447,8 +431,8 @@ void app_main(void)
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
         ESP_LOGE(TAG, "Ethernet init failed (%s); continuing with Wi-Fi fallback", esp_err_to_name(err));
 #else
-        ESP_LOGE(TAG, "Ethernet init failed (%s); Ethernet is the only uplink on %s",
-                 esp_err_to_name(err), CONFIG_DKS_BOARD_VARIANT);
+        ESP_LOGE(TAG, "Ethernet init failed (%s); Ethernet is the only uplink on %s", esp_err_to_name(err),
+                 CONFIG_DKS_BOARD_VARIANT);
 #endif
     }
 
@@ -496,6 +480,5 @@ void app_main(void)
         ESP_ERROR_CHECK(ESP_ERR_NO_MEM);
     }
 
-    ESP_LOGI(TAG, "DKS RS-232 USB-to-WSS Bridge initialized (%s / %s)",
-             BRIDGE_BOARD_NAME, CONFIG_DKS_BOARD_VARIANT);
+    ESP_LOGI(TAG, "DKS RS-232 USB-to-WSS Bridge initialized (%s / %s)", BRIDGE_BOARD_NAME, CONFIG_DKS_BOARD_VARIANT);
 }

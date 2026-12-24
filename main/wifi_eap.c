@@ -10,17 +10,15 @@
 
 static const char *TAG = "wifi_eap";
 
-#define NVS_KEY_EN     "en"
+#define NVS_KEY_EN "en"
 #define NVS_KEY_METHOD "method"
-#define NVS_KEY_ID     "id"
-#define NVS_KEY_USER   "user"
-#define NVS_KEY_PASS   "pass"
+#define NVS_KEY_ID "id"
+#define NVS_KEY_USER "user"
+#define NVS_KEY_PASS "pass"
 
 static bool is_valid_method(wifi_eap_method_t method)
 {
-    return method == WIFI_EAP_METHOD_NONE ||
-           method == WIFI_EAP_METHOD_PEAP ||
-           method == WIFI_EAP_METHOD_TTLS;
+    return method == WIFI_EAP_METHOD_NONE || method == WIFI_EAP_METHOD_PEAP || method == WIFI_EAP_METHOD_TTLS;
 }
 
 static esp_err_t read_nvs_str(nvs_handle_t h, const char *key, char *dst, size_t dst_size)
@@ -83,9 +81,7 @@ esp_err_t wifi_eap_load(wifi_eap_config_t *out)
     if (err != ESP_OK) {
         goto fail;
     }
-    out->method = is_valid_method((wifi_eap_method_t)method_u8)
-                      ? (wifi_eap_method_t)method_u8
-                      : WIFI_EAP_METHOD_NONE;
+    out->method = is_valid_method((wifi_eap_method_t)method_u8) ? (wifi_eap_method_t)method_u8 : WIFI_EAP_METHOD_NONE;
 
     err = read_nvs_str(h, NVS_KEY_ID, out->identity, sizeof(out->identity));
     if (err != ESP_OK) {
@@ -125,9 +121,7 @@ esp_err_t wifi_eap_save(const wifi_eap_config_t *cfg)
     }
 
     if (cfg->enabled) {
-        if (cfg->method == WIFI_EAP_METHOD_NONE ||
-            cfg->username[0] == '\0' ||
-            cfg->password[0] == '\0') {
+        if (cfg->method == WIFI_EAP_METHOD_NONE || cfg->username[0] == '\0' || cfg->password[0] == '\0') {
             return ESP_ERR_INVALID_ARG;
         }
     }
@@ -171,8 +165,7 @@ esp_err_t wifi_eap_save(const wifi_eap_config_t *cfg)
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "nvs save failed: %s", esp_err_to_name(err));
     } else {
-        ESP_LOGI(TAG, "Saved EAP config (enabled=%d, method=%u)",
-                 cfg->enabled ? 1 : 0, (unsigned)cfg->method);
+        ESP_LOGI(TAG, "Saved EAP config (enabled=%d, method=%u)", cfg->enabled ? 1 : 0, (unsigned)cfg->method);
     }
     return err;
 }
@@ -237,8 +230,7 @@ esp_err_t wifi_eap_apply_to_sta(void)
     esp_eap_client_clear_certificate_and_key();
 
     if (cfg.identity[0] != '\0') {
-        err = esp_eap_client_set_identity((const unsigned char *)cfg.identity,
-                                          (int)strlen(cfg.identity));
+        err = esp_eap_client_set_identity((const unsigned char *)cfg.identity, (int)strlen(cfg.identity));
         if (err != ESP_OK) {
             goto fail;
         }
@@ -246,14 +238,12 @@ esp_err_t wifi_eap_apply_to_sta(void)
         esp_eap_client_clear_identity();
     }
 
-    err = esp_eap_client_set_username((const unsigned char *)cfg.username,
-                                      (int)strlen(cfg.username));
+    err = esp_eap_client_set_username((const unsigned char *)cfg.username, (int)strlen(cfg.username));
     if (err != ESP_OK) {
         goto fail;
     }
 
-    err = esp_eap_client_set_password((const unsigned char *)cfg.password,
-                                      (int)strlen(cfg.password));
+    err = esp_eap_client_set_password((const unsigned char *)cfg.password, (int)strlen(cfg.password));
     if (err != ESP_OK) {
         goto fail;
     }

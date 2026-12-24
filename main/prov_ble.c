@@ -31,37 +31,34 @@ static const char *TAG = "prov_ble";
 
 static uint16_t mbuf_pktlen(const struct os_mbuf *om)
 {
-    /* NOLINTNEXTLINE(bugprone-casting-through-void,performance-no-int-to-ptr) -- NimBLE OS_MBUF_PKTLEN macro casts header via void* and uintptr_t */
+    /* NOLINTNEXTLINE(bugprone-casting-through-void,performance-no-int-to-ptr) -- NimBLE OS_MBUF_PKTLEN macro casts
+     * header via void* and uintptr_t */
     return OS_MBUF_PKTLEN(om);
 }
 
-#define BLE_RX_BUF_SIZE   2048
+#define BLE_RX_BUF_SIZE 2048
 #define BLE_RESP_BUF_SIZE 1024
 #define BLE_NOTIFY_MAX_ATTEMPTS 3U
-#define BLE_NOTIFY_RETRY_MS     15U
+#define BLE_NOTIFY_RETRY_MS 15U
 
 /* d9a40000-7b3c-4f2e-9a1d-6c8e5f102b00 (little-endian) */
-static const ble_uuid128_t k_svc_uuid = BLE_UUID128_INIT(
-    0x00, 0x2b, 0x10, 0x5f, 0x8e, 0x6c, 0x1d, 0x9a,
-    0x2e, 0x4f, 0x3c, 0x7b, 0x00, 0x00, 0xa4, 0xd9);
+static const ble_uuid128_t k_svc_uuid =
+    BLE_UUID128_INIT(0x00, 0x2b, 0x10, 0x5f, 0x8e, 0x6c, 0x1d, 0x9a, 0x2e, 0x4f, 0x3c, 0x7b, 0x00, 0x00, 0xa4, 0xd9);
 
 /* d9a40001-7b3c-4f2e-9a1d-6c8e5f102b00 (little-endian) */
-static const ble_uuid128_t k_chr_info_uuid = BLE_UUID128_INIT(
-    0x00, 0x2b, 0x10, 0x5f, 0x8e, 0x6c, 0x1d, 0x9a,
-    0x2e, 0x4f, 0x3c, 0x7b, 0x01, 0x00, 0xa4, 0xd9);
+static const ble_uuid128_t k_chr_info_uuid =
+    BLE_UUID128_INIT(0x00, 0x2b, 0x10, 0x5f, 0x8e, 0x6c, 0x1d, 0x9a, 0x2e, 0x4f, 0x3c, 0x7b, 0x01, 0x00, 0xa4, 0xd9);
 
 /* d9a40002-7b3c-4f2e-9a1d-6c8e5f102b00 (little-endian) */
-static const ble_uuid128_t k_chr_ctrl_uuid = BLE_UUID128_INIT(
-    0x00, 0x2b, 0x10, 0x5f, 0x8e, 0x6c, 0x1d, 0x9a,
-    0x2e, 0x4f, 0x3c, 0x7b, 0x02, 0x00, 0xa4, 0xd9);
+static const ble_uuid128_t k_chr_ctrl_uuid =
+    BLE_UUID128_INIT(0x00, 0x2b, 0x10, 0x5f, 0x8e, 0x6c, 0x1d, 0x9a, 0x2e, 0x4f, 0x3c, 0x7b, 0x02, 0x00, 0xa4, 0xd9);
 
 /* d9a40003-7b3c-4f2e-9a1d-6c8e5f102b00 (little-endian): bulk OTA data */
-static const ble_uuid128_t k_chr_ota_uuid = BLE_UUID128_INIT(
-    0x00, 0x2b, 0x10, 0x5f, 0x8e, 0x6c, 0x1d, 0x9a,
-    0x2e, 0x4f, 0x3c, 0x7b, 0x03, 0x00, 0xa4, 0xd9);
+static const ble_uuid128_t k_chr_ota_uuid =
+    BLE_UUID128_INIT(0x00, 0x2b, 0x10, 0x5f, 0x8e, 0x6c, 0x1d, 0x9a, 0x2e, 0x4f, 0x3c, 0x7b, 0x03, 0x00, 0xa4, 0xd9);
 
 #define BLE_OTA_NOTIFY_STEP 16384U
-#define BLE_OTA_PKT_MAX     512U
+#define BLE_OTA_PKT_MAX 512U
 
 static bool s_ble_inited = false;
 static atomic_bool s_ble_synced = false;
@@ -185,7 +182,8 @@ static bool is_complete_json_object(const char *buf, size_t len)
 static void send_notify_chunked(const char *data, size_t len)
 {
     const uint16_t conn = get_conn_handle();
-    if (conn == BLE_HS_CONN_HANDLE_NONE || !atomic_load_explicit(&s_notify_enabled, memory_order_acquire) || !data || len == 0) {
+    if (conn == BLE_HS_CONN_HANDLE_NONE || !atomic_load_explicit(&s_notify_enabled, memory_order_acquire) || !data ||
+        len == 0) {
         return;
     }
 
@@ -234,8 +232,7 @@ static void send_sec2_channel_reply(uint8_t ch, const sec2_mgr_reply_t *rep)
     }
 
     char err_buf[164];
-    int n = snprintf(err_buf + 3, sizeof(err_buf) - 3,
-                     "{\"ok\":false,\"error\":\"%s\"}",
+    int n = snprintf(err_buf + 3, sizeof(err_buf) - 3, "{\"ok\":false,\"error\":\"%s\"}",
                      rep->error_code ? rep->error_code : "internal_error");
     if (n > 0 && (size_t)n < sizeof(err_buf) - 3) {
         size_t json_len = (size_t)n;
@@ -259,8 +256,7 @@ static void process_rx_command(const char *cmd_str)
     send_notify_chunked(resp, len);
 }
 
-static int gatt_info_access_cb(uint16_t conn_handle, uint16_t attr_handle,
-                               struct ble_gatt_access_ctxt *ctxt, void *arg)
+static int gatt_info_access_cb(uint16_t conn_handle, uint16_t attr_handle, struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
     (void)conn_handle;
     (void)attr_handle;
@@ -283,8 +279,7 @@ static int gatt_info_access_cb(uint16_t conn_handle, uint16_t attr_handle,
     return (rc == 0) ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
 }
 
-static int gatt_ctrl_access_cb(uint16_t conn_handle, uint16_t attr_handle,
-                               struct ble_gatt_access_ctxt *ctxt, void *arg)
+static int gatt_ctrl_access_cb(uint16_t conn_handle, uint16_t attr_handle, struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
     (void)conn_handle;
     (void)attr_handle;
@@ -313,8 +308,7 @@ static int gatt_ctrl_access_cb(uint16_t conn_handle, uint16_t attr_handle,
 
             if (s_ble_sec2_hdr_have == 3U) {
                 s_ble_sec2_rx_ch = s_ble_sec2_hdr[0];
-                s_ble_sec2_expected = (uint16_t)(((uint16_t)s_ble_sec2_hdr[1] << 8) |
-                                                 (uint16_t)s_ble_sec2_hdr[2]);
+                s_ble_sec2_expected = (uint16_t)(((uint16_t)s_ble_sec2_hdr[1] << 8) | (uint16_t)s_ble_sec2_hdr[2]);
                 if (s_ble_sec2_rx_ch != 0x01U && s_ble_sec2_rx_ch != 0x02U) {
                     reset_sec2_rx();
                     const char *auth_err = "{\"ok\":false,\"error\":\"auth_required\"}\n";
@@ -323,11 +317,10 @@ static int gatt_ctrl_access_cb(uint16_t conn_handle, uint16_t attr_handle,
                 }
                 if (s_ble_sec2_expected == 0U || s_ble_sec2_expected > BLE_RX_BUF_SIZE) {
                     uint8_t bad_ch = s_ble_sec2_rx_ch;
-                    const char *err_code = (s_ble_sec2_expected > BLE_RX_BUF_SIZE)
-                                               ? "request_too_large"
-                                               : "sec2_invalid_payload";
+                    const char *err_code =
+                        (s_ble_sec2_expected > BLE_RX_BUF_SIZE) ? "request_too_large" : "sec2_invalid_payload";
                     reset_sec2_rx();
-                    sec2_mgr_reply_t err_rep = { .http_status = 400, .error_code = err_code };
+                    sec2_mgr_reply_t err_rep = {.http_status = 400, .error_code = err_code};
                     send_sec2_channel_reply(bad_ch, &err_rep);
                     return 0;
                 }
@@ -340,12 +333,11 @@ static int gatt_ctrl_access_cb(uint16_t conn_handle, uint16_t attr_handle,
             if (avail > rem) {
                 uint8_t bad_ch = s_ble_sec2_rx_ch;
                 reset_sec2_rx();
-                sec2_mgr_reply_t err_rep = { .http_status = 400, .error_code = "sec2_invalid_payload" };
+                sec2_mgr_reply_t err_rep = {.http_status = 400, .error_code = "sec2_invalid_payload"};
                 send_sec2_channel_reply(bad_ch, &err_rep);
                 return 0;
             }
-            if (os_mbuf_copydata(ctxt->om, (int)off, (int)avail,
-                                 s_ble_sec2_rx_buf + s_ble_sec2_have) != 0) {
+            if (os_mbuf_copydata(ctxt->om, (int)off, (int)avail, s_ble_sec2_rx_buf + s_ble_sec2_have) != 0) {
                 reset_sec2_rx();
                 return BLE_ATT_ERR_UNLIKELY;
             }
@@ -363,20 +355,15 @@ static int gatt_ctrl_access_cb(uint16_t conn_handle, uint16_t attr_handle,
         if (ch == 0x01U) {
             dks_sec2_msg_type_t mtype = sec2_mgr_classify_session_msg(s_ble_sec2_rx_buf, payload_len);
             if (mtype == DKS_SEC2_MSG_INVALID) {
-                sec2_mgr_reply_t err_rep = { .http_status = 400, .error_code = "sec2_invalid_payload" };
+                sec2_mgr_reply_t err_rep = {.http_status = 400, .error_code = "sec2_invalid_payload"};
                 send_sec2_channel_reply(0x01U, &err_rep);
                 mbedtls_platform_zeroize(s_ble_sec2_rx_buf, payload_len);
                 return 0;
             }
             uint32_t cur_cookie = sec2_mgr_get_session_cookie(DKS_SEC2_TRANSPORT_BLE);
             sec2_mgr_reply_t rep;
-            sec2_mgr_handle_request(DKS_SEC2_TRANSPORT_BLE,
-                                    (mtype != DKS_SEC2_MSG_CMD0) && (cur_cookie != 0U),
-                                    cur_cookie,
-                                    mtype,
-                                    s_ble_sec2_rx_buf,
-                                    payload_len,
-                                    &rep);
+            sec2_mgr_handle_request(DKS_SEC2_TRANSPORT_BLE, (mtype != DKS_SEC2_MSG_CMD0) && (cur_cookie != 0U),
+                                    cur_cookie, mtype, s_ble_sec2_rx_buf, payload_len, &rep);
             mbedtls_platform_zeroize(s_ble_sec2_rx_buf, payload_len);
             send_sec2_channel_reply(0x01U, &rep);
             free(rep.outbuf);
@@ -385,13 +372,8 @@ static int gatt_ctrl_access_cb(uint16_t conn_handle, uint16_t attr_handle,
         /* ch == 0x02U */
         uint32_t cur_cookie = sec2_mgr_get_session_cookie(DKS_SEC2_TRANSPORT_BLE);
         sec2_mgr_reply_t rep;
-        sec2_mgr_handle_request(DKS_SEC2_TRANSPORT_BLE,
-                                cur_cookie != 0U,
-                                cur_cookie,
-                                DKS_SEC2_MSG_APP_CMD,
-                                s_ble_sec2_rx_buf,
-                                payload_len,
-                                &rep);
+        sec2_mgr_handle_request(DKS_SEC2_TRANSPORT_BLE, cur_cookie != 0U, cur_cookie, DKS_SEC2_MSG_APP_CMD,
+                                s_ble_sec2_rx_buf, payload_len, &rep);
         mbedtls_platform_zeroize(s_ble_sec2_rx_buf, payload_len);
         send_sec2_channel_reply(0x02U, &rep);
         free(rep.outbuf);
@@ -409,8 +391,7 @@ static int gatt_ctrl_access_cb(uint16_t conn_handle, uint16_t attr_handle,
     }
 
     uint16_t copied = 0;
-    int rc = ble_hs_mbuf_to_flat(ctxt->om, s_rx_buf + s_rx_len,
-                                 (uint16_t)(BLE_RX_BUF_SIZE - 1 - s_rx_len), &copied);
+    int rc = ble_hs_mbuf_to_flat(ctxt->om, s_rx_buf + s_rx_len, (uint16_t)(BLE_RX_BUF_SIZE - 1 - s_rx_len), &copied);
     if (rc != 0) {
         return BLE_ATT_ERR_UNLIKELY;
     }
@@ -453,8 +434,7 @@ static int gatt_ctrl_access_cb(uint16_t conn_handle, uint16_t attr_handle,
 static void ota_notify_json(const char *json)
 {
     const uint16_t conn = get_conn_handle();
-    if (conn == BLE_HS_CONN_HANDLE_NONE ||
-        !atomic_load_explicit(&s_ota_notify_enabled, memory_order_acquire)) {
+    if (conn == BLE_HS_CONN_HANDLE_NONE || !atomic_load_explicit(&s_ota_notify_enabled, memory_order_acquire)) {
         return;
     }
     struct os_mbuf *om = ble_hs_mbuf_from_flat(json, (uint16_t)strlen(json));
@@ -464,8 +444,7 @@ static void ota_notify_json(const char *json)
 }
 
 /* Packet: u32 little-endian offset + payload. Progress/errors reported via notify. */
-static int gatt_ota_access_cb(uint16_t conn_handle, uint16_t attr_handle,
-                              struct ble_gatt_access_ctxt *ctxt, void *arg)
+static int gatt_ota_access_cb(uint16_t conn_handle, uint16_t attr_handle, struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
     (void)conn_handle;
     (void)attr_handle;
@@ -486,19 +465,17 @@ static int gatt_ota_access_cb(uint16_t conn_handle, uint16_t attr_handle,
     if (ble_hs_mbuf_to_flat(ctxt->om, s_ota_pkt, sizeof(s_ota_pkt), &got) != 0 || got != om_len) {
         return BLE_ATT_ERR_UNLIKELY;
     }
-    uint32_t offset = (uint32_t)s_ota_pkt[0] | ((uint32_t)s_ota_pkt[1] << 8U) |
-                      ((uint32_t)s_ota_pkt[2] << 16U) | ((uint32_t)s_ota_pkt[3] << 24U);
+    uint32_t offset = (uint32_t)s_ota_pkt[0] | ((uint32_t)s_ota_pkt[1] << 8U) | ((uint32_t)s_ota_pkt[2] << 16U) |
+                      ((uint32_t)s_ota_pkt[3] << 24U);
     size_t payload_len = (size_t)om_len - 4U;
 
     char err[24];
     size_t expected = 0U;
-    esp_err_t rc = ota_mgr_local_write(OTA_LOCAL_TRANSPORT_BLE, (size_t)offset,
-                                       s_ota_pkt + 4, payload_len,
-                                       &expected, err, sizeof(err));
+    esp_err_t rc = ota_mgr_local_write(OTA_LOCAL_TRANSPORT_BLE, (size_t)offset, s_ota_pkt + 4, payload_len, &expected,
+                                       err, sizeof(err));
     char json[96];
     if (rc != ESP_OK) {
-        snprintf(json, sizeof(json), "{\"ok\":false,\"error\":\"%s\",\"expectedOffset\":%u}",
-                 err, (unsigned)expected);
+        snprintf(json, sizeof(json), "{\"ok\":false,\"error\":\"%s\",\"expectedOffset\":%u}", err, (unsigned)expected);
         ota_notify_json(json);
         return 0;
     }
@@ -506,8 +483,7 @@ static int gatt_ota_access_cb(uint16_t conn_handle, uint16_t attr_handle,
     ota_mgr_get_status(&st);
     size_t before = (size_t)offset;
     size_t after = expected;
-    if ((before / BLE_OTA_NOTIFY_STEP) != (after / BLE_OTA_NOTIFY_STEP) ||
-        after >= (size_t)st.total_bytes) {
+    if ((before / BLE_OTA_NOTIFY_STEP) != (after / BLE_OTA_NOTIFY_STEP) || after >= (size_t)st.total_bytes) {
         snprintf(json, sizeof(json), "{\"ok\":true,\"offset\":%u}", (unsigned)after);
         ota_notify_json(json);
     }
@@ -518,34 +494,35 @@ static const struct ble_gatt_svc_def s_gatt_svcs[] = {
     {
         .type = BLE_GATT_SVC_TYPE_PRIMARY,
         .uuid = &k_svc_uuid.u,
-        .characteristics = (struct ble_gatt_chr_def[]) {
-            {
-                .uuid = &k_chr_info_uuid.u,
-                .access_cb = gatt_info_access_cb,
-                .flags = BLE_GATT_CHR_F_READ,
+        .characteristics =
+            (struct ble_gatt_chr_def[]){
+                {
+                    .uuid = &k_chr_info_uuid.u,
+                    .access_cb = gatt_info_access_cb,
+                    .flags = BLE_GATT_CHR_F_READ,
+                },
+                {
+                    .uuid = &k_chr_ctrl_uuid.u,
+                    .access_cb = gatt_ctrl_access_cb,
+                    .val_handle = &s_ctrl_val_handle,
+                    /* Do not set BLE_GATT_CHR_F_WRITE_ENC: Windows Chrome Web Bluetooth fails
+                     * unbonded Just-Works OS pairing with "Authentication failed." Post-link
+                     * commands are end-to-end encrypted & authenticated by Protocomm Security 2
+                     * (SRP6a 3072-bit + AES-256-GCM), matching Espressif's protocomm_ble. */
+                    .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_NOTIFY,
+                },
+                {
+                    .uuid = &k_chr_ota_uuid.u,
+                    .access_cb = gatt_ota_access_cb,
+                    .val_handle = &s_ota_val_handle,
+                    /* Writes are only accepted while a local OTA session is open; that session
+                     * is created by the Security 2-gated ota_begin control op. */
+                    .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP | BLE_GATT_CHR_F_NOTIFY,
+                },
+                {0},
             },
-            {
-                .uuid = &k_chr_ctrl_uuid.u,
-                .access_cb = gatt_ctrl_access_cb,
-                .val_handle = &s_ctrl_val_handle,
-                /* Do not set BLE_GATT_CHR_F_WRITE_ENC: Windows Chrome Web Bluetooth fails
-                 * unbonded Just-Works OS pairing with "Authentication failed." Post-link
-                 * commands are end-to-end encrypted & authenticated by Protocomm Security 2
-                 * (SRP6a 3072-bit + AES-256-GCM), matching Espressif's protocomm_ble. */
-                .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_NOTIFY,
-            },
-            {
-                .uuid = &k_chr_ota_uuid.u,
-                .access_cb = gatt_ota_access_cb,
-                .val_handle = &s_ota_val_handle,
-                /* Writes are only accepted while a local OTA session is open; that session
-                 * is created by the Security 2-gated ota_begin control op. */
-                .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP | BLE_GATT_CHR_F_NOTIFY,
-            },
-            { 0 },
-        },
     },
-    { 0 },
+    {0},
 };
 
 static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
@@ -594,14 +571,16 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
     case BLE_GAP_EVENT_SUBSCRIBE:
         if (event->subscribe.attr_handle == s_ctrl_val_handle) {
             atomic_store_explicit(&s_notify_enabled, (event->subscribe.cur_notify != 0), memory_order_release);
-            ESP_LOGI(TAG, "BLE control notifications %s", atomic_load_explicit(&s_notify_enabled, memory_order_acquire) ? "enabled" : "disabled");
+            ESP_LOGI(TAG, "BLE control notifications %s",
+                     atomic_load_explicit(&s_notify_enabled, memory_order_acquire) ? "enabled" : "disabled");
         } else if (event->subscribe.attr_handle == s_ota_val_handle) {
             atomic_store_explicit(&s_ota_notify_enabled, (event->subscribe.cur_notify != 0), memory_order_release);
         }
         break;
 
     case BLE_GAP_EVENT_ADV_COMPLETE:
-        if (atomic_load_explicit(&s_ble_running, memory_order_acquire) && get_conn_handle() == BLE_HS_CONN_HANDLE_NONE) {
+        if (atomic_load_explicit(&s_ble_running, memory_order_acquire) &&
+            get_conn_handle() == BLE_HS_CONN_HANDLE_NONE) {
             start_advertising();
         }
         break;
@@ -791,7 +770,4 @@ void prov_ble_stop(void)
     ESP_LOGI(TAG, "BLE advertising stopped (persistent NimBLE host retained)");
 }
 
-bool prov_ble_is_running(void)
-{
-    return atomic_load_explicit(&s_ble_running, memory_order_acquire);
-}
+bool prov_ble_is_running(void) { return atomic_load_explicit(&s_ble_running, memory_order_acquire); }

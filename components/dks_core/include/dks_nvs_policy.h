@@ -42,8 +42,7 @@ dks_nvs_key_action_t dks_nvs_policy_on_key_read(dks_nvs_key_err_t err);
  * Applies identically to unlocked bench and locked production units: never erases "nvs_keys";
  * on recoverable errors (attempt 0) erases only "nvs" and retries once.
  */
-dks_nvs_mount_action_t dks_nvs_policy_on_mount(dks_nvs_mount_err_t err,
-                                               uint8_t attempt);
+dks_nvs_mount_action_t dks_nvs_policy_on_mount(dks_nvs_mount_err_t err, uint8_t attempt);
 
 #ifdef __cplusplus
 }

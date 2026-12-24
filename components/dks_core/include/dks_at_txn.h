@@ -11,15 +11,15 @@
 extern "C" {
 #endif
 
-#define DKS_RCT_REPLY_MAX_LEN          256
-#define DKS_RCT_CONSOLE_HELP_MAX_LEN   1024
+#define DKS_RCT_REPLY_MAX_LEN 256
+#define DKS_RCT_CONSOLE_HELP_MAX_LEN 1024
 
-#define DKS_RCT_ENTER_TIMEOUT_MS       1500U
-#define DKS_RCT_ENTER_SILENCE_MS       300U
-#define DKS_RCT_EXIT_TIMEOUT_MS        1000U
-#define DKS_RCT_EXIT_SETTLE_MS         3500U
-#define DKS_RCT_QUIET_RX_TX_MS         10000U
-#define DKS_RCT_QUIET_OPEN_CUT_MS      60000U
+#define DKS_RCT_ENTER_TIMEOUT_MS 1500U
+#define DKS_RCT_ENTER_SILENCE_MS 300U
+#define DKS_RCT_EXIT_TIMEOUT_MS 1000U
+#define DKS_RCT_EXIT_SETTLE_MS 3500U
+#define DKS_RCT_QUIET_RX_TX_MS 10000U
+#define DKS_RCT_QUIET_OPEN_CUT_MS 60000U
 
 typedef enum {
     DKS_RCT_OK = 0,
@@ -80,13 +80,9 @@ typedef struct {
  * Run a complete byte-level Radio Command Transaction (Section 2.5).
  * Always releases the RCT owner if acquired.
  */
-dks_rct_err_t dks_at_txn_run(
-    const dks_at_txn_io_t *io,
-    const dks_at_profile_t *profile,
-    const dks_at_txn_precheck_t *pre,
-    const char *const *cmds,
-    size_t cmd_count,
-    dks_at_txn_result_t *out);
+dks_rct_err_t dks_at_txn_run(const dks_at_txn_io_t *io, const dks_at_profile_t *profile,
+                             const dks_at_txn_precheck_t *pre, const char *const *cmds, size_t cmd_count,
+                             dks_at_txn_result_t *out);
 
 /**
  * Map an RCT error to its RC-13 / CC-8 error code string.

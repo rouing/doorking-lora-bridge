@@ -19,17 +19,13 @@ static const uint32_t k_vec_sha256_k[64] = {
     0x748f82eeU, 0x78a5636fU, 0x84c87814U, 0x8cc70208U, 0x90befffaU, 0xa4506cebU, 0xbef9a3f7U, 0xc67178f2U,
 };
 
-static uint32_t vec_rotr32(uint32_t x, uint32_t n)
-{
-    return (x >> n) | (x << (32U - n));
-}
+static uint32_t vec_rotr32(uint32_t x, uint32_t n) { return (x >> n) | (x << (32U - n)); }
 
 static bool vec_sha256(void *ctx, const uint8_t *data, size_t len, uint8_t digest[32])
 {
     (void)ctx;
     uint32_t h[8] = {
-        0x6a09e667U, 0xbb67ae85U, 0x3c6ef372U, 0xa54ff53aU,
-        0x510e527fU, 0x9b05688cU, 0x1f83d9abU, 0x5be0cd19U,
+        0x6a09e667U, 0xbb67ae85U, 0x3c6ef372U, 0xa54ff53aU, 0x510e527fU, 0x9b05688cU, 0x1f83d9abU, 0x5be0cd19U,
     };
     uint8_t block[128];
     memset(block, 0, sizeof(block));
@@ -48,9 +44,7 @@ static bool vec_sha256(void *ctx, const uint8_t *data, size_t len, uint8_t diges
         uint32_t w[64];
         const uint8_t *p = block + b * 64U;
         for (size_t i = 0; i < 16U; i++) {
-            w[i] = ((uint32_t)p[i * 4U] << 24) |
-                   ((uint32_t)p[i * 4U + 1U] << 16) |
-                   ((uint32_t)p[i * 4U + 2U] << 8) |
+            w[i] = ((uint32_t)p[i * 4U] << 24) | ((uint32_t)p[i * 4U + 1U] << 16) | ((uint32_t)p[i * 4U + 2U] << 8) |
                    ((uint32_t)p[i * 4U + 3U]);
         }
         for (size_t i = 16U; i < 64U; i++) {
@@ -67,11 +61,23 @@ static bool vec_sha256(void *ctx, const uint8_t *data, size_t len, uint8_t diges
             uint32_t S0 = vec_rotr32(a, 2U) ^ vec_rotr32(a, 13U) ^ vec_rotr32(a, 22U);
             uint32_t maj = (a & b0) ^ (a & c) ^ (b0 & c);
             uint32_t t2 = S0 + maj;
-            hh = g; g = f; f = e; e = d + t1;
-            d = c; c = b0; b0 = a; a = t1 + t2;
+            hh = g;
+            g = f;
+            f = e;
+            e = d + t1;
+            d = c;
+            c = b0;
+            b0 = a;
+            a = t1 + t2;
         }
-        h[0] += a; h[1] += b0; h[2] += c; h[3] += d;
-        h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
+        h[0] += a;
+        h[1] += b0;
+        h[2] += c;
+        h[3] += d;
+        h[4] += e;
+        h[5] += f;
+        h[6] += g;
+        h[7] += hh;
     }
     for (size_t i = 0; i < 8U; i++) {
         digest[i * 4U] = (uint8_t)(h[i] >> 24);
@@ -111,9 +117,12 @@ static cJSON *load_vector_json(const char *filename)
 
 static int hex_nibble(char ch)
 {
-    if (ch >= '0' && ch <= '9') return ch - '0';
-    if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
-    if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+    if (ch >= '0' && ch <= '9')
+        return ch - '0';
+    if (ch >= 'a' && ch <= 'f')
+        return ch - 'a' + 10;
+    if (ch >= 'A' && ch <= 'F')
+        return ch - 'A' + 10;
     return -1;
 }
 
@@ -140,7 +149,8 @@ static void test_vectors_protocol_json(void)
     const cJSON *valid_urls = cJSON_GetObjectItemCaseSensitive(urls, "valid");
     TEST_ASSERT_TRUE(cJSON_IsArray(valid_urls) && cJSON_GetArraySize(valid_urls) > 0);
     const cJSON *u = NULL;
-    cJSON_ArrayForEach(u, valid_urls) {
+    cJSON_ArrayForEach(u, valid_urls)
+    {
         const char *url = cJSON_GetObjectItemCaseSensitive(u, "url")->valuestring;
         const char *signed_host = cJSON_GetObjectItemCaseSensitive(u, "signedHost")->valuestring;
         int port = cJSON_GetObjectItemCaseSensitive(u, "port")->valueint;
@@ -157,7 +167,8 @@ static void test_vectors_protocol_json(void)
 
     const cJSON *rejected_urls = cJSON_GetObjectItemCaseSensitive(urls, "rejected");
     TEST_ASSERT_TRUE(cJSON_IsArray(rejected_urls) && cJSON_GetArraySize(rejected_urls) > 0);
-    cJSON_ArrayForEach(u, rejected_urls) {
+    cJSON_ArrayForEach(u, rejected_urls)
+    {
         TEST_ASSERT_TRUE(cJSON_IsString(u));
         TEST_ASSERT_FALSE_MESSAGE(dks_url_is_valid_wss(u->valuestring), u->valuestring);
     }
@@ -167,44 +178,45 @@ static void test_vectors_protocol_json(void)
     TEST_ASSERT_NOT_NULL(sessions);
 
     const cJSON *item = NULL;
-    cJSON_ArrayForEach(item, cJSON_GetObjectItemCaseSensitive(sessions, "valid")) {
+    cJSON_ArrayForEach(item, cJSON_GetObjectItemCaseSensitive(sessions, "valid"))
+    {
         uint32_t sid = 0;
         const cJSON *id_item = cJSON_GetObjectItemCaseSensitive(item, "id");
         TEST_ASSERT_TRUE(dks_proto_parse_session_id(id_item, &sid));
         TEST_ASSERT_EQUAL_UINT32((uint32_t)id_item->valuedouble, sid);
     }
 
-    cJSON_ArrayForEach(item, cJSON_GetObjectItemCaseSensitive(sessions, "rejected")) {
+    cJSON_ArrayForEach(item, cJSON_GetObjectItemCaseSensitive(sessions, "rejected"))
+    {
         const cJSON *state_item = cJSON_GetObjectItemCaseSensitive(item, "state");
         if (cJSON_IsString(state_item) &&
-            (strcmp(state_item->valuestring, "open") == 0 ||
-             strcmp(state_item->valuestring, "closed") == 0)) {
+            (strcmp(state_item->valuestring, "open") == 0 || strcmp(state_item->valuestring, "closed") == 0)) {
             uint32_t sid = 0;
-            TEST_ASSERT_FALSE(dks_proto_parse_session_id(
-                cJSON_GetObjectItemCaseSensitive(item, "id"), &sid));
+            TEST_ASSERT_FALSE(dks_proto_parse_session_id(cJSON_GetObjectItemCaseSensitive(item, "id"), &sid));
         }
     }
 
-    cJSON_ArrayForEach(item, cJSON_GetObjectItemCaseSensitive(sessions, "validAcks")) {
+    cJSON_ArrayForEach(item, cJSON_GetObjectItemCaseSensitive(sessions, "validAcks"))
+    {
         uint32_t sid = 0;
         const cJSON *id_item = cJSON_GetObjectItemCaseSensitive(item, "id");
         TEST_ASSERT_TRUE(dks_proto_parse_session_id(id_item, &sid));
         TEST_ASSERT_EQUAL_UINT32((uint32_t)id_item->valuedouble, sid);
     }
 
-    cJSON_ArrayForEach(item, cJSON_GetObjectItemCaseSensitive(sessions, "rejectedAcks")) {
+    cJSON_ArrayForEach(item, cJSON_GetObjectItemCaseSensitive(sessions, "rejectedAcks"))
+    {
         const cJSON *state_item = cJSON_GetObjectItemCaseSensitive(item, "state");
         if (cJSON_IsString(state_item) &&
-            (strcmp(state_item->valuestring, "open") == 0 ||
-             strcmp(state_item->valuestring, "closed") == 0 ||
+            (strcmp(state_item->valuestring, "open") == 0 || strcmp(state_item->valuestring, "closed") == 0 ||
              strcmp(state_item->valuestring, "busy") == 0)) {
             uint32_t sid = 0;
-            TEST_ASSERT_FALSE(dks_proto_parse_session_id(
-                cJSON_GetObjectItemCaseSensitive(item, "id"), &sid));
+            TEST_ASSERT_FALSE(dks_proto_parse_session_id(cJSON_GetObjectItemCaseSensitive(item, "id"), &sid));
         }
     }
 
-    cJSON_ArrayForEach(item, cJSON_GetObjectItemCaseSensitive(sessions, "validCredits")) {
+    cJSON_ArrayForEach(item, cJSON_GetObjectItemCaseSensitive(sessions, "validCredits"))
+    {
         uint32_t sid = 0, w = 0;
         const cJSON *id_item = cJSON_GetObjectItemCaseSensitive(item, "id");
         const cJSON *w_item = cJSON_GetObjectItemCaseSensitive(item, "written");
@@ -214,7 +226,8 @@ static void test_vectors_protocol_json(void)
         TEST_ASSERT_EQUAL_UINT32((uint32_t)w_item->valuedouble, w);
     }
 
-    cJSON_ArrayForEach(item, cJSON_GetObjectItemCaseSensitive(sessions, "rejectedCredits")) {
+    cJSON_ArrayForEach(item, cJSON_GetObjectItemCaseSensitive(sessions, "rejectedCredits"))
+    {
         uint32_t sid = 0, w = 0;
         bool ok_id = dks_proto_parse_session_id(cJSON_GetObjectItemCaseSensitive(item, "id"), &sid);
         bool ok_w = dks_proto_parse_u32(cJSON_GetObjectItemCaseSensitive(item, "written"), &w);
@@ -233,7 +246,8 @@ static void test_vectors_claim_code_json(void)
     const cJSON *cases = cJSON_GetObjectItemCaseSensitive(root, "cases");
     TEST_ASSERT_TRUE(cJSON_IsArray(cases) && cJSON_GetArraySize(cases) > 0);
     const cJSON *c = NULL;
-    cJSON_ArrayForEach(c, cases) {
+    cJSON_ArrayForEach(c, cases)
+    {
         const char *bytes_hex = cJSON_GetObjectItemCaseSensitive(c, "bytesHex")->valuestring;
         const char *expected_code = cJSON_GetObjectItemCaseSensitive(c, "claimCode")->valuestring;
         const char *expected_hash = cJSON_GetObjectItemCaseSensitive(c, "claimCodeHash")->valuestring;
@@ -270,12 +284,12 @@ static void test_vectors_claim_code_json(void)
     const cJSON *invalid = cJSON_GetObjectItemCaseSensitive(root, "invalidFormats");
     TEST_ASSERT_TRUE(cJSON_IsArray(invalid) && cJSON_GetArraySize(invalid) > 0);
     const cJSON *inv = NULL;
-    cJSON_ArrayForEach(inv, invalid) {
+    cJSON_ArrayForEach(inv, invalid)
+    {
         TEST_ASSERT_TRUE(cJSON_IsString(inv));
         TEST_ASSERT_FALSE_MESSAGE(dks_claim_code_is_valid(inv->valuestring), inv->valuestring);
-        TEST_ASSERT_FALSE_MESSAGE(
-            dks_claim_code_hash(device_id, inv->valuestring, vec_sha256, NULL, hash),
-            inv->valuestring);
+        TEST_ASSERT_FALSE_MESSAGE(dks_claim_code_hash(device_id, inv->valuestring, vec_sha256, NULL, hash),
+                                  inv->valuestring);
     }
 
     cJSON_Delete(root);

@@ -30,8 +30,7 @@ esp_err_t ws_session_init_ringbuf(void)
         return ESP_ERR_NO_MEM;
     }
     s_tx_rb_cap = BRIDGE_TX_RINGBUF_BYTES;
-    ESP_LOGI(TAG, "Allocated %u KB Server->Serial ring buffer in PSRAM",
-             (unsigned)(s_tx_rb_cap / 1024));
+    ESP_LOGI(TAG, "Allocated %u KB Server->Serial ring buffer in PSRAM", (unsigned)(s_tx_rb_cap / 1024));
     return ESP_OK;
 }
 
@@ -207,8 +206,8 @@ void ws_serial_writer_task(void *arg)
                 dks_credit_pacer_on_session_close(&s_credit_pacer);
                 dks_close_drain_init(&s_close_drain);
             } else if (s_connected && s_authenticated && (s_session_open || s_session_closing)) {
-                should_credit = dks_credit_pacer_poll(
-                    &s_credit_pacer, rem_used, now_us, &credit_id, &credit_written, &next_due_us);
+                should_credit =
+                    dks_credit_pacer_poll(&s_credit_pacer, rem_used, now_us, &credit_id, &credit_written, &next_due_us);
             }
             xSemaphoreGive(s_state_mutex);
 
@@ -280,8 +279,8 @@ void ws_serial_writer_task(void *arg)
                 ws_msg_drop_pending_credit();
                 send_session_ack(close_id, "closed");
             }
-            ESP_LOGW(TAG, "Session close drain expired; dropped %u bytes (id=%" PRIu32 ")",
-                     (unsigned)(n + rest), close_id);
+            ESP_LOGW(TAG, "Session close drain expired; dropped %u bytes (id=%" PRIu32 ")", (unsigned)(n + rest),
+                     close_id);
             continue;
         }
 
@@ -344,8 +343,7 @@ void ws_serial_writer_task(void *arg)
             s_session_written += (uint32_t)n;
             if (s_connected && s_authenticated && (s_session_open || s_session_closing)) {
                 dks_credit_pacer_on_write(&s_credit_pacer, s_session_id, s_session_written, remaining, now_us);
-                should_credit = dks_credit_pacer_poll(
-                    &s_credit_pacer, remaining, now_us, &credit_id, &written, NULL);
+                should_credit = dks_credit_pacer_poll(&s_credit_pacer, remaining, now_us, &credit_id, &written, NULL);
             }
             xSemaphoreGive(s_state_mutex);
 
@@ -430,8 +428,8 @@ void ws_serial_reader_task(void *arg)
                 break;
             }
             uint32_t wait_ms = (uint32_t)((rem_us + 999) / 1000);
-            size_t more = xStreamBufferReceive(
-                stream, buf + total, BRIDGE_MAX_TX_FRAME_BYTES - total, pdMS_TO_TICKS(wait_ms));
+            size_t more =
+                xStreamBufferReceive(stream, buf + total, BRIDGE_MAX_TX_FRAME_BYTES - total, pdMS_TO_TICKS(wait_ms));
             if (more == 0) {
                 break;
             }

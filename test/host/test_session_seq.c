@@ -28,15 +28,9 @@ static bool mock_acquire(void *ctx, dks_session_owner_t *owner_out)
     return c->acquire_ok;
 }
 
-static void mock_discard_rx(void *ctx)
-{
-    append_log((mock_seq_ctx_t *)ctx, "discard_rx");
-}
+static void mock_discard_rx(void *ctx) { append_log((mock_seq_ctx_t *)ctx, "discard_rx"); }
 
-static void mock_discard_tx(void *ctx)
-{
-    append_log((mock_seq_ctx_t *)ctx, "discard_tx");
-}
+static void mock_discard_tx(void *ctx) { append_log((mock_seq_ctx_t *)ctx, "discard_tx"); }
 
 static bool mock_send_ack_open(void *ctx)
 {

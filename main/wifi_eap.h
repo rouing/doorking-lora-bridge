@@ -12,9 +12,9 @@ extern "C" {
 #endif
 
 #define WIFI_EAP_NVS_NAMESPACE "bridge_eap"
-#define WIFI_EAP_IDENTITY_MAX  64
-#define WIFI_EAP_USERNAME_MAX  64
-#define WIFI_EAP_PASS_MAX      128
+#define WIFI_EAP_IDENTITY_MAX 64
+#define WIFI_EAP_USERNAME_MAX 64
+#define WIFI_EAP_PASS_MAX 128
 
 typedef enum {
     WIFI_EAP_METHOD_NONE = 0,
@@ -62,15 +62,9 @@ static inline esp_err_t wifi_eap_save(const wifi_eap_config_t *cfg)
     return ESP_ERR_NOT_SUPPORTED;
 }
 
-static inline esp_err_t wifi_eap_clear(void)
-{
-    return ESP_ERR_NOT_SUPPORTED;
-}
+static inline esp_err_t wifi_eap_clear(void) { return ESP_ERR_NOT_SUPPORTED; }
 
-static inline esp_err_t wifi_eap_apply_to_sta(void)
-{
-    return ESP_ERR_NOT_SUPPORTED;
-}
+static inline esp_err_t wifi_eap_apply_to_sta(void) { return ESP_ERR_NOT_SUPPORTED; }
 
 static inline void wifi_eap_get_summary(wifi_eap_summary_t *out)
 {

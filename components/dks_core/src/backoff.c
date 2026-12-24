@@ -10,10 +10,7 @@ uint32_t dks_backoff_apply_jitter_20pct(uint32_t base_s, dks_rand_u32_fn rng, vo
     return res < 1U ? 1U : res;
 }
 
-uint32_t dks_backoff_compute(uint16_t close_code,
-                             int32_t http_status,
-                             uint32_t *exp_backoff_s,
-                             dks_rand_u32_fn rng,
+uint32_t dks_backoff_compute(uint16_t close_code, int32_t http_status, uint32_t *exp_backoff_s, dks_rand_u32_fn rng,
                              void *rng_ctx)
 {
     uint32_t local_exp = DKS_BACKOFF_MIN_S;
@@ -76,9 +73,7 @@ uint32_t dks_backoff_compute(uint16_t close_code,
     }
 
     uint32_t delay_s = dks_backoff_apply_jitter_20pct(*exp_backoff_s, rng, rng_ctx);
-    uint32_t next_s = (*exp_backoff_s <= (DKS_BACKOFF_MAX_S / 2U))
-                          ? (*exp_backoff_s * 2U)
-                          : DKS_BACKOFF_MAX_S;
+    uint32_t next_s = (*exp_backoff_s <= (DKS_BACKOFF_MAX_S / 2U)) ? (*exp_backoff_s * 2U) : DKS_BACKOFF_MAX_S;
     *exp_backoff_s = next_s;
     return delay_s;
 }

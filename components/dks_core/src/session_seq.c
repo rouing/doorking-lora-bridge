@@ -1,11 +1,7 @@
 #include "dks_session_seq.h"
 
-dks_session_open_status_t dks_session_open_decide(
-    bool restart_pending,
-    bool update_mode_marked,
-    bool acquire_ok,
-    dks_session_owner_t current_owner,
-    const char **reason_out)
+dks_session_open_status_t dks_session_open_decide(bool restart_pending, bool update_mode_marked, bool acquire_ok,
+                                                  dks_session_owner_t current_owner, const char **reason_out)
 {
     const char *reason = NULL;
     dks_session_open_status_t status = DKS_SESSION_OPEN_OK;
@@ -27,9 +23,7 @@ dks_session_open_status_t dks_session_open_decide(
     return status;
 }
 
-dks_session_open_status_t dks_session_open_exec(
-    const dks_session_open_params_t *params,
-    const char **reason_out)
+dks_session_open_status_t dks_session_open_exec(const dks_session_open_params_t *params, const char **reason_out)
 {
     if (params == NULL) {
         if (reason_out != NULL) {
@@ -39,12 +33,8 @@ dks_session_open_status_t dks_session_open_exec(
     }
 
     if (params->restart_pending || params->update_mode_marked) {
-        return dks_session_open_decide(
-            params->restart_pending,
-            params->update_mode_marked,
-            false,
-            DKS_SESSION_OWNER_NONE,
-            reason_out);
+        return dks_session_open_decide(params->restart_pending, params->update_mode_marked, false,
+                                       DKS_SESSION_OWNER_NONE, reason_out);
     }
 
     dks_session_owner_t owner = DKS_SESSION_OWNER_NONE;
@@ -53,12 +43,7 @@ dks_session_open_status_t dks_session_open_exec(
         acquired = params->acquire_session(params->ctx, &owner);
     }
 
-    dks_session_open_status_t decision = dks_session_open_decide(
-        false,
-        false,
-        acquired,
-        owner,
-        reason_out);
+    dks_session_open_status_t decision = dks_session_open_decide(false, false, acquired, owner, reason_out);
     if (decision != DKS_SESSION_OPEN_OK) {
         return decision;
     }

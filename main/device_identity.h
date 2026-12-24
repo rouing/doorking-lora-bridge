@@ -8,8 +8,8 @@
 extern "C" {
 #endif
 
-#define DEVICE_ID_NVS_NAMESPACE   "bridge_id"
-#define DEVICE_ID_HEX_LEN         16
+#define DEVICE_ID_NVS_NAMESPACE "bridge_id"
+#define DEVICE_ID_HEX_LEN 16
 #define DEVICE_PUBKEY_SPKI_B64_MAX 132
 
 typedef enum {
@@ -44,8 +44,7 @@ const char *device_identity_get_pubkey_spki_b64(void);
 void device_identity_get_short_suffix(char out[5]);
 
 /* Sign msg with SHA-256 + ECDSA P-256; writes ASN.1 DER signature (up to 72 bytes). */
-esp_err_t device_identity_sign_ecdsa_der(const uint8_t *msg, size_t msg_len,
-                                         uint8_t *der_out, size_t der_cap,
+esp_err_t device_identity_sign_ecdsa_der(const uint8_t *msg, size_t msg_len, uint8_t *der_out, size_t der_cap,
                                          size_t *der_len_out);
 
 /* Explicit factory key wipe (NOT called by 5 s BOOT press / config_store_reset). */

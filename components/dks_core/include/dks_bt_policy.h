@@ -7,8 +7,8 @@
 extern "C" {
 #endif
 
-#define DKS_BT_OFFLINE_START_S    600U
-#define DKS_BT_RECONNECT_GRACE_S  30U
+#define DKS_BT_OFFLINE_START_S 600U
+#define DKS_BT_RECONNECT_GRACE_S 30U
 
 typedef enum {
     DKS_BT_REASON_NONE = 0,
@@ -18,9 +18,9 @@ typedef enum {
 } dks_bt_reason_t;
 
 typedef enum {
-    DKS_BT_MANUAL_IGNORED_UNLINKED = 0,  /* Already active for first-time setup */
-    DKS_BT_MANUAL_IGNORED_CONNECTED,     /* Connected to server; recovery not needed */
-    DKS_BT_MANUAL_STARTED,               /* Started immediately for offline recovery */
+    DKS_BT_MANUAL_IGNORED_UNLINKED = 0, /* Already active for first-time setup */
+    DKS_BT_MANUAL_IGNORED_CONNECTED,    /* Connected to server; recovery not needed */
+    DKS_BT_MANUAL_STARTED,              /* Started immediately for offline recovery */
 } dks_bt_manual_result_t;
 
 typedef struct {
@@ -50,30 +50,17 @@ typedef struct {
 void dks_bt_policy_init(dks_bt_policy_t *p, bool linked, uint64_t now_s);
 
 /* Update linked state (e.g. 0 -> 1 on local_user_set, or 1 -> 0 on reset-settings). */
-dks_bt_action_t dks_bt_policy_set_linked(
-    dks_bt_policy_t *p,
-    bool linked,
-    bool ble_session_active,
-    uint64_t now_s);
+dks_bt_action_t dks_bt_policy_set_linked(dks_bt_policy_t *p, bool linked, bool ble_session_active, uint64_t now_s);
 
 /* Notify WS authenticated welcome received or WS disconnected. */
-dks_bt_action_t dks_bt_policy_set_ws_connected(
-    dks_bt_policy_t *p,
-    bool ws_connected,
-    bool ble_session_active,
-    uint64_t now_s);
+dks_bt_action_t dks_bt_policy_set_ws_connected(dks_bt_policy_t *p, bool ws_connected, bool ble_session_active,
+                                               uint64_t now_s);
 
 /* Periodic tick to evaluate 600 s offline auto-start and 30 s / active-session grace stop. */
-dks_bt_action_t dks_bt_policy_tick(
-    dks_bt_policy_t *p,
-    bool ble_session_active,
-    uint64_t now_s);
+dks_bt_action_t dks_bt_policy_tick(dks_bt_policy_t *p, bool ble_session_active, uint64_t now_s);
 
 /* Console `ble start` (CC-13) or external button offline press. */
-dks_bt_manual_result_t dks_bt_policy_manual_start(
-    dks_bt_policy_t *p,
-    uint64_t now_s,
-    dks_bt_action_t *out_action);
+dks_bt_manual_result_t dks_bt_policy_manual_start(dks_bt_policy_t *p, uint64_t now_s, dks_bt_action_t *out_action);
 
 /* Canonical PC-5 bleReason string ("unlinked", "offline", "manual", or NULL). */
 const char *dks_bt_reason_str(dks_bt_reason_t reason);

@@ -36,15 +36,9 @@ bool dks_conn_guard_on_welcome(dks_conn_guard_t *g)
     return true;
 }
 
-bool dks_conn_guard_can_send_app_msg(const dks_conn_guard_t *g)
-{
-    return g != NULL && g->welcome_seen;
-}
+bool dks_conn_guard_can_send_app_msg(const dks_conn_guard_t *g) { return g != NULL && g->welcome_seen; }
 
-bool dks_conn_guard_can_sync_clock(const dks_conn_guard_t *g)
-{
-    return g != NULL && g->welcome_seen;
-}
+bool dks_conn_guard_can_sync_clock(const dks_conn_guard_t *g) { return g != NULL && g->welcome_seen; }
 
 bool dks_button_press_is_fresh(int64_t press_us, int64_t now_us)
 {

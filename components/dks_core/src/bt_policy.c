@@ -63,11 +63,7 @@ void dks_bt_policy_init(dks_bt_policy_t *p, bool linked, uint64_t now_s)
     }
 }
 
-dks_bt_action_t dks_bt_policy_set_linked(
-    dks_bt_policy_t *p,
-    bool linked,
-    bool ble_session_active,
-    uint64_t now_s)
+dks_bt_action_t dks_bt_policy_set_linked(dks_bt_policy_t *p, bool linked, bool ble_session_active, uint64_t now_s)
 {
     if (!p) {
         dks_bt_action_t empty = {0};
@@ -104,11 +100,8 @@ dks_bt_action_t dks_bt_policy_set_linked(
     return make_action(p, was_active);
 }
 
-dks_bt_action_t dks_bt_policy_set_ws_connected(
-    dks_bt_policy_t *p,
-    bool ws_connected,
-    bool ble_session_active,
-    uint64_t now_s)
+dks_bt_action_t dks_bt_policy_set_ws_connected(dks_bt_policy_t *p, bool ws_connected, bool ble_session_active,
+                                               uint64_t now_s)
 {
     if (!p) {
         dks_bt_action_t empty = {0};
@@ -147,10 +140,7 @@ dks_bt_action_t dks_bt_policy_set_ws_connected(
     return make_action(p, was_active);
 }
 
-dks_bt_action_t dks_bt_policy_tick(
-    dks_bt_policy_t *p,
-    bool ble_session_active,
-    uint64_t now_s)
+dks_bt_action_t dks_bt_policy_tick(dks_bt_policy_t *p, bool ble_session_active, uint64_t now_s)
 {
     if (!p) {
         dks_bt_action_t empty = {0};
@@ -171,8 +161,7 @@ dks_bt_action_t dks_bt_policy_tick(
             if (ble_session_active) {
                 p->grace_had_session = true;
             }
-            if (now_s >= p->grace_deadline_s ||
-                (p->grace_had_session && !ble_session_active)) {
+            if (now_s >= p->grace_deadline_s || (p->grace_had_session && !ble_session_active)) {
                 stop_ble(p);
             }
         }
@@ -180,8 +169,7 @@ dks_bt_action_t dks_bt_policy_tick(
     }
 
     /* linked && !ws_connected */
-    if (!p->ble_active && p->offline_timer_running &&
-        now_s >= p->offline_since_s &&
+    if (!p->ble_active && p->offline_timer_running && now_s >= p->offline_since_s &&
         (now_s - p->offline_since_s) >= DKS_BT_OFFLINE_START_S) {
         start_ble(p, DKS_BT_REASON_OFFLINE);
     }
@@ -189,10 +177,7 @@ dks_bt_action_t dks_bt_policy_tick(
     return make_action(p, was_active);
 }
 
-dks_bt_manual_result_t dks_bt_policy_manual_start(
-    dks_bt_policy_t *p,
-    uint64_t now_s,
-    dks_bt_action_t *out_action)
+dks_bt_manual_result_t dks_bt_policy_manual_start(dks_bt_policy_t *p, uint64_t now_s, dks_bt_action_t *out_action)
 {
     (void)now_s;
     if (!p) {

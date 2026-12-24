@@ -63,9 +63,7 @@ size_t dks_display_sanitize(const char *src, char *dst, size_t dst_cap)
         return 0U;
     }
     size_t out_len = 0U;
-    for (const unsigned char *p = (const unsigned char *)src;
-         *p != '\0' && out_len + 1U < dst_cap;
-         p++) {
+    for (const unsigned char *p = (const unsigned char *)src; *p != '\0' && out_len + 1U < dst_cap; p++) {
         if (*p < 0x20U || *p == 0x7FU || (*p >= 0x80U && *p <= 0x9FU)) {
             continue;
         }
@@ -130,8 +128,7 @@ cJSON *dks_proto_build_hello(const dks_hello_params_t *p)
         return NULL;
     }
 
-    if (!cJSON_AddStringToObject(root, "type", "hello") ||
-        !cJSON_AddNumberToObject(root, "protocol", 1) ||
+    if (!cJSON_AddStringToObject(root, "type", "hello") || !cJSON_AddNumberToObject(root, "protocol", 1) ||
         !cJSON_AddStringToObject(root, "firmware", p->firmware ? p->firmware : "") ||
         !cJSON_AddStringToObject(root, "board", p->board ? p->board : "") ||
         !cJSON_AddStringToObject(root, "boardVariant", p->board_variant ? p->board_variant : "") ||
@@ -235,8 +232,7 @@ cJSON *dks_proto_build_session_ack(uint32_t session_id, const char *state)
         return NULL;
     }
     if (!cJSON_AddStringToObject(root, "type", "session_ack") ||
-        !cJSON_AddNumberToObject(root, "id", (double)session_id) ||
-        !cJSON_AddStringToObject(root, "state", state)) {
+        !cJSON_AddNumberToObject(root, "id", (double)session_id) || !cJSON_AddStringToObject(root, "state", state)) {
         cJSON_Delete(root);
         return NULL;
     }
@@ -249,8 +245,7 @@ cJSON *dks_proto_build_credit(uint32_t session_id, uint32_t written)
     if (!root) {
         return NULL;
     }
-    if (!cJSON_AddStringToObject(root, "type", "credit") ||
-        !cJSON_AddNumberToObject(root, "id", (double)session_id) ||
+    if (!cJSON_AddStringToObject(root, "type", "credit") || !cJSON_AddNumberToObject(root, "id", (double)session_id) ||
         !cJSON_AddNumberToObject(root, "written", (double)written)) {
         cJSON_Delete(root);
         return NULL;
@@ -282,13 +277,8 @@ static bool serialize_cjson(cJSON *root, char *out, size_t cap)
     return true;
 }
 
-static bool copy_json_display_str(
-    const cJSON *obj,
-    const char *key,
-    bool required,
-    bool allow_empty,
-    char *dst,
-    size_t dst_cap)
+static bool copy_json_display_str(const cJSON *obj, const char *key, bool required, bool allow_empty, char *dst,
+                                  size_t dst_cap)
 {
     const cJSON *item = cJSON_GetObjectItemCaseSensitive(obj, key);
     if (!item || cJSON_IsNull(item)) {
@@ -310,13 +300,8 @@ static bool copy_json_display_str(
     return true;
 }
 
-static bool copy_json_strict_str(
-    const cJSON *obj,
-    const char *key,
-    bool required,
-    bool allow_empty,
-    char *dst,
-    size_t dst_cap)
+static bool copy_json_strict_str(const cJSON *obj, const char *key, bool required, bool allow_empty, char *dst,
+                                 size_t dst_cap)
 {
     const cJSON *item = cJSON_GetObjectItemCaseSensitive(obj, key);
     if (!item || cJSON_IsNull(item)) {
@@ -359,8 +344,7 @@ static cJSON *parse_dc24_object(const char *json, const char *expected_type, uin
         return NULL;
     }
     const cJSON *type = cJSON_GetObjectItemCaseSensitive(root, "type");
-    if (!cJSON_IsString(type) || !type->valuestring ||
-        strcmp(type->valuestring, expected_type) != 0) {
+    if (!cJSON_IsString(type) || !type->valuestring || strcmp(type->valuestring, expected_type) != 0) {
         cJSON_Delete(root);
         return NULL;
     }
@@ -388,11 +372,7 @@ bool dks_proto_build_console_auth_start(uint32_t id, char *out, size_t cap)
     return serialize_cjson(root, out, cap);
 }
 
-bool dks_proto_build_console_gate_assign(
-    uint32_t id,
-    const char *gate_phone,
-    char *out,
-    size_t cap)
+bool dks_proto_build_console_gate_assign(uint32_t id, const char *gate_phone, char *out, size_t cap)
 {
     if (id == 0U || !gate_phone || gate_phone[0] == '\0' || !out || cap == 0U) {
         return false;
@@ -402,17 +382,14 @@ bool dks_proto_build_console_gate_assign(
         return false;
     }
     if (!cJSON_AddStringToObject(root, "type", "console_gate_assign") ||
-        !cJSON_AddNumberToObject(root, "id", (double)id) ||
-        !cJSON_AddStringToObject(root, "gatePhone", gate_phone)) {
+        !cJSON_AddNumberToObject(root, "id", (double)id) || !cJSON_AddStringToObject(root, "gatePhone", gate_phone)) {
         cJSON_Delete(root);
         return false;
     }
     return serialize_cjson(root, out, cap);
 }
 
-bool dks_proto_parse_console_auth_challenge(
-    const char *json,
-    dks_console_auth_challenge_t *out)
+bool dks_proto_parse_console_auth_challenge(const char *json, dks_console_auth_challenge_t *out)
 {
     if (!out) {
         return false;
@@ -428,8 +405,7 @@ bool dks_proto_parse_console_auth_challenge(
 
     if (!copy_json_display_str(root, "code", true, false, out->code, sizeof(out->code)) ||
         !copy_json_display_str(root, "url", true, false, out->url, sizeof(out->url)) ||
-        !dks_proto_parse_u32(cJSON_GetObjectItemCaseSensitive(root, "expiresInS"),
-                             &out->expires_in_s) ||
+        !dks_proto_parse_u32(cJSON_GetObjectItemCaseSensitive(root, "expiresInS"), &out->expires_in_s) ||
         out->expires_in_s == 0U) {
         cJSON_Delete(root);
         memset(out, 0, sizeof(*out));
@@ -440,9 +416,7 @@ bool dks_proto_parse_console_auth_challenge(
     return true;
 }
 
-bool dks_proto_parse_console_auth_result(
-    const char *json,
-    dks_console_auth_result_t *out)
+bool dks_proto_parse_console_auth_result(const char *json, dks_console_auth_result_t *out)
 {
     if (!out) {
         return false;
@@ -493,7 +467,8 @@ bool dks_proto_parse_console_auth_result(
             }
         }
         const cJSON *g = NULL;
-        cJSON_ArrayForEach(g, gates) {
+        cJSON_ArrayForEach(g, gates)
+        {
             if (out->gate_count >= DKS_MENU_MAX_GATES) {
                 break;
             }
@@ -524,9 +499,7 @@ bool dks_proto_parse_console_auth_result(
     return true;
 }
 
-bool dks_proto_parse_console_gate_assign_result(
-    const char *json,
-    dks_console_gate_assign_result_t *out)
+bool dks_proto_parse_console_gate_assign_result(const char *json, dks_console_gate_assign_result_t *out)
 {
     if (!out) {
         return false;
@@ -560,11 +533,8 @@ bool dks_proto_parse_console_gate_assign_result(
     return true;
 }
 
-cJSON *dks_proto_build_ota_progress(
-    const char *release_id,
-    uint32_t bytes_written,
-    uint32_t total_bytes,
-    uint8_t percent)
+cJSON *dks_proto_build_ota_progress(const char *release_id, uint32_t bytes_written, uint32_t total_bytes,
+                                    uint8_t percent)
 {
     if (!release_id || release_id[0] == '\0') {
         return NULL;
@@ -587,11 +557,7 @@ cJSON *dks_proto_build_ota_progress(
     return root;
 }
 
-cJSON *dks_proto_build_ota_result(
-    const char *release_id,
-    bool ok,
-    const char *error,
-    bool restarting)
+cJSON *dks_proto_build_ota_result(const char *release_id, bool ok, const char *error, bool restarting)
 {
     if (!release_id || release_id[0] == '\0') {
         return NULL;
@@ -601,8 +567,7 @@ cJSON *dks_proto_build_ota_result(
         return NULL;
     }
     if (!cJSON_AddStringToObject(root, "type", "ota_result") ||
-        !cJSON_AddStringToObject(root, "releaseId", release_id) ||
-        !cJSON_AddBoolToObject(root, "ok", ok)) {
+        !cJSON_AddStringToObject(root, "releaseId", release_id) || !cJSON_AddBoolToObject(root, "ok", ok)) {
         cJSON_Delete(root);
         return NULL;
     }

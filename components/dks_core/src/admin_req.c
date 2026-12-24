@@ -62,14 +62,12 @@ static bool is_valid_host_str(const char *s)
     if (len == 0U) {
         return true;
     }
-    if (len > DKS_ADMIN_HOST_MAX || s[0] == '-' || s[0] == '.' ||
-        s[len - 1U] == '-' || s[len - 1U] == '.') {
+    if (len > DKS_ADMIN_HOST_MAX || s[0] == '-' || s[0] == '.' || s[len - 1U] == '-' || s[len - 1U] == '.') {
         return false;
     }
     for (size_t i = 0U; i < len; i++) {
         unsigned char c = (unsigned char)s[i];
-        bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                  (c >= '0' && c <= '9') || c == '.' || c == '-';
+        bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-';
         if (!ok) {
             return false;
         }
@@ -77,8 +75,7 @@ static bool is_valid_host_str(const char *s)
     return true;
 }
 
-static bool parse_bool_field(const cJSON *root, const char *key, bool *has, bool *val,
-                             dks_admin_parse_err_t *err)
+static bool parse_bool_field(const cJSON *root, const char *key, bool *has, bool *val, dks_admin_parse_err_t *err)
 {
     const cJSON *item = cJSON_GetObjectItemCaseSensitive(root, key);
     if (!item) {
@@ -93,8 +90,8 @@ static bool parse_bool_field(const cJSON *root, const char *key, bool *has, bool
     return true;
 }
 
-static bool parse_uint_field(const cJSON *root, const char *key, uint32_t min, uint32_t max,
-                             bool *has, uint32_t *val, dks_admin_parse_err_t *err)
+static bool parse_uint_field(const cJSON *root, const char *key, uint32_t min, uint32_t max, bool *has, uint32_t *val,
+                             dks_admin_parse_err_t *err)
 {
     const cJSON *item = cJSON_GetObjectItemCaseSensitive(root, key);
     if (!item) {
@@ -114,8 +111,8 @@ static bool is_printable_ascii_str(const char *s, size_t min_len, size_t max_len
 
 /* String field: optional; validated by `kind` (0 = host/IP or empty, 1 = DNS label or empty,
  * 2 = printable ASCII 1..max). */
-static bool parse_str_field(const cJSON *root, const char *key, int kind, size_t cap,
-                            bool *has, char *dst, dks_admin_parse_err_t *err)
+static bool parse_str_field(const cJSON *root, const char *key, int kind, size_t cap, bool *has, char *dst,
+                            dks_admin_parse_err_t *err)
 {
     const cJSON *item = cJSON_GetObjectItemCaseSensitive(root, key);
     if (!item) {
@@ -141,30 +138,25 @@ static bool parse_str_field(const cJSON *root, const char *key, int kind, size_t
     return true;
 }
 
-static bool parse_config_set_extended(const cJSON *root, dks_admin_req_t *out,
-                                      dks_admin_parse_err_t *err)
+static bool parse_config_set_extended(const cJSON *root, dks_admin_req_t *out, dks_admin_parse_err_t *err)
 {
     uint32_t v = 0U;
     bool has_v = false;
 
     if (!parse_bool_field(root, "mdnsEnabled", &out->has_mdns_enabled, &out->mdns_enabled, err) ||
-        !parse_str_field(root, "mdnsHostname", 1, sizeof(out->mdns_hostname),
-                         &out->has_mdns_hostname, out->mdns_hostname, err) ||
-        !copy_ipv4_field(root, "dnsPrimary", &out->has_dns_primary, out->dns_primary,
-                         sizeof(out->dns_primary), true, err) ||
-        !copy_ipv4_field(root, "dnsBackup", &out->has_dns_backup, out->dns_backup,
-                         sizeof(out->dns_backup), true, err) ||
-        !parse_bool_field(root, "watchdogEnabled", &out->has_watchdog_enabled,
-                          &out->watchdog_enabled, err) ||
+        !parse_str_field(root, "mdnsHostname", 1, sizeof(out->mdns_hostname), &out->has_mdns_hostname,
+                         out->mdns_hostname, err) ||
+        !copy_ipv4_field(root, "dnsPrimary", &out->has_dns_primary, out->dns_primary, sizeof(out->dns_primary), true,
+                         err) ||
+        !copy_ipv4_field(root, "dnsBackup", &out->has_dns_backup, out->dns_backup, sizeof(out->dns_backup), true,
+                         err) ||
+        !parse_bool_field(root, "watchdogEnabled", &out->has_watchdog_enabled, &out->watchdog_enabled, err) ||
         !parse_bool_field(root, "ntpEnabled", &out->has_ntp_enabled, &out->ntp_enabled, err) ||
-        !parse_str_field(root, "ntpServer", 0, sizeof(out->ntp_server),
-                         &out->has_ntp_server, out->ntp_server, err) ||
-        !parse_str_field(root, "timezone", 2, sizeof(out->timezone),
-                         &out->has_timezone, out->timezone, err) ||
-        !parse_bool_field(root, "syslogEnabled", &out->has_syslog_enabled,
-                          &out->syslog_enabled, err) ||
-        !parse_str_field(root, "syslogHost", 0, sizeof(out->syslog_host),
-                         &out->has_syslog_host, out->syslog_host, err)) {
+        !parse_str_field(root, "ntpServer", 0, sizeof(out->ntp_server), &out->has_ntp_server, out->ntp_server, err) ||
+        !parse_str_field(root, "timezone", 2, sizeof(out->timezone), &out->has_timezone, out->timezone, err) ||
+        !parse_bool_field(root, "syslogEnabled", &out->has_syslog_enabled, &out->syslog_enabled, err) ||
+        !parse_str_field(root, "syslogHost", 0, sizeof(out->syslog_host), &out->has_syslog_host, out->syslog_host,
+                         err)) {
         return false;
     }
 
@@ -176,8 +168,8 @@ static bool parse_config_set_extended(const cJSON *root, dks_admin_req_t *out,
         out->eth_phy_mode = (uint8_t)v;
     }
     has_v = false;
-    if (!parse_uint_field(root, "watchdogTimeoutS", 120U, 3600U, &out->has_watchdog_timeout_s,
-                          &out->watchdog_timeout_s, err)) {
+    if (!parse_uint_field(root, "watchdogTimeoutS", 120U, 3600U, &out->has_watchdog_timeout_s, &out->watchdog_timeout_s,
+                          err)) {
         return false;
     }
     if (!parse_uint_field(root, "syslogPort", 1U, 65535U, &has_v, &v, err)) {
@@ -194,8 +186,7 @@ static bool parse_config_set(const cJSON *root, dks_admin_req_t *out, dks_admin_
 {
     const cJSON *hostname = cJSON_GetObjectItemCaseSensitive(root, "hostname");
     if (hostname) {
-        if (!cJSON_IsString(hostname) || !hostname->valuestring ||
-            !dks_hostname_valid(hostname->valuestring)) {
+        if (!cJSON_IsString(hostname) || !hostname->valuestring || !dks_hostname_valid(hostname->valuestring)) {
             set_err(err, "invalid_field", "hostname", -1);
             return false;
         }
@@ -214,8 +205,10 @@ static bool parse_config_set(const cJSON *root, dks_admin_req_t *out, dks_admin_
     }
 
     if (!copy_ipv4_field(root, "ethIp", &out->has_eth_ip, out->eth_ip, sizeof(out->eth_ip), false, err) ||
-        !copy_ipv4_field(root, "ethNetmask", &out->has_eth_netmask, out->eth_netmask, sizeof(out->eth_netmask), false, err) ||
-        !copy_ipv4_field(root, "ethGateway", &out->has_eth_gateway, out->eth_gateway, sizeof(out->eth_gateway), true, err) ||
+        !copy_ipv4_field(root, "ethNetmask", &out->has_eth_netmask, out->eth_netmask, sizeof(out->eth_netmask), false,
+                         err) ||
+        !copy_ipv4_field(root, "ethGateway", &out->has_eth_gateway, out->eth_gateway, sizeof(out->eth_gateway), true,
+                         err) ||
         !copy_ipv4_field(root, "ethDns", &out->has_eth_dns, out->eth_dns, sizeof(out->eth_dns), true, err)) {
         return false;
     }
@@ -233,8 +226,8 @@ static bool parse_config_set(const cJSON *root, dks_admin_req_t *out, dks_admin_
     return parse_config_set_extended(root, out, err);
 }
 
-static bool parse_radio_at(const cJSON *root, const dks_at_profile_t *profile,
-                           dks_admin_req_t *out, dks_admin_parse_err_t *err)
+static bool parse_radio_at(const cJSON *root, const dks_at_profile_t *profile, dks_admin_req_t *out,
+                           dks_admin_parse_err_t *err)
 {
     const cJSON *cmds = cJSON_GetObjectItemCaseSensitive(root, "commands");
     if (!cmds || !cJSON_IsArray(cmds)) {
@@ -251,14 +244,12 @@ static bool parse_radio_at(const cJSON *root, const dks_at_profile_t *profile,
     const char *raw_ptrs[DKS_ADMIN_MAX_RADIO_CMDS] = {0};
     for (int i = 0; i < count; i++) {
         const cJSON *el = cJSON_GetArrayItem(cmds, i);
-        if (!el || !cJSON_IsString(el) || !el->valuestring ||
-            strlen(el->valuestring) > DKS_ADMIN_MAX_RADIO_CMD_LEN) {
+        if (!el || !cJSON_IsString(el) || !el->valuestring || strlen(el->valuestring) > DKS_ADMIN_MAX_RADIO_CMD_LEN) {
             set_err(err, "radio_command_rejected", "", i);
             return false;
         }
         raw_ptrs[i] = el->valuestring;
-        if (!dks_at_validate_cmd(el->valuestring, profile,
-                                 out->cmds[i], sizeof(out->cmds[i]), NULL)) {
+        if (!dks_at_validate_cmd(el->valuestring, profile, out->cmds[i], sizeof(out->cmds[i]), NULL)) {
             set_err(err, "radio_command_rejected", "", i);
             return false;
         }
@@ -302,8 +293,7 @@ static bool parse_logs_get(const cJSON *root, dks_admin_req_t *out, dks_admin_pa
     return true;
 }
 
-static bool parse_e220_u(const cJSON *root, const char *name, uint32_t max, uint32_t *dst,
-                         dks_admin_parse_err_t *err)
+static bool parse_e220_u(const cJSON *root, const char *name, uint32_t max, uint32_t *dst, dks_admin_parse_err_t *err)
 {
     const cJSON *item = cJSON_GetObjectItemCaseSensitive(root, name);
     uint32_t v = 0U;
@@ -332,27 +322,41 @@ static bool parse_e220_write(const cJSON *root, dks_admin_req_t *out, dks_admin_
     memset(c, 0, sizeof(*c));
     uint32_t v = 0U;
 
-    if (!parse_e220_u(root, "address", 65535U, &v, err)) { return false; }
+    if (!parse_e220_u(root, "address", 65535U, &v, err)) {
+        return false;
+    }
     c->address = (uint16_t)v;
-    if (!parse_e220_u(root, "baudIdx", 7U, &v, err)) { return false; }
+    if (!parse_e220_u(root, "baudIdx", 7U, &v, err)) {
+        return false;
+    }
     c->baud_idx = (uint8_t)v;
-    if (!parse_e220_u(root, "parityIdx", 3U, &v, err)) { return false; }
+    if (!parse_e220_u(root, "parityIdx", 3U, &v, err)) {
+        return false;
+    }
     c->parity_idx = (uint8_t)v;
-    if (!parse_e220_u(root, "airRateIdx", 7U, &v, err)) { return false; }
+    if (!parse_e220_u(root, "airRateIdx", 7U, &v, err)) {
+        return false;
+    }
     c->air_rate_idx = (uint8_t)v;
-    if (!parse_e220_u(root, "packetSizeIdx", 3U, &v, err)) { return false; }
+    if (!parse_e220_u(root, "packetSizeIdx", 3U, &v, err)) {
+        return false;
+    }
     c->packet_size_idx = (uint8_t)v;
-    if (!parse_e220_u(root, "powerIdx", 3U, &v, err)) { return false; }
+    if (!parse_e220_u(root, "powerIdx", 3U, &v, err)) {
+        return false;
+    }
     c->power_idx = (uint8_t)v;
-    if (!parse_e220_u(root, "channel", 255U, &v, err)) { return false; }
+    if (!parse_e220_u(root, "channel", 255U, &v, err)) {
+        return false;
+    }
     c->channel = (uint8_t)v;
-    if (!parse_e220_u(root, "worCycleIdx", 7U, &v, err)) { return false; }
+    if (!parse_e220_u(root, "worCycleIdx", 7U, &v, err)) {
+        return false;
+    }
     c->wor_cycle_idx = (uint8_t)v;
     if (!parse_e220_b(root, "channelRssi", &c->channel_rssi, err) ||
-        !parse_e220_b(root, "rssiByte", &c->rssi_byte, err) ||
-        !parse_e220_b(root, "fixedMode", &c->fixed_mode, err) ||
-        !parse_e220_b(root, "lbt", &c->lbt, err) ||
-        !parse_e220_b(root, "worTx", &c->wor_tx, err)) {
+        !parse_e220_b(root, "rssiByte", &c->rssi_byte, err) || !parse_e220_b(root, "fixedMode", &c->fixed_mode, err) ||
+        !parse_e220_b(root, "lbt", &c->lbt, err) || !parse_e220_b(root, "worTx", &c->wor_tx, err)) {
         return false;
     }
 
@@ -423,8 +427,7 @@ static bool parse_local_auth_grant(const cJSON *root, dks_admin_req_t *out, dks_
     const cJSON *ttl = cJSON_GetObjectItemCaseSensitive(root, "ttlS");
     if (ttl) {
         uint32_t v = 0U;
-        if (!dks_proto_parse_u32(ttl, &v) ||
-            v < DKS_ADMIN_SEC2_TTL_MIN || v > DKS_ADMIN_SEC2_TTL_MAX) {
+        if (!dks_proto_parse_u32(ttl, &v) || v < DKS_ADMIN_SEC2_TTL_MIN || v > DKS_ADMIN_SEC2_TTL_MAX) {
             set_err(err, "invalid_field", "ttlS", -1);
             return false;
         }
@@ -489,16 +492,14 @@ static bool parse_ota_start(const cJSON *root, dks_admin_req_t *out, dks_admin_p
     }
 
     const cJSON *bv = cJSON_GetObjectItemCaseSensitive(root, "boardVariant");
-    if (!bv || !cJSON_IsString(bv) || !bv->valuestring ||
-        !dks_ota_is_valid_variant(bv->valuestring)) {
+    if (!bv || !cJSON_IsString(bv) || !bv->valuestring || !dks_ota_is_valid_variant(bv->valuestring)) {
         set_err(err, "invalid_field", "boardVariant", -1);
         return false;
     }
     snprintf(out->ota_board_variant, sizeof(out->ota_board_variant), "%s", bv->valuestring);
 
     const cJSON *rid = cJSON_GetObjectItemCaseSensitive(root, "releaseId");
-    if (!rid || !cJSON_IsString(rid) || !rid->valuestring ||
-        !dks_ota_is_valid_release_id(rid->valuestring)) {
+    if (!rid || !cJSON_IsString(rid) || !rid->valuestring || !dks_ota_is_valid_release_id(rid->valuestring)) {
         set_err(err, "ota_invalid_release", "releaseId", -1);
         return false;
     }
@@ -514,8 +515,7 @@ static bool parse_ota_start(const cJSON *root, dks_admin_req_t *out, dks_admin_p
     snprintf(out->ota_version, sizeof(out->ota_version), "%s", ver->valuestring);
 
     const cJSON *sha = cJSON_GetObjectItemCaseSensitive(root, "sha256");
-    if (!sha || !cJSON_IsString(sha) || !sha->valuestring ||
-        !dks_ota_is_valid_sha256_hex(sha->valuestring)) {
+    if (!sha || !cJSON_IsString(sha) || !sha->valuestring || !dks_ota_is_valid_sha256_hex(sha->valuestring)) {
         set_err(err, "invalid_field", "sha256", -1);
         return false;
     }
@@ -540,10 +540,8 @@ static bool parse_ota_start(const cJSON *root, dks_admin_req_t *out, dks_admin_p
 
     const cJSON *pq = cJSON_GetObjectItemCaseSensitive(root, "pqSig");
     if (pq) {
-        if (!dks_ota_validate_pq_sig(pq,
-                                     out->ota_pq_alg, sizeof(out->ota_pq_alg),
-                                     out->ota_pq_key_id, sizeof(out->ota_pq_key_id),
-                                     out->ota_pq_sig_b64, sizeof(out->ota_pq_sig_b64))) {
+        if (!dks_ota_validate_pq_sig(pq, out->ota_pq_alg, sizeof(out->ota_pq_alg), out->ota_pq_key_id,
+                                     sizeof(out->ota_pq_key_id), out->ota_pq_sig_b64, sizeof(out->ota_pq_sig_b64))) {
             set_err(err, "invalid_field", "pqSig", -1);
             return false;
         }
@@ -557,8 +555,7 @@ static bool parse_ota_abort(const cJSON *root, dks_admin_req_t *out, dks_admin_p
 {
     const cJSON *rid = cJSON_GetObjectItemCaseSensitive(root, "releaseId");
     if (rid && !cJSON_IsNull(rid)) {
-        if (!cJSON_IsString(rid) || !rid->valuestring ||
-            !dks_ota_is_valid_release_id(rid->valuestring)) {
+        if (!cJSON_IsString(rid) || !rid->valuestring || !dks_ota_is_valid_release_id(rid->valuestring)) {
             set_err(err, "ota_invalid_release", "releaseId", -1);
             return false;
         }
@@ -587,8 +584,7 @@ static bool parse_rtc_set(const cJSON *root, dks_admin_req_t *out, dks_admin_par
         return false;
     }
     double d = ep->valuedouble;
-    if (!(d >= (double)DKS_ADMIN_RTC_EPOCH_MIN && d <= (double)DKS_ADMIN_RTC_EPOCH_MAX) ||
-        (double)(int64_t)d != d) {
+    if (!(d >= (double)DKS_ADMIN_RTC_EPOCH_MIN && d <= (double)DKS_ADMIN_RTC_EPOCH_MAX) || (double)(int64_t)d != d) {
         set_err(err, "invalid_field", "epoch", -1);
         return false;
     }
@@ -599,14 +595,13 @@ static bool parse_rtc_set(const cJSON *root, dks_admin_req_t *out, dks_admin_par
 static bool parse_loglevel_set(const cJSON *root, dks_admin_req_t *out, dks_admin_parse_err_t *err)
 {
     const cJSON *tag = cJSON_GetObjectItemCaseSensitive(root, "tag");
-    if (!tag || !cJSON_IsString(tag) ||
-        !is_printable_ascii_str(tag->valuestring, 1U, DKS_ADMIN_LOG_TAG_MAX)) {
+    if (!tag || !cJSON_IsString(tag) || !is_printable_ascii_str(tag->valuestring, 1U, DKS_ADMIN_LOG_TAG_MAX)) {
         set_err(err, "invalid_field", "tag", -1);
         return false;
     }
     snprintf(out->log_tag, sizeof(out->log_tag), "%s", tag->valuestring);
 
-    static const char *const k_levels[] = { "none", "error", "warn", "info", "debug", "verbose" };
+    static const char *const k_levels[] = {"none", "error", "warn", "info", "debug", "verbose"};
     const cJSON *lvl = cJSON_GetObjectItemCaseSensitive(root, "level");
     if (lvl && cJSON_IsString(lvl) && lvl->valuestring) {
         for (size_t i = 0U; i < sizeof(k_levels) / sizeof(k_levels[0]); i++) {
@@ -656,21 +651,13 @@ static bool parse_coredump_get(const cJSON *root, dks_admin_req_t *out, dks_admi
     return true;
 }
 
-bool dks_admin_parse_request(
-    const char *json,
-    size_t len,
-    dks_admin_req_t *out,
-    dks_admin_parse_err_t *err)
+bool dks_admin_parse_request(const char *json, size_t len, dks_admin_req_t *out, dks_admin_parse_err_t *err)
 {
     return dks_admin_parse_request_with_profile(json, len, dks_at_profile_default(), out, err);
 }
 
-bool dks_admin_parse_request_with_profile(
-    const char *json,
-    size_t len,
-    const dks_at_profile_t *profile,
-    dks_admin_req_t *out,
-    dks_admin_parse_err_t *err)
+bool dks_admin_parse_request_with_profile(const char *json, size_t len, const dks_at_profile_t *profile,
+                                          dks_admin_req_t *out, dks_admin_parse_err_t *err)
 {
     if (out) {
         memset(out, 0, sizeof(*out));
@@ -711,8 +698,7 @@ bool dks_admin_parse_request_with_profile(
     out->id = id;
 
     const cJSON *op_item = cJSON_GetObjectItemCaseSensitive(root, "op");
-    if (!op_item || !cJSON_IsString(op_item) || !op_item->valuestring ||
-        op_item->valuestring[0] == '\0') {
+    if (!op_item || !cJSON_IsString(op_item) || !op_item->valuestring || op_item->valuestring[0] == '\0') {
         cJSON_Delete(root);
         set_err(err, "invalid_request", "", -1);
         return false;
@@ -833,13 +819,7 @@ bool dks_admin_op_requires_no_session(dks_admin_op_t op)
     }
 }
 
-bool dks_admin_build_error(
-    int32_t id,
-    const char *error,
-    const char *field,
-    int index,
-    char *out,
-    size_t out_cap)
+bool dks_admin_build_error(int32_t id, const char *error, const char *field, int index, char *out, size_t out_cap)
 {
     if (!error || error[0] == '\0' || !out || out_cap == 0U) {
         return false;
@@ -848,10 +828,8 @@ bool dks_admin_build_error(
     if (!root) {
         return false;
     }
-    if (!cJSON_AddStringToObject(root, "type", "admin_result") ||
-        !cJSON_AddNumberToObject(root, "id", (double)id) ||
-        !cJSON_AddBoolToObject(root, "ok", 0) ||
-        !cJSON_AddStringToObject(root, "error", error)) {
+    if (!cJSON_AddStringToObject(root, "type", "admin_result") || !cJSON_AddNumberToObject(root, "id", (double)id) ||
+        !cJSON_AddBoolToObject(root, "ok", 0) || !cJSON_AddStringToObject(root, "error", error)) {
         cJSON_Delete(root);
         return false;
     }

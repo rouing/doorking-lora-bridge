@@ -9,7 +9,8 @@ static bool json_has_feature(const cJSON *features, const char *name)
         return false;
     }
     const cJSON *item = NULL;
-    cJSON_ArrayForEach(item, features) {
+    cJSON_ArrayForEach(item, features)
+    {
         if (cJSON_IsString(item) && item->valuestring && strcmp(item->valuestring, name) == 0) {
             return true;
         }
@@ -61,8 +62,7 @@ static void test_proto_u32_session_id_and_written_wrap(void)
     cJSON_free(ack_str);
     TEST_ASSERT_NOT_NULL(ack_parsed);
     uint32_t parsed_id = 0;
-    TEST_ASSERT_TRUE(dks_proto_parse_session_id(
-        cJSON_GetObjectItemCaseSensitive(ack_parsed, "id"), &parsed_id));
+    TEST_ASSERT_TRUE(dks_proto_parse_session_id(cJSON_GetObjectItemCaseSensitive(ack_parsed, "id"), &parsed_id));
     TEST_ASSERT_EQUAL_UINT32(4294967295U, parsed_id);
     cJSON_Delete(ack_parsed);
 
@@ -80,8 +80,7 @@ static void test_proto_u32_session_id_and_written_wrap(void)
     cJSON_free(cred_str);
     TEST_ASSERT_NOT_NULL(cred_parsed);
     uint32_t parsed_written = 0;
-    TEST_ASSERT_TRUE(dks_proto_parse_u32(
-        cJSON_GetObjectItemCaseSensitive(cred_parsed, "written"), &parsed_written));
+    TEST_ASSERT_TRUE(dks_proto_parse_u32(cJSON_GetObjectItemCaseSensitive(cred_parsed, "written"), &parsed_written));
     TEST_ASSERT_EQUAL_UINT32(4U, parsed_written);
     cJSON_Delete(cred_parsed);
 }
@@ -238,8 +237,7 @@ static void test_json_depth_limit(void)
     TEST_ASSERT_FALSE(dks_json_check_depth(d17, 16U));
 
     /* Brackets and escaped quotes inside string literals must not count toward depth */
-    TEST_ASSERT_TRUE(dks_json_check_depth(
-        "{\"op\":\"configure\",\"val\":\"[[[[[[[[[[[[[[[[[[[[\\\"[[[[\"}", 16U));
+    TEST_ASSERT_TRUE(dks_json_check_depth("{\"op\":\"configure\",\"val\":\"[[[[[[[[[[[[[[[[[[[[\\\"[[[[\"}", 16U));
 }
 
 static void test_proto_ota_features_and_messages(void)
@@ -264,7 +262,8 @@ static void test_proto_ota_features_and_messages(void)
     TEST_ASSERT_NOT_NULL(features);
     bool found_ota = false;
     cJSON *el = NULL;
-    cJSON_ArrayForEach(el, features) {
+    cJSON_ArrayForEach(el, features)
+    {
         if (cJSON_IsString(el) && el->valuestring && strcmp(el->valuestring, "ota") == 0) {
             found_ota = true;
         }
@@ -301,7 +300,13 @@ static void test_display_sanitize_strips_control_bytes(void)
 {
     char out[32];
     /* C0 (0x01, \n), DEL (0x7F), 8-bit C1 (0x80, 0x9F) stripped; 0xA0 and 0xC3 0xA9 (UTF-8 e-acute) kept. */
-    const char *in = "A\x01" "B\n" "C\x7F" "D\x80" "E\x9F" "F\xA0" "\xC3\xA9";
+    const char *in = "A\x01"
+                     "B\n"
+                     "C\x7F"
+                     "D\x80"
+                     "E\x9F"
+                     "F\xA0"
+                     "\xC3\xA9";
     size_t n = dks_display_sanitize(in, out, sizeof(out));
     TEST_ASSERT_EQUAL_STRING("ABCDEF\xA0\xC3\xA9", out);
     TEST_ASSERT_EQUAL_UINT32(strlen(out), (uint32_t)n);
