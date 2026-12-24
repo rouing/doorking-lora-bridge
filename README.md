@@ -379,6 +379,49 @@ Pure-C protocol, URL, IPv4, backoff, and NVS-policy modules live in `components/
 ./tools/test-host.sh --selftest
 ```
 
+### Formatting & Static Analysis (`static-analysis.yml`)
+
+`.github/workflows/static-analysis.yml` runs formatting, static analysis, and rule checks on CI:
+
+```bash
+# Check C formatting (pinned LLVM 21)
+git ls-files -z 'main/*.[ch]' 'components/dks_core/*.[ch]' 'test/*/*.[ch]' \
+  | xargs -0 clang-format-21 --dry-run --Werror
+
+# Run cppcheck across firmware and host tests
+cppcheck --inline-suppr \
+  --enable=warning,performance,portability \
+  --error-exitcode=1 \
+  --suppress=missingIncludeSystem \
+  -I components/dks_core/include \
+  -I main \
+  -i test/host/selftest_asan.c \
+  -i test/host/selftest_ubsan.c \
+  main components/dks_core test/host
+
+# Host clang-tidy (dks_core + test/host)
+CC=clang-21 cmake -S test/host -B build-host-clang -G Ninja \
+  -DUNITY_DIR=/tmp/deps/unity/src \
+  -DCJSON_DIR=/tmp/deps/cjson
+git ls-files 'components/dks_core/src/*.c' 'test/host/*.c' \
+  | grep -Ev '^test/host/selftest_(asan|ubsan)\.c$' \
+  | xargs clang-tidy-21 -p build-host-clang
+
+# Generate clang-friendly compile_commands.json for firmware main/ (after tools/build.sh)
+./tools/compdb.sh p4-eth   # or p4-wifi6 or p4-nano (override resource dir via CLANG_RESOURCE_DIR)
+
+# Check simulator formatting with Prettier
+npx --yes prettier@3.10.3 --check tools/sim
+
+# Run ast-grep rule tests and scan
+npx --yes --package=@ast-grep/cli@0.51.3 -- ast-grep test --skip-snapshot-tests
+npx --yes --package=@ast-grep/cli@0.51.3 -- ast-grep scan
+```
+
+- **Firmware `clang-tidy`:** CI runs `clang-tidy` on `main/` inside the pinned ESP-IDF container using `esp-clang` (`esp-21.1.3_20260408`) and `tools/firmware-compdb.py`.
+- **`main/setup_page.html` formatting exemption:** `main/setup_page.html` is excluded from Prettier (`.prettierignore`) and documented in `.editorconfig` because `tools/gen_setup_csp.py` hashes its exact `<script>` and `<style>` bytes into `setup_page_csp.h` at build time. Never auto-format it.
+- **Ignore formatting commits in `git blame`:** Run `git config blame.ignoreRevsFile .git-blame-ignore-revs`.
+
 ### Build & Sign Release Artifacts
 
 ```bash
