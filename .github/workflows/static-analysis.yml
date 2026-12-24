@@ -97,6 +97,9 @@ jobs:
               -w /project \
               "$IMAGE" \
               bash -euo pipefail -c '
+                if [ "$DKS_VARIANT" = "p4-nano" ] && [ ! -f build/c6-cp/c6_cp_fw.bin ]; then
+                  mkdir -p build/c6-cp && : > build/c6-cp/c6_cp_fw.bin
+                fi
                 idf.py -B "build/$DKS_VARIANT" reconfigure
                 mkdir -p "build/$DKS_VARIANT/esp-idf/main"
                 python3 tools/gen_setup_csp.py \
