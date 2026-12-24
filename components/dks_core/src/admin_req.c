@@ -976,7 +976,7 @@ bool dks_admin_serialize_trimmed(cJSON *root, char *out, size_t out_cap)
         char **origs = (char **)calloc((size_t)n, sizeof(char *));
         size_t *orig_lens = (size_t *)calloc((size_t)n, sizeof(size_t));
         if (!origs || !orig_lens) {
-            free(origs);
+            free((void *)origs);
             free(orig_lens);
             return false;
         }
@@ -992,7 +992,7 @@ bool dks_admin_serialize_trimmed(cJSON *root, char *out, size_t out_cap)
                     for (int j = 0; j < i; j++) {
                         free(origs[j]);
                     }
-                    free(origs);
+                    free((void *)origs);
                     free(orig_lens);
                     return false;
                 }
@@ -1054,7 +1054,7 @@ bool dks_admin_serialize_trimmed(cJSON *root, char *out, size_t out_cap)
         for (int i = 0; i < n; i++) {
             free(origs[i]);
         }
-        free(origs);
+        free((void *)origs);
         free(orig_lens);
         return ok;
     }

@@ -11,6 +11,7 @@
 #include "dks_url_host.h"
 #include "esp_log.h"
 #include "esp_mac.h"
+#include "wdt_mutex.h"
 #include "esp_timer.h"
 #include "nvs.h"
 #include "ws_bridge.h"
@@ -81,7 +82,7 @@ void config_store_defaults(bridge_config_t *cfg)
     cfg->mdns_enabled = true;
     cfg->eth_use_static = false;
     cfg->eth_ip[0] = '\0';
-    strncpy(cfg->eth_netmask, CONFIG_DEFAULT_ETH_NETMASK, sizeof(cfg->eth_netmask) - 1);
+    strlcpy(cfg->eth_netmask, CONFIG_DEFAULT_ETH_NETMASK, sizeof(cfg->eth_netmask));
     cfg->eth_gateway[0] = '\0';
     cfg->eth_dns[0] = '\0';
     cfg->dns_primary[0] = '\0';
@@ -228,14 +229,14 @@ esp_err_t config_store_load(void)
     esp_err_t err = nvs_open(CONFIG_NVS_NAMESPACE, NVS_READONLY, &h);
     if (err == ESP_ERR_NVS_NOT_FOUND) {
         ESP_LOGI(TAG, "No saved config in NVS; using defaults");
-        xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
+        wdt_mutex_take(s_cfg_mutex, "s_cfg_mutex");
         s_cfg = loaded;
         xSemaphoreGive(s_cfg_mutex);
         return ESP_OK;
     }
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "nvs_open failed: %s", esp_err_to_name(err));
-        xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
+        wdt_mutex_take(s_cfg_mutex, "s_cfg_mutex");
         s_cfg = loaded;
         xSemaphoreGive(s_cfg_mutex);
         return err;
@@ -371,7 +372,7 @@ esp_err_t config_store_load(void)
         config_store_defaults(&loaded);
     }
 
-    xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
+    wdt_mutex_take(s_cfg_mutex, "s_cfg_mutex");
     s_cfg = loaded;
     s_lu_valid = lu_valid;
     if (lu_valid) {
@@ -407,39 +408,72 @@ esp_err_t config_store_load(void)
     return ESP_OK;
 }
 
+static void nvs_put_str(nvs_handle_t h, const char *key, const char *val, esp_err_t *err)
+{
+    if (*err == ESP_OK) {
+        *err = nvs_set_str(h, key, val);
+    }
+}
+
+static void nvs_put_u8(nvs_handle_t h, const char *key, uint8_t val, esp_err_t *err)
+{
+    if (*err == ESP_OK) {
+        *err = nvs_set_u8(h, key, val);
+    }
+}
+
+static void nvs_put_u16(nvs_handle_t h, const char *key, uint16_t val, esp_err_t *err)
+{
+    if (*err == ESP_OK) {
+        *err = nvs_set_u16(h, key, val);
+    }
+}
+
+static void nvs_put_u32(nvs_handle_t h, const char *key, uint32_t val, esp_err_t *err)
+{
+    if (*err == ESP_OK) {
+        *err = nvs_set_u32(h, key, val);
+    }
+}
+
+static void nvs_put_blob(nvs_handle_t h, const char *key, const void *val, size_t len, esp_err_t *err)
+{
+    if (*err == ESP_OK) {
+        *err = nvs_set_blob(h, key, val, len);
+    }
+}
+
 static esp_err_t write_cfg_keys(nvs_handle_t h, const bridge_config_t *cfg)
 {
-    esp_err_t err;
-    if ((err = nvs_set_str(h, "wifi_ssid", cfg->wifi_ssid)) != ESP_OK ||
-        (err = nvs_set_str(h, "wifi_pass", cfg->wifi_pass)) != ESP_OK ||
-        (err = nvs_set_str(h, "hostname", cfg->hostname)) != ESP_OK ||
-        (err = nvs_set_str(h, "mdns_host", cfg->mdns_hostname)) != ESP_OK ||
-        (err = nvs_set_u8(h, "mdns_en", cfg->mdns_enabled ? 1 : 0)) != ESP_OK ||
-        (err = nvs_set_u8(h, "eth_static", cfg->eth_use_static ? 1 : 0)) != ESP_OK ||
-        (err = nvs_set_str(h, "eth_ip", cfg->eth_ip)) != ESP_OK ||
-        (err = nvs_set_str(h, "eth_mask", cfg->eth_netmask)) != ESP_OK ||
-        (err = nvs_set_str(h, "eth_gw", cfg->eth_gateway)) != ESP_OK ||
-        (err = nvs_set_str(h, "eth_dns", cfg->eth_dns)) != ESP_OK ||
-        (err = nvs_set_str(h, "dns1", cfg->dns_primary)) != ESP_OK ||
-        (err = nvs_set_str(h, "dns2", cfg->dns_backup)) != ESP_OK ||
-        (err = nvs_set_u8(h, "eth_phy", cfg->eth_phy_mode)) != ESP_OK ||
-        (err = nvs_set_u8(h, "sys_en", cfg->syslog_enabled ? 1 : 0)) != ESP_OK ||
-        (err = nvs_set_str(h, "sys_host", cfg->syslog_host)) != ESP_OK ||
-        (err = nvs_set_u16(h, "sys_port", cfg->syslog_port)) != ESP_OK ||
-        (err = nvs_set_u8(h, "nwdt_en", cfg->net_wdt_enabled ? 1 : 0)) != ESP_OK ||
-        (err = nvs_set_u32(h, "nwdt_s", cfg->net_wdt_timeout_s)) != ESP_OK ||
-        (err = nvs_set_str(h, "server_host", cfg->server_host)) != ESP_OK ||
-        (err = nvs_set_str(h, "ntp_srv", cfg->ntp_server)) != ESP_OK ||
-        (err = nvs_set_u8(h, "ntp_en", cfg->ntp_enabled ? 1 : 0)) != ESP_OK ||
-        (err = nvs_set_str(h, "tz", cfg->timezone)) != ESP_OK ||
-        (err = nvs_set_u8(h, "data_bits", cfg->data_bits)) != ESP_OK ||
-        (err = nvs_set_u8(h, "parity", cfg->parity)) != ESP_OK ||
-        (err = nvs_set_u8(h, "stop_bits", cfg->stop_bits)) != ESP_OK ||
-        (err = nvs_set_u8(h, "configured", cfg->configured ? 1 : 0)) != ESP_OK ||
-        (err = nvs_set_u8(h, "linked", cfg->linked ? 1 : 0)) != ESP_OK) {
-        return err;
-    }
-    return ESP_OK;
+    esp_err_t err = ESP_OK;
+    nvs_put_str(h, "wifi_ssid", cfg->wifi_ssid, &err);
+    nvs_put_str(h, "wifi_pass", cfg->wifi_pass, &err);
+    nvs_put_str(h, "hostname", cfg->hostname, &err);
+    nvs_put_str(h, "mdns_host", cfg->mdns_hostname, &err);
+    nvs_put_u8(h, "mdns_en", cfg->mdns_enabled ? 1 : 0, &err);
+    nvs_put_u8(h, "eth_static", cfg->eth_use_static ? 1 : 0, &err);
+    nvs_put_str(h, "eth_ip", cfg->eth_ip, &err);
+    nvs_put_str(h, "eth_mask", cfg->eth_netmask, &err);
+    nvs_put_str(h, "eth_gw", cfg->eth_gateway, &err);
+    nvs_put_str(h, "eth_dns", cfg->eth_dns, &err);
+    nvs_put_str(h, "dns1", cfg->dns_primary, &err);
+    nvs_put_str(h, "dns2", cfg->dns_backup, &err);
+    nvs_put_u8(h, "eth_phy", cfg->eth_phy_mode, &err);
+    nvs_put_u8(h, "sys_en", cfg->syslog_enabled ? 1 : 0, &err);
+    nvs_put_str(h, "sys_host", cfg->syslog_host, &err);
+    nvs_put_u16(h, "sys_port", cfg->syslog_port, &err);
+    nvs_put_u8(h, "nwdt_en", cfg->net_wdt_enabled ? 1 : 0, &err);
+    nvs_put_u32(h, "nwdt_s", cfg->net_wdt_timeout_s, &err);
+    nvs_put_str(h, "server_host", cfg->server_host, &err);
+    nvs_put_str(h, "ntp_srv", cfg->ntp_server, &err);
+    nvs_put_u8(h, "ntp_en", cfg->ntp_enabled ? 1 : 0, &err);
+    nvs_put_str(h, "tz", cfg->timezone, &err);
+    nvs_put_u8(h, "data_bits", cfg->data_bits, &err);
+    nvs_put_u8(h, "parity", cfg->parity, &err);
+    nvs_put_u8(h, "stop_bits", cfg->stop_bits, &err);
+    nvs_put_u8(h, "configured", cfg->configured ? 1 : 0, &err);
+    nvs_put_u8(h, "linked", cfg->linked ? 1 : 0, &err);
+    return err;
 }
 
 static esp_err_t clear_trial_keys(nvs_handle_t h)
@@ -499,7 +533,7 @@ esp_err_t config_store_update(config_store_mutator_t fn, void *ctx)
     }
     ensure_mutex();
 
-    xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
+    wdt_mutex_take(s_cfg_mutex, "s_cfg_mutex");
     if (s_trial_state.active) {
         /* C-1: an in-flight trial owns trial/prev_net NVS state; local edits must wait. */
         xSemaphoreGive(s_cfg_mutex);
@@ -541,7 +575,7 @@ esp_err_t config_store_set_local_user(const char *username,
     }
 
     ensure_mutex();
-    xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
+    wdt_mutex_take(s_cfg_mutex, "s_cfg_mutex");
 
     nvs_handle_t h;
     esp_err_t err = nvs_open(CONFIG_NVS_NAMESPACE, NVS_READWRITE, &h);
@@ -550,11 +584,12 @@ esp_err_t config_store_set_local_user(const char *username,
         return err;
     }
 
-    if ((err = nvs_set_str(h, "lu_user", username)) == ESP_OK &&
-        (err = nvs_set_blob(h, "lu_salt", salt, DKS_SEC2_SALT_LEN)) == ESP_OK &&
-        (err = nvs_set_blob(h, "lu_ver", verifier, DKS_SEC2_VERIFIER_LEN)) == ESP_OK &&
-        (err = nvs_set_u32(h, "lu_gen", generation)) == ESP_OK &&
-        (err = nvs_set_u8(h, "linked", 1)) == ESP_OK) {
+    nvs_put_str(h, "lu_user", username, &err);
+    nvs_put_blob(h, "lu_salt", salt, DKS_SEC2_SALT_LEN, &err);
+    nvs_put_blob(h, "lu_ver", verifier, DKS_SEC2_VERIFIER_LEN, &err);
+    nvs_put_u32(h, "lu_gen", generation, &err);
+    nvs_put_u8(h, "linked", 1, &err);
+    if (err == ESP_OK) {
         err = nvs_commit(h);
     }
     nvs_close(h);
@@ -585,7 +620,7 @@ esp_err_t config_store_set_local_user(const char *username,
 bool config_store_is_linked(void)
 {
     ensure_mutex();
-    xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
+    wdt_mutex_take(s_cfg_mutex, "s_cfg_mutex");
     bool linked = s_cfg.linked;
     xSemaphoreGive(s_cfg_mutex);
     return linked;
@@ -598,7 +633,7 @@ bool config_store_get_local_user(char *out_username,
                                  uint32_t *out_generation)
 {
     ensure_mutex();
-    xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
+    wdt_mutex_take(s_cfg_mutex, "s_cfg_mutex");
     bool valid = s_lu_valid;
     if (valid) {
         if (out_username && user_cap > 0U) {
@@ -626,7 +661,7 @@ bool config_store_get_local_user(char *out_username,
 uint32_t config_store_get_local_user_gen(void)
 {
     ensure_mutex();
-    xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
+    wdt_mutex_take(s_cfg_mutex, "s_cfg_mutex");
     uint32_t gen = s_lu_valid ? s_lu_gen : 0U;
     xSemaphoreGive(s_cfg_mutex);
     return gen;
@@ -646,7 +681,7 @@ esp_err_t config_store_reset(void)
         nvs_close(h);
     }
 
-    xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
+    wdt_mutex_take(s_cfg_mutex, "s_cfg_mutex");
     mbedtls_platform_zeroize(&s_cfg, sizeof(s_cfg));
     config_store_defaults(&s_cfg);
     s_lu_valid = false;
@@ -669,7 +704,7 @@ void config_store_get(bridge_config_t *out)
         return;
     }
     ensure_mutex();
-    xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
+    wdt_mutex_take(s_cfg_mutex, "s_cfg_mutex");
     *out = s_cfg;
     xSemaphoreGive(s_cfg_mutex);
 }
@@ -717,7 +752,7 @@ esp_err_t config_store_begin_trial(const bridge_config_t *new_cfg)
         return ESP_ERR_INVALID_ARG;
     }
 
-    xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
+    wdt_mutex_take(s_cfg_mutex, "s_cfg_mutex");
     if (s_trial_state.active) {
         xSemaphoreGive(s_cfg_mutex);
         return ESP_ERR_INVALID_STATE;
@@ -741,9 +776,12 @@ esp_err_t config_store_begin_trial(const bridge_config_t *new_cfg)
         return err;
     }
 
-    if ((err = nvs_set_blob(h, "prev_net", &prev, sizeof(prev))) == ESP_OK &&
-        (err = nvs_set_u8(h, "trial", 1)) == ESP_OK &&
-        (err = write_cfg_keys(h, new_cfg)) == ESP_OK) {
+    nvs_put_blob(h, "prev_net", &prev, sizeof(prev), &err);
+    nvs_put_u8(h, "trial", 1, &err);
+    if (err == ESP_OK) {
+        err = write_cfg_keys(h, new_cfg);
+    }
+    if (err == ESP_OK) {
         err = nvs_commit(h);
     }
     if (err != ESP_OK) {
@@ -769,7 +807,7 @@ esp_err_t config_store_begin_trial(const bridge_config_t *new_cfg)
 esp_err_t config_store_commit_trial(void)
 {
     ensure_mutex();
-    xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
+    wdt_mutex_take(s_cfg_mutex, "s_cfg_mutex");
     if (!s_trial_state.active) {
         s_commit_retry_pending = false;
         xSemaphoreGive(s_cfg_mutex);
@@ -809,7 +847,7 @@ esp_err_t config_store_commit_trial(void)
 void config_store_poll_commit_retry(void)
 {
     ensure_mutex();
-    xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
+    wdt_mutex_take(s_cfg_mutex, "s_cfg_mutex");
     bool retry = s_commit_retry_pending && s_trial_state.active;
     xSemaphoreGive(s_cfg_mutex);
     if (retry) {
@@ -855,9 +893,12 @@ static esp_err_t revert_trial_locked(void)
     memcpy(reverted.server_host, prev.server_host, sizeof(reverted.server_host));
     reverted.server_host[sizeof(reverted.server_host) - 1] = '\0';
 
-    if ((err = write_cfg_keys(h, &reverted)) == ESP_OK &&
-        (err = clear_trial_keys(h)) == ESP_OK &&
-        (err = nvs_set_u8(h, "last_chg", (uint8_t)DKS_TRIAL_CHG_REVERTED)) == ESP_OK) {
+    err = write_cfg_keys(h, &reverted);
+    if (err == ESP_OK) {
+        err = clear_trial_keys(h);
+    }
+    nvs_put_u8(h, "last_chg", (uint8_t)DKS_TRIAL_CHG_REVERTED, &err);
+    if (err == ESP_OK) {
         err = nvs_commit(h);
     }
     nvs_close(h);
@@ -881,7 +922,7 @@ esp_err_t config_store_revert_trial_if_due(int64_t uptime_s, bool *out_reverted)
         *out_reverted = false;
     }
     ensure_mutex();
-    xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
+    wdt_mutex_take(s_cfg_mutex, "s_cfg_mutex");
     if (!dks_trial_should_revert(&s_trial_state, uptime_s)) {
         xSemaphoreGive(s_cfg_mutex);
         return ESP_OK;
@@ -897,7 +938,7 @@ esp_err_t config_store_revert_trial_if_due(int64_t uptime_s, bool *out_reverted)
 const char *config_store_get_last_change_str(void)
 {
     ensure_mutex();
-    xSemaphoreTake(s_cfg_mutex, portMAX_DELAY);
+    wdt_mutex_take(s_cfg_mutex, "s_cfg_mutex");
     dks_trial_last_change_t chg = s_trial_state.last_change;
     xSemaphoreGive(s_cfg_mutex);
     return dks_trial_last_change_str(chg);

@@ -1,0 +1,12 @@
+id: c-dks-core-no-esp-idf
+language: c
+severity: error
+message: Portable ISO C11 components/dks_core/ must not include ESP-IDF, FreeRTOS, driver, lwIP, or NVS headers.
+note: Keep platform-specific includes in main/ and pass plain C structs or callbacks into dks_core.
+files:
+  - "components/dks_core/**"
+rule:
+  kind: preproc_include
+  has:
+    field: path
+    regex: '^[<"](freertos/|esp_|driver/|lwip/|nvs)'

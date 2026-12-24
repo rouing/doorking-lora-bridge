@@ -211,3 +211,9 @@ jobs:
             build-fuzz/cjson.o \
             -o build-fuzz/fuzz_parsers
           ./build-fuzz/fuzz_parsers -max_total_time=15 -rss_limit_mb=512
+
+  static-analysis:
+    name: static analysis
+    needs: check
+    if: needs.check.outputs.skip != 'true'
+    uses: ./.github/workflows/static-analysis.yml

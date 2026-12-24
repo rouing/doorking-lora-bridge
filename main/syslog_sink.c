@@ -112,7 +112,7 @@ static void syslog_sender_task(void *arg)
     char pkt[DKS_SYSLOG_MAX_LINE];
 
     for (;;) {
-        if (xQueueReceive(s_queue, &item, portMAX_DELAY) != pdTRUE) {
+        if (xQueueReceive(s_queue, &item, pdMS_TO_TICKS(5000)) != pdTRUE) {
             continue;
         }
 

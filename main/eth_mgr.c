@@ -182,10 +182,10 @@ static void ip_event_handler(void *arg, esp_event_base_t event_base, int32_t eve
         esp_ip4addr_ntoa(&event->ip_info.netmask, mask_buf, sizeof(mask_buf));
         esp_ip4addr_ntoa(&event->ip_info.gw, gw_buf, sizeof(gw_buf));
 
+        /* leaf mutex: no blocking I/O held */
         xSemaphoreTake(s_status_mutex, portMAX_DELAY);
         s_status.has_ip = true;
-        strncpy(s_status.ip_str, ip_buf, sizeof(s_status.ip_str) - 1);
-        s_status.ip_str[sizeof(s_status.ip_str) - 1] = '\0';
+        strlcpy(s_status.ip_str, ip_buf, sizeof(s_status.ip_str));
         xSemaphoreGive(s_status_mutex);
 
         bridge_config_t cfg;

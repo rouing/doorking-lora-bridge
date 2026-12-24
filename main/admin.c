@@ -40,6 +40,7 @@
 #include "sec2_mgr.h"
 #include "syslog_sink.h"
 #include "usb_serial_host.h"
+#include "wdt_mutex.h"
 #include "wifi_mgr.h"
 #include "ws_bridge.h"
 #include "ws_internal.h"
@@ -52,13 +53,6 @@ static const char *TAG = "admin";
 static SemaphoreHandle_t s_admin_mutex = NULL;
 static TaskHandle_t s_admin_task = NULL;
 
-/* Bounded take loop: keeps the TWDT fed even under heavy contention. */
-static inline void admin_mutex_take(SemaphoreHandle_t m)
-{
-    while (xSemaphoreTake(m, pdMS_TO_TICKS(5000)) != pdTRUE) {
-        (void)esp_task_wdt_reset();
-    }
-}
 static bool s_in_flight = false;
 static bool s_req_registered = false;
 static char s_req_buf[DKS_ADMIN_MAX_BYTES + 1U];
@@ -171,7 +165,8 @@ static bool handle_status_get(int32_t id)
     cJSON_AddBoolToObject(root, "bleActive", prov_mgr_is_ble_active() ? 1 : 0);
     cJSON_AddBoolToObject(root, "flashEncryptionEnabled", sec.flash_encryption_enabled ? 1 : 0);
     cJSON_AddBoolToObject(root, "nvsEncrypted", sec.nvs_encrypted ? 1 : 0);
-    cJSON_AddNumberToObject(root, "uptimeS", (double)(esp_timer_get_time() / 1000000ULL));
+    uint64_t uptime_s = (uint64_t)esp_timer_get_time() / 1000000ULL;
+    cJSON_AddNumberToObject(root, "uptimeS", (double)uptime_s);
     cJSON_AddStringToObject(root, "resetReason", diag_reset_reason());
 
     if (has_crash) {
@@ -1244,7 +1239,7 @@ static void admin_task(void *arg)
         }
 
         /* AD-28: clear s_in_flight ONLY AFTER admin_result has been handed to the sender */
-        admin_mutex_take(s_admin_mutex);
+        wdt_mutex_take(s_admin_mutex, "s_admin_mutex");
         s_in_flight = false;
         xSemaphoreGive(s_admin_mutex);
 
@@ -1291,7 +1286,7 @@ bool admin_submit(const char *json, size_t len, bool is_registered)
         return false;
     }
 
-    admin_mutex_take(s_admin_mutex);
+    wdt_mutex_take(s_admin_mutex, "s_admin_mutex");
     if (s_in_flight) {
         xSemaphoreGive(s_admin_mutex);
         send_fast_error(extract_id_best_effort(json, len), "busy");

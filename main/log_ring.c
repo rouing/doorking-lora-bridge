@@ -203,7 +203,16 @@ void log_ring_write_console(const char *str)
         return;
     }
     size_t len = strlen(str);
-    bool locked = (s_out_mutex != NULL && xSemaphoreTake(s_out_mutex, portMAX_DELAY) == pdTRUE);
+    bool locked = false;
+    if (s_out_mutex != NULL) {
+        if (xSemaphoreTake(s_out_mutex, pdMS_TO_TICKS(500)) != pdTRUE) {
+            portENTER_CRITICAL(&s_drop_lock);
+            s_dropped_lines++;
+            portEXIT_CRITICAL(&s_drop_lock);
+            return;
+        }
+        locked = true;
+    }
     if (uart_is_driver_installed(UART_NUM_0)) {
         (void)uart_write_bytes(UART_NUM_0, str, len);
     } else {

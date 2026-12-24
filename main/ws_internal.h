@@ -11,10 +11,10 @@
 #include "dks_text_pacer.h"
 #include "esp_websocket_client.h"
 #include "freertos/FreeRTOS.h"
-#include "esp_task_wdt.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "ws_bridge.h"
+#include "wdt_mutex.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -57,14 +57,6 @@ extern TaskHandle_t s_text_tx_task;     /* ws_text_tx: ulTaskNotifyTake wake (te
 extern TaskHandle_t s_supervisor_task;  /* ws_supervisor: bit-mask notifications below */
 #define WS_NOTIFY_BIT_CONN_DONE (1u << 0)
 #define WS_NOTIFY_BIT_KICK      (1u << 1)
-
-/* Bounded take loop: keeps the TWDT fed even under heavy mutex contention. */
-static inline void ws_mutex_take(SemaphoreHandle_t m)
-{
-    while (xSemaphoreTake(m, pdMS_TO_TICKS(5000)) != pdTRUE) {
-        (void)esp_task_wdt_reset();
-    }
-}
 
 /* Shared connection / session / metrics state (protected by s_state_mutex) */
 extern bool s_connected;

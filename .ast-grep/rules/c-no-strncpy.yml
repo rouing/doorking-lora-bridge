@@ -1,0 +1,14 @@
+id: c-no-strncpy
+language: c
+severity: error
+message: Avoid strncpy(); it can leave destination buffers unterminated and unnecessarily zero-pads.
+note: Use strlcpy() in ESP-IDF firmware (main/) or bounded strlen() + memcpy() in portable ISO C11 (components/dks_core/, test/).
+files:
+  - "main/**/*.c"
+  - "components/dks_core/**/*.c"
+  - "test/**/*.c"
+rule:
+  kind: call_expression
+  has:
+    field: function
+    regex: "^strncpy$"

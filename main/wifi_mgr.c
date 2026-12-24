@@ -230,7 +230,7 @@ esp_err_t wifi_mgr_init(const bridge_config_t *cfg)
         sta_cfg.sta.pmf_cfg.capable = true;
         sta_cfg.sta.pmf_cfg.required = false;
         sta_cfg.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
-        strncpy(s_status.sta_ssid, cfg->wifi_ssid, sizeof(s_status.sta_ssid) - 1);
+        (void)strlcpy(s_status.sta_ssid, cfg->wifi_ssid, sizeof(s_status.sta_ssid));
     }
 
     if (atomic_load_explicit(&s_has_sta_creds, memory_order_acquire)) {
@@ -424,8 +424,7 @@ static void restore_prev_sta(const wifi_config_t *prev_cfg,
     s_status.connected = false;
     s_status.ip_str[0] = '\0';
     s_status.rssi = 0;
-    strncpy(s_status.sta_ssid, prev_ssid ? prev_ssid : "", sizeof(s_status.sta_ssid) - 1);
-    s_status.sta_ssid[sizeof(s_status.sta_ssid) - 1] = '\0';
+    (void)strlcpy(s_status.sta_ssid, prev_ssid ? prev_ssid : "", sizeof(s_status.sta_ssid));
     xSemaphoreGive(s_status_mutex);
     if (prev_has_creds) {
         (void)wifi_connect_sta();
@@ -460,8 +459,7 @@ void wifi_mgr_restore_from_config(const bridge_config_t *cfg)
     s_status.ip_str[0] = '\0';
     s_status.rssi = 0;
     if (has_creds) {
-        strncpy(s_status.sta_ssid, cfg->wifi_ssid, sizeof(s_status.sta_ssid) - 1);
-        s_status.sta_ssid[sizeof(s_status.sta_ssid) - 1] = '\0';
+        (void)strlcpy(s_status.sta_ssid, cfg->wifi_ssid, sizeof(s_status.sta_ssid));
     } else {
         s_status.sta_ssid[0] = '\0';
     }
@@ -551,8 +549,9 @@ static esp_err_t try_join_impl(const char *ssid, const char *pass, uint32_t time
     s_status.mode = WIFI_MGR_MODE_STA;
     s_status.connected = false;
     s_status.ip_str[0] = '\0';
-    strncpy(s_status.sta_ssid, ssid, sizeof(s_status.sta_ssid) - 1);
-    s_status.sta_ssid[sizeof(s_status.sta_ssid) - 1] = '\0';
+    if (strlcpy(s_status.sta_ssid, ssid, sizeof(s_status.sta_ssid)) >= sizeof(s_status.sta_ssid)) {
+        ESP_LOGW(TAG, "STA SSID truncated");
+    }
     s_last_disc_reason = 0;
     xSemaphoreGive(s_status_mutex);
 

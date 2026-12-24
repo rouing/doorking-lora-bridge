@@ -145,6 +145,7 @@ static void test_menu_nav_and_render(void)
     /* Bounded scroll window over 25 gates */
     dks_menu_gate_t many[25];
     for (size_t i = 0U; i < 25U; i++) {
+        /* cppcheck-suppress legacyUninitvar -- many[i].name is only an snprintf destination and sizeof operand */
         snprintf(many[i].name, sizeof(many[i].name), "Gate %zu", i + 1U);
         snprintf(many[i].phone, sizeof(many[i].phone), "55500%02zu", i + 1U);
         many[i].is_current = (i == 12U);

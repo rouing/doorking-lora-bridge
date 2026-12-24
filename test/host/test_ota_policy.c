@@ -14,7 +14,12 @@ static void build_test_image(uint8_t *buf, size_t len, uint32_t magic, const cha
     buf[DKS_OTA_APP_DESC_OFFSET + 3U] = (uint8_t)((magic >> 24U) & 0xFFU);
     if (project_name) {
         if (nul_term) {
-            strncpy((char *)(buf + DKS_OTA_PROJECT_NAME_OFFSET), project_name, DKS_OTA_PROJECT_NAME_LEN - 1U);
+            size_t n = strlen(project_name);
+            if (n >= DKS_OTA_PROJECT_NAME_LEN) {
+                n = DKS_OTA_PROJECT_NAME_LEN - 1U;
+            }
+            memcpy(buf + DKS_OTA_PROJECT_NAME_OFFSET, project_name, n);
+            buf[DKS_OTA_PROJECT_NAME_OFFSET + n] = '\0';
         } else {
             memset(buf + DKS_OTA_PROJECT_NAME_OFFSET, 'A', DKS_OTA_PROJECT_NAME_LEN);
         }
@@ -252,7 +257,7 @@ static void test_ota_local_transport_and_ble_auth(void)
 
 static void test_ota_local_begin_guards(void)
 {
-    const size_t part = DKS_OTA_MAX_PARTITION_SIZE;
+    const size_t part = (size_t)DKS_OTA_MAX_PARTITION_SIZE;
 
     /* Valid begin */
     TEST_ASSERT_EQUAL(DKS_OTA_OK, dks_ota_can_start_local(false, false, false, DKS_OTA_APP_DESC_MIN_LEN, part));

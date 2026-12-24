@@ -246,7 +246,10 @@ void device_identity_note_nvs_erased(void)
 esp_err_t device_identity_init(void)
 {
     ensure_mutex();
-    xSemaphoreTake(s_id_mutex, portMAX_DELAY);
+    if (xSemaphoreTake(s_id_mutex, pdMS_TO_TICKS(5000)) != pdTRUE) {
+        ESP_LOGE(TAG, "Timed out acquiring device identity mutex");
+        return ESP_ERR_TIMEOUT;
+    }
 
     if (s_initialized) {
         xSemaphoreGive(s_id_mutex);
@@ -351,7 +354,10 @@ esp_err_t device_identity_sign_ecdsa_der(const uint8_t *msg, size_t msg_len,
     *der_len_out = 0;
 
     ensure_mutex();
-    xSemaphoreTake(s_id_mutex, portMAX_DELAY);
+    if (xSemaphoreTake(s_id_mutex, pdMS_TO_TICKS(5000)) != pdTRUE) {
+        ESP_LOGE(TAG, "Timed out acquiring device identity mutex");
+        return ESP_ERR_TIMEOUT;
+    }
     if (!s_initialized || s_key_id == 0) {
         xSemaphoreGive(s_id_mutex);
         return ESP_ERR_INVALID_STATE;
@@ -398,7 +404,10 @@ cleanup:
 esp_err_t device_identity_wipe_for_factory_key_reset(void)
 {
     ensure_mutex();
-    xSemaphoreTake(s_id_mutex, portMAX_DELAY);
+    if (xSemaphoreTake(s_id_mutex, pdMS_TO_TICKS(5000)) != pdTRUE) {
+        ESP_LOGE(TAG, "Timed out acquiring device identity mutex");
+        return ESP_ERR_TIMEOUT;
+    }
 
     esp_err_t err = ESP_OK;
     if (!s_hw_ecdsa) {

@@ -1,0 +1,124 @@
+name: Static Analysis
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  static-analysis:
+    name: static analysis
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install pinned LLVM 21 tools and cppcheck
+        run: |
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key \
+            | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
+          echo "deb https://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" \
+            | sudo tee /etc/apt/sources.list.d/llvm-21.list >/dev/null
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-21 clang-format-21 clang-tidy-21 cmake ninja-build cppcheck jq xz-utils
+
+      - name: Check C formatting (clang-format)
+        run: |
+          git ls-files -z 'main/*.[ch]' 'components/dks_core/*.[ch]' 'test/*/*.[ch]' \
+            | xargs -0 clang-format-21 --dry-run --Werror
+
+      - name: Run cppcheck
+        run: |
+          cppcheck --inline-suppr \
+            --enable=warning,performance,portability \
+            --error-exitcode=1 \
+            --suppress=missingIncludeSystem \
+            -I components/dks_core/include \
+            -I main \
+            -i test/host/selftest_asan.c \
+            -i test/host/selftest_ubsan.c \
+            main components/dks_core test/host
+
+      - name: Fetch Unity and cJSON for host clang-tidy
+        run: |
+          mkdir -p /tmp/deps
+          git clone --depth 1 --branch v2.6.0 https://github.com/ThrowTheSwitch/Unity.git /tmp/deps/unity
+          git clone --depth 1 --branch v1.7.19 https://github.com/DaveGamble/cJSON.git /tmp/deps/cjson
+
+      - name: Run host clang-tidy (dks_core + test/host)
+        env:
+          CC: clang-21
+        run: |
+          cmake -S test/host -B build-host-clang -G Ninja \
+            -DUNITY_DIR=/tmp/deps/unity/src \
+            -DCJSON_DIR=/tmp/deps/cjson
+          git ls-files 'components/dks_core/src/*.c' 'test/host/*.c' \
+            | grep -Ev '^test/host/selftest_(asan|ubsan)\.c$' \
+            | xargs clang-tidy-21 -p build-host-clang
+
+      - name: Cache pinned esp-clang (esp-21.1.3_20260408)
+        id: esp-clang-cache
+        uses: actions/cache@v4
+        with:
+          path: /tmp/esp-clang
+          key: esp-clang-esp-21.1.3_20260408-x86_64-linux-gnu
+
+      - name: Install pinned esp-clang
+        if: steps.esp-clang-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p /tmp/esp-clang
+          curl -fsSL \
+            https://github.com/espressif/llvm-project/releases/download/esp-21.1.3_20260408/clang-esp-21.1.3_20260408-x86_64-linux-gnu.tar.xz \
+            -o /tmp/esp-clang.tar.xz
+          echo "6e62bf1973b57b5388aad281ce1463e953e70b3d8df74ef4668c70f31fbeda63  /tmp/esp-clang.tar.xz" | sha256sum -c -
+          tar -xJf /tmp/esp-clang.tar.xz -C /tmp/esp-clang --strip-components=1
+          rm -f /tmp/esp-clang.tar.xz
+
+      - name: Run esp-clang clang-tidy (main/)
+        run: |
+          IMAGE="$(tr -d '[:space:]' < tools/idf-image.txt)"
+          for variant in p4-eth p4-nano; do
+            echo "::group::esp-clang clang-tidy ($variant)"
+            mkdir -p "build/$variant"
+            docker run --rm \
+              -u "$(id -u):$(id -g)" \
+              --tmpfs /opt/esp/root_managed_components:rw,mode=1777 \
+              -e HOME=/tmp \
+              -e DKS_VARIANT="$variant" \
+              -v "$PWD:/project" \
+              -v /tmp/esp-clang:/opt/esp-clang:ro \
+              -w /project \
+              "$IMAGE" \
+              bash -euo pipefail -c '
+                idf.py -B "build/$DKS_VARIANT" reconfigure
+                mkdir -p "build/$DKS_VARIANT/esp-idf/main"
+                python3 tools/gen_setup_csp.py \
+                  --input main/setup_page.html \
+                  --output "build/$DKS_VARIANT/esp-idf/main/setup_page_csp.h"
+                res_dir="$(echo /opt/esp-clang/lib/clang/*)"
+                python3 tools/firmware-compdb.py "build/$DKS_VARIANT" /project \
+                  --out "/project/build/$DKS_VARIANT/compile_commands.clang.json" \
+                  --resource-dir "$res_dir"
+                rm -rf /tmp/compdb-main
+                mkdir -p /tmp/compdb-main
+                cp "/project/build/$DKS_VARIANT/compile_commands.clang.json" /tmp/compdb-main/compile_commands.json
+                python3 -c "import json; print(\"\n\".join(e[\"file\"] for e in json.load(open(\"/tmp/compdb-main/compile_commands.json\")) if \"/main/\" in e[\"file\"]))" \
+                  | xargs -r /opt/esp-clang/bin/clang-tidy -p /tmp/compdb-main
+              '
+            echo "::endgroup::"
+          done
+
+      - name: Check simulator formatting (Prettier)
+        run: npx --yes prettier@3.10.3 --check tools/sim
+
+      - name: Run ast-grep tests and scan
+        run: |
+          npx --yes --package=@ast-grep/cli@0.51.3 -- ast-grep test --skip-snapshot-tests
+          npx --yes --package=@ast-grep/cli@0.51.3 -- ast-grep scan

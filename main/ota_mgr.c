@@ -25,6 +25,7 @@
 #include "sdkconfig.h"
 #include "usb_serial_host.h"
 #include "ws_bridge.h"
+#include "wdt_mutex.h"
 
 static const char *TAG = "ota_mgr";
 
@@ -139,7 +140,7 @@ static bool is_abort_requested(void)
 {
     bool aborted = false;
     if (s_ota_mutex) {
-        xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+        wdt_mutex_take(s_ota_mutex, "s_ota_mutex");
         aborted = s_abort_requested;
         xSemaphoreGive(s_ota_mutex);
     }
@@ -187,7 +188,7 @@ static void update_progress_state(
 {
     uint8_t pct = dks_ota_calc_percent(bytes_written, total_bytes);
     if (s_ota_mutex) {
-        xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+        wdt_mutex_take(s_ota_mutex, "s_ota_mutex");
         s_bytes_written = bytes_written;
         s_percent = pct;
         xSemaphoreGive(s_ota_mutex);
@@ -202,7 +203,7 @@ static void update_progress_state(
 static void set_ota_state_str(const char *state)
 {
     if (s_ota_mutex) {
-        xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+        wdt_mutex_take(s_ota_mutex, "s_ota_mutex");
         snprintf(s_state, sizeof(s_state), "%s", state);
         xSemaphoreGive(s_ota_mutex);
     }
@@ -228,7 +229,7 @@ static void ota_task(void *arg)
     char expected_sha256[DKS_OTA_SHA256_HEX_LEN + 1U];
     uint32_t expected_size = 0U;
 
-    xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+    wdt_mutex_take(s_ota_mutex, "s_ota_mutex");
     snprintf(release_id, sizeof(release_id), "%s", s_release_id);
     snprintf(expected_sha256, sizeof(expected_sha256), "%s", s_expected_sha256);
     expected_size = s_expected_size;
@@ -477,7 +478,7 @@ cleanup:
 
     (void)ws_bridge_send_ota_result(release_id, ota_ok, err_str, restarting);
 
-    xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+    wdt_mutex_take(s_ota_mutex, "s_ota_mutex");
     s_active = false;
     s_abort_requested = false;
     snprintf(s_state, sizeof(s_state), "%s", (ota_ok && restarting) ? "rebooting" : "idle");
@@ -530,7 +531,7 @@ bool ota_mgr_is_active(void)
     if (!s_ota_mutex) {
         return false;
     }
-    xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+    wdt_mutex_take(s_ota_mutex, "s_ota_mutex");
     bool active = s_active || s_local.active;
     xSemaphoreGive(s_ota_mutex);
     return active;
@@ -601,7 +602,7 @@ esp_err_t ota_mgr_local_begin(ota_local_transport_t transport,
         return ESP_ERR_INVALID_ARG;
     }
 
-    xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+    wdt_mutex_take(s_ota_mutex, "s_ota_mutex");
     dks_ota_err_t can_err = dks_ota_can_start_local(
         s_active, s_local.active, ota_mgr_is_pending_verify(), total_size, part ? part->size : 0U);
     if (can_err != DKS_OTA_OK) {
@@ -650,7 +651,7 @@ esp_err_t ota_mgr_local_write(ota_local_transport_t transport,
         local_set_err(err_out, err_cap, "not_active");
         return ESP_ERR_INVALID_STATE;
     }
-    xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+    wdt_mutex_take(s_ota_mutex, "s_ota_mutex");
     if (s_local.active && s_local.transport == transport && expected_offset_out) {
         *expected_offset_out = s_local.written;
     }
@@ -789,7 +790,7 @@ esp_err_t ota_mgr_local_finish(ota_local_transport_t transport, char *err_out, s
         local_set_err(err_out, err_cap, "not_active");
         return ESP_ERR_INVALID_STATE;
     }
-    xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+    wdt_mutex_take(s_ota_mutex, "s_ota_mutex");
     dks_ota_err_t ferr = dks_ota_check_local_finish(
         s_local.active,
         (dks_ota_local_transport_t)s_local.transport,
@@ -864,7 +865,7 @@ void ota_mgr_local_abort(ota_local_transport_t transport)
     if (!s_ota_mutex) {
         return;
     }
-    xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+    wdt_mutex_take(s_ota_mutex, "s_ota_mutex");
     if (s_local.active && s_local.transport == transport) {
         local_teardown_locked("idle");
         ESP_LOGW(TAG, "Local OTA aborted");
@@ -878,7 +879,7 @@ bool ota_mgr_local_verify_token(const char *token)
         return false;
     }
     size_t n = strnlen(token, OTA_MGR_LOCAL_TOKEN_HEX_LEN + 1U);
-    xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+    wdt_mutex_take(s_ota_mutex, "s_ota_mutex");
     bool ok = s_local.active && s_local.transport == OTA_LOCAL_TRANSPORT_LAN &&
               n == OTA_MGR_LOCAL_TOKEN_HEX_LEN;
     if (ok) {
@@ -897,7 +898,7 @@ bool ota_mgr_local_is_active(void)
     if (!s_ota_mutex) {
         return false;
     }
-    xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+    wdt_mutex_take(s_ota_mutex, "s_ota_mutex");
     bool a = s_local.active;
     xSemaphoreGive(s_ota_mutex);
     return a;
@@ -963,7 +964,7 @@ dks_ota_err_t ota_mgr_start(
         return DKS_OTA_ERR_BUSY;
     }
 
-    xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+    wdt_mutex_take(s_ota_mutex, "s_ota_mutex");
     dks_ota_guard_state_t guards = {
         .session_active = ws_bridge_is_session_active(),
         .rct_active = usb_serial_host_txn_active(),
@@ -1005,7 +1006,7 @@ dks_ota_err_t ota_mgr_start(
     xSemaphoreGive(s_ota_mutex);
 
     if (xTaskCreate(ota_task, "dks_ota", OTA_TASK_STACK_BYTES, NULL, OTA_TASK_PRIO, NULL) != pdPASS) {
-        xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+        wdt_mutex_take(s_ota_mutex, "s_ota_mutex");
         s_active = false;
         s_release_id[0] = '\0';
         s_version[0] = '\0';
@@ -1029,7 +1030,7 @@ void ota_mgr_get_status(ota_status_t *out)
         return;
     }
 
-    xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+    wdt_mutex_take(s_ota_mutex, "s_ota_mutex");
     snprintf(out->state, sizeof(out->state), "%s", s_state);
     if (s_release_id[0] != '\0') {
         out->has_release = true;
@@ -1051,7 +1052,7 @@ dks_ota_err_t ota_mgr_abort(const char *release_id)
     if (!s_ota_mutex) {
         return DKS_OTA_ERR_NOT_ACTIVE;
     }
-    xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+    wdt_mutex_take(s_ota_mutex, "s_ota_mutex");
     bool abortable = s_active && (strcmp(s_state, "downloading") == 0);
     dks_ota_err_t err = dks_ota_check_abort(abortable, s_release_id, release_id);
     if (err == DKS_OTA_OK) {
@@ -1066,7 +1067,7 @@ void ota_mgr_cancel_rollback_timer(void)
     if (!s_ota_mutex) {
         return;
     }
-    xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+    wdt_mutex_take(s_ota_mutex, "s_ota_mutex");
     dks_rollback_deadline_on_welcome(&s_rollback_deadline);
     xSemaphoreGive(s_ota_mutex);
 }
@@ -1077,7 +1078,7 @@ void ota_mgr_tick_rollback(void)
         return;
     }
 
-    xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+    wdt_mutex_take(s_ota_mutex, "s_ota_mutex");
     if (s_local.active &&
         (uint64_t)(esp_timer_get_time() - s_local.last_activity_us) > OTA_LOCAL_IDLE_TIMEOUT_US) {
         ESP_LOGW(TAG, "Local OTA idle timeout; aborting");
@@ -1108,7 +1109,7 @@ void ota_mgr_tick_rollback(void)
             if (act == DKS_RESTART_WAIT_RCT) {
                 dks_restart_gate_release();
             }
-            xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+            wdt_mutex_take(s_ota_mutex, "s_ota_mutex");
             s_rollback_triggered = false;
             xSemaphoreGive(s_ota_mutex);
             return;
@@ -1119,7 +1120,7 @@ void ota_mgr_tick_rollback(void)
         esp_err_t err = esp_ota_mark_app_invalid_rollback_and_reboot();
         ESP_LOGE(TAG, "esp_ota_mark_app_invalid_rollback_and_reboot failed: %s", esp_err_to_name(err));
         dks_restart_gate_release();
-        xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+        wdt_mutex_take(s_ota_mutex, "s_ota_mutex");
         s_rollback_triggered = false;
         xSemaphoreGive(s_ota_mutex);
     }

@@ -24,6 +24,7 @@ set(MAIN_SRCS
     "net_diag.c"
     "syslog_sink.c"
     "net_watchdog.c"
+    "wdt_mutex.c"
 )
 
 if(CONFIG_DKS_EXT_LED_GPIO GREATER_EQUAL 0)

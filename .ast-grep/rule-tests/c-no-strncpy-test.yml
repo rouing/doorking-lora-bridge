@@ -1,0 +1,17 @@
+id: c-no-strncpy
+valid:
+  - |
+    void copy_ok(char *dst, const char *src, size_t n) {
+        strlcpy(dst, src, n);
+        memcpy(dst, src, n);
+    }
+invalid:
+  - |
+    void copy_stmt(char *dst, const char *src, size_t n) {
+        strncpy(dst, src, n);
+    }
+  - |
+    char *copy_expr(char *dst, const char *src, size_t n) {
+        char *p = strncpy(dst, src, n);
+        return p;
+    }

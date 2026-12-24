@@ -251,6 +251,7 @@ dks_rct_err_t dks_at_txn_run(
 
         char wire_cmd[DKS_AT_CMD_MAX_LEN + 3];
         size_t norm_len = strlen(norm_cmd);
+        /* NOLINTNEXTLINE(bugprone-not-null-terminated-result) -- length-delimited wire buffer, not a C string */
         memcpy(wire_cmd, norm_cmd, norm_len);
         wire_cmd[norm_len] = '\r';
         wire_cmd[norm_len + 1U] = '\n';

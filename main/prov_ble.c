@@ -29,6 +29,12 @@
 
 static const char *TAG = "prov_ble";
 
+static uint16_t mbuf_pktlen(const struct os_mbuf *om)
+{
+    /* NOLINTNEXTLINE(bugprone-casting-through-void,performance-no-int-to-ptr) -- NimBLE OS_MBUF_PKTLEN macro casts header via void* and uintptr_t */
+    return OS_MBUF_PKTLEN(om);
+}
+
 #define BLE_RX_BUF_SIZE   2048
 #define BLE_RESP_BUF_SIZE 1024
 #define BLE_NOTIFY_MAX_ATTEMPTS 3U
@@ -288,7 +294,7 @@ static int gatt_ctrl_access_cb(uint16_t conn_handle, uint16_t attr_handle,
         return BLE_ATT_ERR_UNLIKELY;
     }
 
-    uint16_t om_len = OS_MBUF_PKTLEN(ctxt->om);
+    uint16_t om_len = mbuf_pktlen(ctxt->om);
     if (om_len == 0) {
         return 0;
     }
@@ -472,7 +478,7 @@ static int gatt_ota_access_cb(uint16_t conn_handle, uint16_t attr_handle,
                                    sec2_mgr_is_session_authenticated(DKS_SEC2_TRANSPORT_BLE))) {
         return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
     }
-    uint16_t om_len = OS_MBUF_PKTLEN(ctxt->om);
+    uint16_t om_len = mbuf_pktlen(ctxt->om);
     if (om_len < 5U || om_len > BLE_OTA_PKT_MAX) {
         return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
     }

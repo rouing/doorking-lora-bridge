@@ -9,8 +9,8 @@ Checks: >
   -bugprone-branch-clone,
   -bugprone-reserved-identifier,
   -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling
-WarningsAsErrors: ''
-HeaderFilterRegex: '^(main|components/dks_core|test/host)/'
+WarningsAsErrors: '*'
+HeaderFilterRegex: '(^|/)(main|components/dks_core)/.*\.h$'
 CheckOptions:
   - key: bugprone-implicit-widening-of-multiplication-result.UseCast
     value: 'true'

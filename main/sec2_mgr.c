@@ -36,6 +36,10 @@ static bool s_logout_req[DKS_SEC2_TRANSPORT_COUNT] = { false, false };
 static uint8_t s_param_salt[DKS_SEC2_TRANSPORT_COUNT][DKS_SEC2_SALT_LEN];
 static uint8_t s_param_verifier[DKS_SEC2_TRANSPORT_COUNT][DKS_SEC2_VERIFIER_LEN];
 static protocomm_security2_params_t s_sec2_params[DKS_SEC2_TRANSPORT_COUNT];
+static dks_sec2_transport_t s_transport_tags[DKS_SEC2_TRANSPORT_COUNT] = {
+    [DKS_SEC2_TRANSPORT_LAN] = DKS_SEC2_TRANSPORT_LAN,
+    [DKS_SEC2_TRANSPORT_BLE] = DKS_SEC2_TRANSPORT_BLE,
+};
 
 static uint64_t get_uptime_s(void)
 {
@@ -94,7 +98,7 @@ static esp_err_t dks_prov_ep_handler(
     void *priv_data)
 {
     (void)session_id;
-    dks_sec2_transport_t t = (dks_sec2_transport_t)(uintptr_t)priv_data;
+    dks_sec2_transport_t t = *(const dks_sec2_transport_t *)priv_data;
     prov_carrier_t carrier = (t == DKS_SEC2_TRANSPORT_BLE)
                                  ? PROV_CARRIER_BLE_SEC2
                                  : PROV_CARRIER_LAN_SEC2;
@@ -125,6 +129,7 @@ static esp_err_t dks_prov_ep_handler(
         mbedtls_platform_zeroize(resp_buf, sizeof(resp_buf));
         return ESP_ERR_NO_MEM;
     }
+    /* NOLINTNEXTLINE(bugprone-not-null-terminated-result) -- length-delimited protocomm response via *outlen */
     memcpy(resp_alloc, resp_buf, rlen);
     mbedtls_platform_zeroize(resp_buf, sizeof(resp_buf));
     *outbuf = resp_alloc;
@@ -154,7 +159,7 @@ static esp_err_t init_transport_protocomm(dks_sec2_transport_t t)
     }
 
     err = protocomm_add_endpoint(s_pc[t], SEC2_PROV_EP_NAME,
-                                 dks_prov_ep_handler, (void *)(uintptr_t)t);
+                                 dks_prov_ep_handler, &s_transport_tags[t]);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "protocomm_add_endpoint(%d) failed: %s", (int)t, esp_err_to_name(err));
         protocomm_delete(s_pc[t]);

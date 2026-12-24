@@ -135,9 +135,13 @@ jobs:
             echo "::notice::Skipping privacy-check.sh (DKS_PRIVACY_PATTERNS secret not configured)"
           fi
 
+  static-analysis:
+    name: static analysis
+    uses: ./.github/workflows/static-analysis.yml
+
   package:
     name: package and publish
-    needs: [build, host-tests, sim-tests, privacy]
+    needs: [build, host-tests, sim-tests, privacy, static-analysis]
     runs-on: ubuntu-latest
     permissions:
       contents: write

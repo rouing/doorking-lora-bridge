@@ -16,7 +16,7 @@
 #include "esp_app_desc.h"
 #include "esp_chip_info.h"
 #include "esp_log.h"
-#include "esp_task_wdt.h"
+#include "wdt_mutex.h"
 #include "esp_timer.h"
 #include "eth_mgr.h"
 #include "freertos/FreeRTOS.h"
@@ -94,31 +94,6 @@ static void apply_bt_action_locked(const dks_bt_action_t *act, bool was_active)
     }
 }
 
-#define BT_APPLY_SLICE_MS     1000U
-#define BT_APPLY_MAX_SLICES   15U
-
-/* Bounded (15 s) take of s_bt_apply_mutex in 1 s slices, feeding the TWDT on each wait slice
- * so a stalled NimBLE/SDIO call cannot trigger a watchdog panic. */
-static bool take_bt_apply_bounded(void)
-{
-    if (!s_bt_apply_mutex) {
-        return false;
-    }
-    for (uint32_t i = 0; i < BT_APPLY_MAX_SLICES; i++) {
-        if (xSemaphoreTake(s_bt_apply_mutex, pdMS_TO_TICKS(BT_APPLY_SLICE_MS)) == pdTRUE) {
-            return true;
-        }
-        if (esp_task_wdt_status(NULL) == ESP_OK) {
-            (void)esp_task_wdt_reset();
-        }
-        if (i == 4U || i == 9U) {
-            ESP_LOGW(TAG, "s_bt_apply_mutex contended >%u s; retrying", (unsigned)(i + 1U));
-        }
-    }
-    ESP_LOGE(TAG, "s_bt_apply_mutex timed out after %u s", (unsigned)BT_APPLY_MAX_SLICES);
-    return false;
-}
-
 /* Reconcile actual hardware BLE state (s_ble_active) with desired policy (s_bt_policy.ble_active).
  * Caller must hold s_bt_apply_mutex and must NOT hold s_mutex. */
 static void reconcile_bt_locked(void)
@@ -165,7 +140,7 @@ void prov_mgr_on_ws_welcome(void)
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     (void)dks_bt_policy_set_ws_connected(&s_bt_policy, true, sess_active, now_s);
     xSemaphoreGive(s_mutex);
-    if (!take_bt_apply_bounded()) {
+    if (!wdt_mutex_take_for(s_bt_apply_mutex, WDT_MUTEX_DEFAULT_SLICES, "s_bt_apply_mutex")) {
         return;
     }
     reconcile_bt_locked();
@@ -182,7 +157,7 @@ void prov_mgr_on_ws_disconnect(void)
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     (void)dks_bt_policy_set_ws_connected(&s_bt_policy, false, sess_active, now_s);
     xSemaphoreGive(s_mutex);
-    if (!take_bt_apply_bounded()) {
+    if (!wdt_mutex_take_for(s_bt_apply_mutex, WDT_MUTEX_DEFAULT_SLICES, "s_bt_apply_mutex")) {
         return;
     }
     reconcile_bt_locked();
@@ -199,7 +174,7 @@ void prov_mgr_on_linked_changed(bool linked)
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     (void)dks_bt_policy_set_linked(&s_bt_policy, linked, sess_active, now_s);
     xSemaphoreGive(s_mutex);
-    if (!take_bt_apply_bounded()) {
+    if (!wdt_mutex_take_for(s_bt_apply_mutex, WDT_MUTEX_DEFAULT_SLICES, "s_bt_apply_mutex")) {
         return;
     }
     reconcile_bt_locked();
@@ -216,7 +191,7 @@ dks_bt_manual_result_t prov_mgr_ble_manual_start(void)
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     dks_bt_manual_result_t res = dks_bt_policy_manual_start(&s_bt_policy, now_s, &act);
     xSemaphoreGive(s_mutex);
-    if (!take_bt_apply_bounded()) {
+    if (!wdt_mutex_take_for(s_bt_apply_mutex, WDT_MUTEX_DEFAULT_SLICES, "s_bt_apply_mutex")) {
         return res;
     }
     reconcile_bt_locked();
@@ -232,7 +207,7 @@ bool prov_mgr_ble_set_enabled(bool enabled)
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     s_bt_policy.ble_active = enabled;
     xSemaphoreGive(s_mutex);
-    if (!take_bt_apply_bounded()) {
+    if (!wdt_mutex_take_for(s_bt_apply_mutex, WDT_MUTEX_DEFAULT_SLICES, "s_bt_apply_mutex")) {
         return prov_mgr_is_ble_active();
     }
     reconcile_bt_locked();
@@ -280,8 +255,11 @@ esp_err_t prov_mgr_init(void)
     bool need_start = s_bt_policy.ble_active;
     xSemaphoreGive(s_mutex);
     if (need_start) {
-        xSemaphoreTake(s_bt_apply_mutex, portMAX_DELAY);
+        if (!wdt_mutex_take_for(s_bt_apply_mutex, WDT_MUTEX_DEFAULT_SLICES, "s_bt_apply_mutex")) {
+            return ESP_ERR_TIMEOUT;
+        }
         bool started = (prov_ble_start() == ESP_OK);
+        /* leaf mutex: no blocking I/O held */
         xSemaphoreTake(s_mutex, portMAX_DELAY);
         s_ble_active = started;
         if (!started) {
@@ -529,24 +507,23 @@ static esp_err_t apply_configure_impl(bridge_config_t *next, const bridge_config
         next->eth_use_static = cJSON_IsTrue(eth_static);
     }
 
-    const cJSON *it = NULL;
-    if ((it = cJSON_GetObjectItemCaseSensitive(root, "ethIp")) != NULL &&
-        !copy_ipv4_field(it, next->eth_ip, sizeof(next->eth_ip), true)) {
+    const cJSON *it = cJSON_GetObjectItemCaseSensitive(root, "ethIp");
+    if (it != NULL && !copy_ipv4_field(it, next->eth_ip, sizeof(next->eth_ip), true)) {
         ctx->err_code = "invalid_ipv4";
         return ESP_ERR_INVALID_ARG;
     }
-    if ((it = cJSON_GetObjectItemCaseSensitive(root, "ethNetmask")) != NULL &&
-        !copy_ipv4_field(it, next->eth_netmask, sizeof(next->eth_netmask), true)) {
+    it = cJSON_GetObjectItemCaseSensitive(root, "ethNetmask");
+    if (it != NULL && !copy_ipv4_field(it, next->eth_netmask, sizeof(next->eth_netmask), true)) {
         ctx->err_code = "invalid_ipv4";
         return ESP_ERR_INVALID_ARG;
     }
-    if ((it = cJSON_GetObjectItemCaseSensitive(root, "ethGateway")) != NULL &&
-        !copy_ipv4_field(it, next->eth_gateway, sizeof(next->eth_gateway), true)) {
+    it = cJSON_GetObjectItemCaseSensitive(root, "ethGateway");
+    if (it != NULL && !copy_ipv4_field(it, next->eth_gateway, sizeof(next->eth_gateway), true)) {
         ctx->err_code = "invalid_ipv4";
         return ESP_ERR_INVALID_ARG;
     }
-    if ((it = cJSON_GetObjectItemCaseSensitive(root, "ethDns")) != NULL &&
-        !copy_ipv4_field(it, next->eth_dns, sizeof(next->eth_dns), true)) {
+    it = cJSON_GetObjectItemCaseSensitive(root, "ethDns");
+    if (it != NULL && !copy_ipv4_field(it, next->eth_dns, sizeof(next->eth_dns), true)) {
         ctx->err_code = "invalid_ipv4";
         return ESP_ERR_INVALID_ARG;
     }
@@ -560,7 +537,8 @@ static esp_err_t apply_configure_impl(bridge_config_t *next, const bridge_config
         }
     }
 
-    if ((it = cJSON_GetObjectItemCaseSensitive(root, "hostname")) != NULL) {
+    it = cJSON_GetObjectItemCaseSensitive(root, "hostname");
+    if (it != NULL) {
         if (!cJSON_IsString(it) || !it->valuestring || !is_valid_hostname_str(it->valuestring)) {
             ctx->err_code = "invalid_hostname";
             return ESP_ERR_INVALID_ARG;
@@ -580,7 +558,8 @@ static esp_err_t apply_configure_impl(bridge_config_t *next, const bridge_config
             next->wifi_pass[0] = '\0';
         }
     }
-    if ((it = cJSON_GetObjectItemCaseSensitive(root, "wifiSsid")) != NULL) {
+    it = cJSON_GetObjectItemCaseSensitive(root, "wifiSsid");
+    if (it != NULL) {
         if (!cJSON_IsString(it) || !it->valuestring) {
             ctx->err_code = "invalid_wifi";
             return ESP_ERR_INVALID_ARG;
@@ -592,7 +571,8 @@ static esp_err_t apply_configure_impl(bridge_config_t *next, const bridge_config
         }
         memcpy(next->wifi_ssid, it->valuestring, slen + 1U);
     }
-    if ((it = cJSON_GetObjectItemCaseSensitive(root, "wifiPass")) != NULL) {
+    it = cJSON_GetObjectItemCaseSensitive(root, "wifiPass");
+    if (it != NULL) {
         if (!cJSON_IsString(it) || !it->valuestring) {
             ctx->err_code = "invalid_wifi";
             return ESP_ERR_INVALID_ARG;

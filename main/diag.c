@@ -42,12 +42,12 @@ void diag_init(void)
 
     if (esp_core_dump_get_summary(summary) == ESP_OK) {
         if (s_diag_mutex) {
+            /* leaf mutex: no blocking I/O held */
             xSemaphoreTake(s_diag_mutex, portMAX_DELAY);
         }
         memset(&s_crash, 0, sizeof(s_crash));
         s_crash.has_crash = true;
-        strncpy(s_crash.exc_task, summary->exc_task, sizeof(s_crash.exc_task) - 1);
-        s_crash.exc_task[sizeof(s_crash.exc_task) - 1] = '\0';
+        strlcpy(s_crash.exc_task, summary->exc_task, sizeof(s_crash.exc_task));
         s_crash.exc_pc = summary->exc_pc;
 #if CONFIG_IDF_TARGET_ARCH_RISCV
         s_crash.ex_cause = summary->ex_info.mcause;
