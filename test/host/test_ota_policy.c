@@ -239,6 +239,7 @@ static void test_ota_local_transport_and_ble_auth(void)
     TEST_ASSERT_TRUE(dks_ota_local_transport_for_carrier(DKS_CARRIER_LAN_SEC2, &transport));
     TEST_ASSERT_EQUAL(DKS_OTA_LOCAL_TRANSPORT_LAN, transport);
     TEST_ASSERT_FALSE(dks_ota_local_transport_for_carrier(DKS_CARRIER_UART, &transport));
+    /* NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange) -- intentional out-of-range enum test */
     TEST_ASSERT_FALSE(dks_ota_local_transport_for_carrier((dks_prov_carrier_t)99, &transport));
     TEST_ASSERT_FALSE(dks_ota_local_transport_for_carrier(DKS_CARRIER_LAN, NULL));
 
