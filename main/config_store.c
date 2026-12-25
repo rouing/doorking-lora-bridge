@@ -162,7 +162,6 @@ bool config_store_validate(const bridge_config_t *cfg)
         .eth_gateway = cfg->eth_gateway,
         .eth_dns = cfg->eth_dns,
         .server_host = cfg->server_host,
-        .baud_rate = DKS_FIXED_BAUD_RATE,
         .data_bits = cfg->data_bits,
         .parity = cfg->parity,
         .stop_bits = cfg->stop_bits,

@@ -104,9 +104,9 @@ bool dks_cfg_validate(const dks_cfg_fields_t *cfg)
         }
     }
 
-    /* UD-F4 = A: fixed 19200 8N1 only */
-    if (cfg->baud_rate != DKS_FIXED_BAUD_RATE || cfg->data_bits != DKS_FIXED_DATA_BITS ||
-        cfg->parity != DKS_FIXED_PARITY || cfg->stop_bits != DKS_FIXED_STOP_BITS) {
+    /* UD-F4 = A: fixed 19200 8N1 only (baud rate is compile-time DKS_FIXED_BAUD_RATE) */
+    if (cfg->data_bits != DKS_FIXED_DATA_BITS || cfg->parity != DKS_FIXED_PARITY ||
+        cfg->stop_bits != DKS_FIXED_STOP_BITS) {
         return false;
     }
 

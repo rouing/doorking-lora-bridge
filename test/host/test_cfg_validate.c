@@ -44,7 +44,6 @@ static dks_cfg_fields_t valid_dhcp_cfg(void)
         .eth_gateway = "",
         .eth_dns = "",
         .server_host = "bridge.example.com:443",
-        .baud_rate = 19200,
         .data_bits = 8,
         .parity = 0,
         .stop_bits = 0,
@@ -74,13 +73,8 @@ static void test_cfg_validate_valid_and_invalid(void)
     cfg.eth_ip = "192.0.2.050";
     TEST_ASSERT_FALSE(dks_cfg_validate(&cfg));
 
-    /* Fixed 19200 8N1 only (UD-F4 = A) */
+    /* Fixed 8N1 framing only (UD-F4 = A; baud rate is fixed at DKS_FIXED_BAUD_RATE) */
     cfg = valid_dhcp_cfg();
-    cfg.baud_rate = 9600;
-    TEST_ASSERT_FALSE(dks_cfg_validate(&cfg));
-    cfg.baud_rate = 115200;
-    TEST_ASSERT_FALSE(dks_cfg_validate(&cfg));
-    cfg.baud_rate = 19200;
     cfg.data_bits = 7;
     TEST_ASSERT_FALSE(dks_cfg_validate(&cfg));
     cfg.data_bits = 8;
