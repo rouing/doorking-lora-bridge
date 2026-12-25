@@ -307,7 +307,7 @@ If `+++\r\n` is forwarded during a board session, the bridge reports `radio_comm
 ### `DC-25` — Network HTTPS OTA Progress, Result & Rollback (`AD-42`, `RC-24`–`RC-26`, `INV-32`, Wave F12)
 - `hello.features` includes `"ota"` when network OTA support is compiled in.
 - **Same-host HTTPS pull (no URL on wire, no redirects):** `ota_start` (`RC-24`) carries only `releaseId` (`^[A-Za-z0-9_-]{1,64}$`), `version`, `boardVariant`, `sha256`, `size`, `otaToken`, and optional `pqSig`. The device builds `https://<serverHost>/api/bridge/v1/ota/<releaseId>` itself and sends `Authorization: Bearer <otaToken>`. Any `3xx` HTTP response is refused with `ota_redirect_refused`.
-- **288-byte header & digest verification:** Before calling `esp_ota_begin()`, the device buffers at least the first `288` bytes of the response body and verifies `esp_app_desc_t` (`magic_word == 0xABCD5432` at offset `32` and `project_name == "dks-bridge-<boardVariant>"` at offset `80`). After streaming `size` bytes, it verifies exact byte count, SHA-256 (`ota_sha256_mismatch`), and RSA-3072 signature (`ota_verify_failed`).
+- **288-byte header & digest verification:** Before calling `esp_ota_begin()`, the device buffers at least the first `288` bytes of the response body and verifies `esp_app_desc_t` (`magic_word == 0xABCD5432` at offset `32` and `project_name == "dks-bridge-<boardVariant>"` at offset `80`). After streaming `size` bytes, it verifies the exact byte count and SHA-256 (`ota_sha256_mismatch`), then the ESP-IDF image format (`ota_verify_failed`). Builds configured to require signed updates also verify the RSA-3072 signature in this step (`ota_verify_failed`); the default build configuration does not enable this.
 - **Device -> server `ota_progress`:** `{"type":"ota_progress","releaseId":"<id>","bytesWritten":<n>,"totalBytes":<n>,"percent":0..100}`, emitted through `text_pacer.c` whenever `percent` advances by `>= 10` percentage points or `>= 2 s` have elapsed since the previous frame (whichever comes first), plus a final `100%` frame.
 - **Device -> server `ota_result`:** `{"type":"ota_result","releaseId":"<id>","ok":true,"version":"<ver>"}` before rebooting into `ESP_OTA_IMG_PENDING_VERIFY`, or `{"type":"ota_result","releaseId":"<id>","ok":false,"error":"<RC-13 ota_* code>"}` on failure or `ota_abort`.
 - **Automatic rollback (`INV-32`):** A newly booted OTA image remains in `ESP_OTA_IMG_PENDING_VERIFY` until `welcome` is received. If it crashes or trips the Task Watchdog before `welcome`, the bootloader rolls back on reset; if it runs for `30` minutes without reaching `welcome`, firmware calls `esp_ota_mark_app_invalid_rollback_and_reboot()`.
@@ -339,8 +339,9 @@ The **USB 2.0 High-Speed OTG** port (`4-pin MX1.25` on `p4-eth`, `Type-A` on `p4
   - Returns the `info` JSON object (`PC-5`), excluding `claimCode` (`UD-F27 = B`).
   - Built once per BLE connection and cached (`gatt_info_access_cb`) so ATT Read Blob requests at small MTUs cannot read a torn payload across concurrent state updates.
 - **Control Characteristic (`d9a40002-7b3c-4f2e-9a1d-6c8e5f102b00`, Write + Notify):**
-  - **Encrypted writes required (`AD-24`):** Uses `BLE_GATT_CHR_F_WRITE_ENC` with LE Secure Connections, Just Works (`ble_hs_cfg.sm_sc = 1`, `sm_bonding = 0`, `sm_io_cap = BLE_HS_IO_NO_INPUT_OUTPUT`), no bonding.
-  - When `linked == 0`, accepts `\n`-delimited JSON commands (`info`, `identify`, `configure`). Once `linked == 1` (Wave F10), requires Protocomm Security 2 framing (`PC-18`).
+  - **Unlinked write compatibility:** Unlinked GATT writes intentionally omit `BLE_GATT_CHR_F_WRITE_ENC` (using `BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_NOTIFY`) because Windows Chrome Web Bluetooth fails unbonded Just Works OS pairing with `Authentication failed`. NimBLE enables LE Secure Connections only with Just Works and no bonding (`ble_hs_cfg.sm_sc = 1`, `ble_hs_cfg.sm_sc_only = 1`, `ble_hs_cfg.sm_bonding = 0`, `ble_hs_cfg.sm_io_cap = BLE_HS_IO_NO_INPUT_OUTPUT`).
+  - **Post-link security:** When `linked == 0`, Control accepts `\n`-delimited JSON commands (`info`, `identify`, `configure`, `ota_begin`, `ota_finish`, `ota_abort`). Once `linked == 1` (Wave F10), plain JSON is rejected and every command must use Protocomm Security 2 (SRP6a 3072-bit + AES-256-GCM) framing (`PC-18`), which encrypts and authenticates commands end to end.
+  - **Confidential initial Wi-Fi setup:** Operators who require radio confidentiality for initial Wi-Fi setup should use **USB-C UART0** (`PC-3`). Plain LAN HTTP rejects Wi-Fi fields (`field_not_allowed`); LAN Wi-Fi changes are only permitted inside a signed-in Security 2 session.
 - **Framing, MTU, and disconnect-on-failure:**
   - Preferred ATT MTU `517`; incoming chunks are reassembled up to `2,048` bytes; outgoing notifications are split into chunks of `mtu - 3` bytes.
   - If sending any notification fails, the bridge immediately terminates the BLE connection rather than silently truncating the reply.
@@ -573,7 +574,7 @@ Legacy error codes `server_host_not_allowed`, `provisioning_window_closed`, `ide
 - Compiled out completely on `p4-eth`.
 - On `p4-wifi6`, NimBLE GATT (`d9a40000-...`, `PC-2`) routes post-link Control writes into a dedicated BLE `protocomm_t` instance via `protocomm_open_session(pc_ble, conn_handle)` / `protocomm_req_handle()` / `protocomm_close_session()` (without calling `protocomm_ble_start()`).
 - Once `linked == 1`, plain JSON writes to Control (`d9a40002-...`) are rejected with `auth_required`. Control accepts framed binary messages `[1-byte channel: 0x01=sec2/session, 0x02=sec2/cmd][2-byte BE length][payload]`, reassembled up to `2,048` bytes (handling 384-byte `S2SessionCmd0` over MTU 517 or ATT prepared writes).
-- Channel `0x02` payloads `<= 16` bytes are refused with `sec2_invalid_payload` before `protocomm_req_handle()`. Single-flight and discard-on-error rules (`PC-17`) apply identically, and decrypted `0x02` payloads dispatch to `prov_mgr_handle_json(BLE_SEC2, ...)` (allowing `wifiSsid`, `wifiPass`, `wifiClear`).
+- Channel `0x02` payloads `<= 16` bytes are refused with `sec2_invalid_payload` before `protocomm_req_handle()`. Single-flight and discard-on-error rules (`PC-17`) apply identically, and decrypted `0x02` payloads dispatch to `prov_mgr_handle_json(DKS_CARRIER_BLE_SEC2, ...)` (allowing `wifiSsid`, `wifiPass`, `wifiClear`).
 
 ### `PC-19` — Bluetooth Availability Lifecycle (`p4-wifi6` ONLY, `UD-F16`, `UD-F26 = B`, Wave F10)
 - Compiled out completely on `p4-eth`.
@@ -651,7 +652,7 @@ Legacy error codes `server_host_not_allowed`, `provisioning_window_closed`, `ide
 - **`log on|off`:** `log off` stops live log output on UART0 while the 16 KiB `log_ring` continues recording every line; `log on` re-enables live UART0 log printing.
 
 ### `CC-4` — Web Serial NDJSON (`UD-F24`, `PC-3`)
-- Any line whose first non-blank character is `{` is dispatched directly to `prov_mgr_handle_json(PROV_CARRIER_UART, ...)` (`info`, `identify`, `configure` with the UART0 field matrix of `PC-7`; no provisioning window and no local sign-in required).
+- Any line whose first non-blank character is `{` is dispatched directly to `prov_mgr_handle_json(DKS_CARRIER_UART, ...)` (`info`, `identify`, `configure` with the UART0 field matrix of `PC-7`; no provisioning window and no local sign-in required).
 - The response is emitted as a single JSON line terminated by `\n`, with no input echo and no `dks> ` prompt.
 - Automated clients — including browser **Web Serial** in `web-ui/` connected directly to the board's USB-C CH343P UART0 port — ignore lines that do not begin with `{`.
 

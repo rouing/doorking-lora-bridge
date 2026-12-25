@@ -52,7 +52,7 @@ Therefore, for **`B-2`**, **`B-3`**, **`B-4`**, **`B-14`** (`radio_at` with hard
 | `B-2` | Radio AT & RCT | Stick replies to `+++\r\n` and AT commands at `19200 8N1`; populate `at_profile.c` | Wave F5 (`AD-17`) | `[ ] Pass` `[ ] Fail` |
 | `B-3` | Radio AT & RCT | Over-the-air check of `+++\r\n` on DIN unit serial monitor (board disconnected) | Wave F5 | `[ ] Pass` `[ ] Fail` |
 | `B-4` | Radio AT & RCT | End-to-end RCT at `19200 8N1`, `radio_line_busy` refusal, and `radio_update_mode` detection | Wave F5 | `[ ] Pass` `[ ] Fail` |
-| `B-5` | Local Provisioning | `p4-wifi6` BLE pairing & writes (Web Bluetooth, Android, Windows) over Hosted VHCI | Wave F3 | `[ ] Pass` `[ ] Fail` |
+| `B-5` | Local Provisioning | `p4-wifi6` BLE connection & writes without OS pairing (Web Bluetooth, Android, Windows) over Hosted VHCI | Wave F3 | `[ ] Pass` `[ ] Fail` |
 | `B-6` | Local Provisioning | LAN HTTP (`GET /`, `/api/prov/info`, `/api/prov/cmd`), Host/Origin/header guards, mDNS | Wave F3 | `[ ] Pass` `[ ] Fail` |
 | `B-7` | Runtime & Memory | RISC-V stack high-water marks, internal/PSRAM heap, bootloader `< 0x10000`, 64 KiB ELF coredump | Wave F4 | `[ ] Pass` `[ ] Fail` |
 | `B-8` | Core Hardware & GPIO | Optional external button/LED GPIOs (`-1` default no-poll; non-RMII test pins) | Wave F3 / F4 | `[ ] Pass` `[ ] Fail` |
@@ -77,7 +77,7 @@ Therefore, for **`B-2`**, **`B-3`**, **`B-4`**, **`B-14`** (`radio_at` with hard
 | `B-27` | Security 2 (F10) | `p4-wifi6` BLE lifecycle & 20+ offline/online cycles over Hosted VHCI without resetting ESP32-C5 | Wave F10 | `[ ] Pass` `[ ] Fail` |
 | `B-28` | Security 2 (F10) | Break-glass offline local user reveal, Security 2 sign-in, reconnect auto-reroll, `reset-settings` | Wave F10 | `[ ] Pass` `[ ] Fail` |
 | `B-29` | Console (F11) | USB-C UART0 console `login` device-code challenge and VT100 arrow-key gate menu | Wave F11 | `[ ] Pass` `[ ] Fail` |
-| `B-30` | Network OTA (F12) | HTTPS OTA via `sim-server.mjs`: download, SHA-256 + RSA-3072 verify, 3xx refusal, auto-rollback | Wave F12 | `[ ] Pass` `[ ] Fail` |
+| `B-30` | Network OTA (F12) | HTTPS OTA via `sim-server.mjs`: download, SHA-256 + image-format verify (+ RSA-3072 on signed-update builds), 3xx refusal, auto-rollback | Wave F12 | `[ ] Pass` `[ ] Fail` |
 | `B-31` | Lockdown Prep (F13) | Pre-lockdown dry verification (`DKS_PROD_LOCKDOWN=1`, 0 eFuses burned, bootloader `< 56 KiB`, RSA-3072 sign) | Wave F13 | `[ ] Pass` `[ ] Fail` |
 | `B-32` | ESP32-P4 Bring-Up | Dual-board bring-up (`p4-eth` & `p4-wifi6`): `chipRev >= 3.0`, 32 MB HEX PSRAM, RMII 100 Mbps, PoE, dual USB | Wave F1 / F8 | `[ ] Pass` `[ ] Fail` |
 | `B-33` | ESP32-P4 Wireless | `p4-wifi6` ESP32-C5 SDIO bring-up (antenna attached, ECO2+, Wi-Fi 6 + VHCI BLE, C5 NVS zero-credential check) | Wave F3 / F10 | `[ ] Pass` `[ ] Fail` |
@@ -152,8 +152,8 @@ Therefore, for **`B-2`**, **`B-3`**, **`B-4`**, **`B-14`** (`radio_at` with hard
 
 ---
 
-#### `B-5` — `p4-wifi6` BLE Pairing & Provisioning over Hosted VHCI
-- **References:** `CONFIG_DKS_ENABLE_WIRELESS=y`, `U-20`, `U-40`, `PC-1`, `PC-2`
+#### `B-5` — `p4-wifi6` BLE Connection & Provisioning over Hosted VHCI
+- **References:** `CONFIG_DKS_ENABLE_WIRELESS=y`, `U-40`, `PC-1`, `PC-2`
 - **Procedure:**
   1. Boot an unlinked `p4-wifi6` bridge (`linked == 0`) with external antenna attached to `ESP32-C5-MINI-1U`.
   2. Verify BLE advertising (`DKS-Bridge-XXXX`, service `d9a40000-7b3c-4f2e-9a1d-6c8e5f102b00`) over ESP-Hosted VHCI (`CONFIG_BT_CONTROLLER_DISABLED=y`).
@@ -161,9 +161,9 @@ Therefore, for **`B-2`**, **`B-3`**, **`B-4`**, **`B-14`** (`radio_at` with hard
      - Desktop Chrome / Edge (Web Bluetooth)
      - Android native client
      - Windows 11 native client
-  4. Confirm pairing without bonding (`sm_bonding = 0`, or record if platform requires `sm_bonding = 1` fallback). See `B-26`, `B-27`, and `B-33` for Security 2 and lifecycle soak.
+  4. Confirm that connecting and writing `Control` succeed on each client **without** an OS pairing prompt. See `B-26`, `B-27`, and `B-33` for Security 2 and lifecycle soak.
 - **Result:** `[ ] Pass` / `[ ] Fail`
-- **Notes (Chrome / Android / Windows pairing results):**
+- **Notes (Chrome / Android / Windows connection results):**
 
 ---
 
@@ -504,7 +504,7 @@ Therefore, for **`B-2`**, **`B-3`**, **`B-4`**, **`B-14`** (`radio_at` with hard
 #### `B-30` — [Wave F12] Network HTTPS OTA & Automatic Rollback via `sim-server.mjs`
 - **References:** `AD-42`, `INV-32`, `DC-25`, `RC-24..RC-26`
 - **Procedure:**
-  1. **Happy path:** Trigger `ota_start` (`{releaseId, version, boardVariant, sha256, size, otaToken}`) from `sim-server.mjs`; confirm same-host HTTPS download (`GET /api/bridge/v1/ota/<releaseId>`), throttled `ota_progress` frames (`>= 10%` or `>= 2 s` + `100%`), SHA-256 + RSA-3072 signature verification, reboot via `dks_restart`, and `esp_ota_mark_app_valid_cancel_rollback()` upon `welcome`.
+  1. **Happy path:** Trigger `ota_start` (`{releaseId, version, boardVariant, sha256, size, otaToken}`) from `sim-server.mjs`; confirm same-host HTTPS download (`GET /api/bridge/v1/ota/<releaseId>`), throttled `ota_progress` frames (`>= 10%` or `>= 2 s` + `100%`), SHA-256 + ESP-IDF image-format verification (plus RSA-3072 signature verification when testing a build configured to require signed updates), reboot via `dks_restart`, and `esp_ota_mark_app_valid_cancel_rollback()` upon `welcome`.
   2. **Refusals:** Confirm immediate refusal on bad SHA-256, HTTP `3xx` redirect (`ota_redirect_refused`, zero token leak to redirect target), or active `SESSION`/`RCT`/`STICK`.
   3. **Automatic rollback:**
      - Flash an image that panics before `welcome`; confirm the bootloader rolls back to the previous OTA slot on reboot.
