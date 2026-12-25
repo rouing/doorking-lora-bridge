@@ -97,9 +97,6 @@ void config_store_defaults(bridge_config_t *cfg)
     cfg->ntp_server[0] = '\0';
     cfg->ntp_enabled = true;
     strlcpy(cfg->timezone, "UTC0", sizeof(cfg->timezone));
-    cfg->data_bits = CONFIG_DEFAULT_DATA_BITS;
-    cfg->parity = CONFIG_DEFAULT_PARITY;
-    cfg->stop_bits = CONFIG_DEFAULT_STOP_BITS;
     cfg->configured = false;
     cfg->linked = false;
 }
@@ -162,9 +159,6 @@ bool config_store_validate(const bridge_config_t *cfg)
         .eth_gateway = cfg->eth_gateway,
         .eth_dns = cfg->eth_dns,
         .server_host = cfg->server_host,
-        .data_bits = cfg->data_bits,
-        .parity = cfg->parity,
-        .stop_bits = cfg->stop_bits,
     };
     if (!dks_cfg_validate(&fields)) {
         return false;
@@ -288,9 +282,6 @@ esp_err_t config_store_load(void)
     if (loaded.timezone[0] == '\0') {
         strlcpy(loaded.timezone, "UTC0", sizeof(loaded.timezone));
     }
-    (void)nvs_get_u8(h, "data_bits", &loaded.data_bits);
-    (void)nvs_get_u8(h, "parity", &loaded.parity);
-    (void)nvs_get_u8(h, "stop_bits", &loaded.stop_bits);
     uint8_t u8v = 0;
     if (nvs_get_u8(h, "configured", &u8v) == ESP_OK) {
         loaded.configured = (u8v != 0);
@@ -381,9 +372,8 @@ esp_err_t config_store_load(void)
     }
     xSemaphoreGive(s_cfg_mutex);
 
-    ESP_LOGI(TAG, "Config loaded: host=%s server=%s baud=%u %u%c%u configured=%d linked=%d", loaded.hostname,
-             loaded.server_host[0] ? loaded.server_host : "(unset)", (unsigned)DKS_FIXED_BAUD_RATE, loaded.data_bits,
-             loaded.parity == 0 ? 'N' : (loaded.parity == 1 ? 'O' : 'E'), loaded.stop_bits == 2 ? 2 : 1,
+    ESP_LOGI(TAG, "Config loaded: host=%s server=%s baud=%u 8N1 configured=%d linked=%d", loaded.hostname,
+             loaded.server_host[0] ? loaded.server_host : "(unset)", (unsigned)DKS_FIXED_BAUD_RATE,
              loaded.configured ? 1 : 0, loaded.linked ? 1 : 0);
     mbedtls_platform_zeroize(&loaded, sizeof(loaded));
     return ESP_OK;
@@ -449,9 +439,6 @@ static esp_err_t write_cfg_keys(nvs_handle_t h, const bridge_config_t *cfg)
     nvs_put_str(h, "ntp_srv", cfg->ntp_server, &err);
     nvs_put_u8(h, "ntp_en", cfg->ntp_enabled ? 1 : 0, &err);
     nvs_put_str(h, "tz", cfg->timezone, &err);
-    nvs_put_u8(h, "data_bits", cfg->data_bits, &err);
-    nvs_put_u8(h, "parity", cfg->parity, &err);
-    nvs_put_u8(h, "stop_bits", cfg->stop_bits, &err);
     nvs_put_u8(h, "configured", cfg->configured ? 1 : 0, &err);
     nvs_put_u8(h, "linked", cfg->linked ? 1 : 0, &err);
     return err;

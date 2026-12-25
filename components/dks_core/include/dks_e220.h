@@ -43,6 +43,9 @@ bool dks_e220_decode_read_reply(const uint8_t buf[14], dks_e220_cfg_t *out);
 /* Builds C0 00 08 ADDRH ADDRL SP1 SP2 CH OPT KEYH KEYL; out-of-range fields are clamped. */
 void dks_e220_encode_write_req(const dks_e220_cfg_t *cfg, uint8_t out[11]);
 
+/* True when clamped writable fields match between want and readback (key and identity fields ignored). */
+bool dks_e220_cfg_matches_written(const dks_e220_cfg_t *want, const dks_e220_cfg_t *readback);
+
 /* True when buf starts with C1 00 08. */
 bool dks_e220_validate_write_reply(const uint8_t buf[11]);
 

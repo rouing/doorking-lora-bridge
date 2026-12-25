@@ -188,9 +188,24 @@ dks_ota_err_t dks_ota_check_start_guards(const dks_ota_guard_state_t *st)
     return DKS_OTA_OK;
 }
 
-dks_ota_local_transport_t dks_ota_local_transport_for_carrier(bool carrier_is_ble)
+bool dks_ota_local_transport_for_carrier(dks_prov_carrier_t carrier, dks_ota_local_transport_t *out)
 {
-    return carrier_is_ble ? DKS_OTA_LOCAL_TRANSPORT_BLE : DKS_OTA_LOCAL_TRANSPORT_LAN;
+    if (out == NULL) {
+        return false;
+    }
+    switch (carrier) {
+    case DKS_CARRIER_BLE:
+    case DKS_CARRIER_BLE_SEC2:
+        *out = DKS_OTA_LOCAL_TRANSPORT_BLE;
+        return true;
+    case DKS_CARRIER_LAN:
+    case DKS_CARRIER_LAN_SEC2:
+        *out = DKS_OTA_LOCAL_TRANSPORT_LAN;
+        return true;
+    case DKS_CARRIER_UART:
+    default:
+        return false;
+    }
 }
 
 bool dks_ota_ble_write_allowed(bool linked, bool sec2_authenticated) { return !linked || sec2_authenticated; }

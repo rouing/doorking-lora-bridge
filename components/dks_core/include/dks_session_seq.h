@@ -36,8 +36,7 @@ typedef struct {
  *   - "restarting"
  *   - "radio_update_mode"
  *   - "radio_command"
- *   - "busy"
- * On DKS_SESSION_OPEN_OK, *reason_out is set to NULL.
+ *   - NULL (generic busy or DKS_SESSION_OPEN_OK)
  */
 dks_session_open_status_t dks_session_open_decide(bool restart_pending, bool update_mode_marked, bool acquire_ok,
                                                   dks_session_owner_t current_owner, const char **reason_out);

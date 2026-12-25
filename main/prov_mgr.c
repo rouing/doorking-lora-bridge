@@ -48,26 +48,6 @@ static bool s_ble_active = false;
 #endif
 static int64_t s_identify_end_us = 0;
 
-static dks_prov_carrier_t to_core_carrier(prov_carrier_t carrier)
-{
-    switch (carrier) {
-    case PROV_CARRIER_BLE:
-        return DKS_CARRIER_BLE;
-    case PROV_CARRIER_LAN:
-        return DKS_CARRIER_LAN;
-    case PROV_CARRIER_LAN_SEC2:
-        return DKS_CARRIER_LAN_SEC2;
-    case PROV_CARRIER_BLE_SEC2:
-        return DKS_CARRIER_BLE_SEC2;
-    case PROV_CARRIER_UART:
-        return DKS_CARRIER_UART;
-    default:
-        return DKS_CARRIER_LAN;
-    }
-}
-
-static inline bool carrier_is_ble(prov_carrier_t c) { return dks_prov_carrier_is_ble(to_core_carrier(c)); }
-
 #ifdef CONFIG_DKS_ENABLE_WIRELESS
 static void apply_bt_action_locked(const dks_bt_action_t *act, bool was_active)
 {
@@ -611,7 +591,7 @@ static esp_err_t apply_configure_mutator(bridge_config_t *next, void *raw_ctx)
     return err;
 }
 
-esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json, char *resp_buf, size_t resp_size)
+esp_err_t prov_mgr_handle_json(dks_prov_carrier_t carrier, const char *req_json, char *resp_buf, size_t resp_size)
 {
     if (!req_json || !resp_buf || resp_size < 64) {
         return ESP_ERR_INVALID_ARG;
@@ -639,21 +619,22 @@ esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json, cha
 
     if (strcmp(op, "info") == 0) {
         cJSON_Delete(root);
-        bool include_claim_code = dks_prov_include_claim_code(carrier_is_ble(carrier), config_store_is_linked());
+        bool include_claim_code =
+            dks_prov_include_claim_code(dks_prov_carrier_is_ble(carrier), config_store_is_linked());
         return prov_mgr_build_info_json(resp_buf, resp_size, include_claim_code);
     }
 
     if (strcmp(op, "logout") == 0) {
         cJSON_Delete(root);
-        if (carrier != PROV_CARRIER_LAN_SEC2 && carrier != PROV_CARRIER_BLE_SEC2) {
+        if (carrier != DKS_CARRIER_LAN_SEC2 && carrier != DKS_CARRIER_BLE_SEC2) {
             return write_error_json("unknown_op", resp_buf, resp_size);
         }
-        sec2_mgr_request_logout(carrier == PROV_CARRIER_BLE_SEC2 ? DKS_SEC2_TRANSPORT_BLE : DKS_SEC2_TRANSPORT_LAN);
+        sec2_mgr_request_logout(carrier == DKS_CARRIER_BLE_SEC2 ? DKS_SEC2_TRANSPORT_BLE : DKS_SEC2_TRANSPORT_LAN);
         int n = snprintf(resp_buf, resp_size, "{\"ok\":true,\"op\":\"logout\"}");
         return (n > 0 && (size_t)n < resp_size) ? ESP_OK : ESP_ERR_NO_MEM;
     }
 
-    if (config_store_is_linked() && (carrier == PROV_CARRIER_LAN || carrier == PROV_CARRIER_BLE)) {
+    if (config_store_is_linked() && (carrier == DKS_CARRIER_LAN || carrier == DKS_CARRIER_BLE)) {
         cJSON_Delete(root);
         return write_error_json("auth_required", resp_buf, resp_size);
     }
@@ -671,6 +652,11 @@ esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json, cha
     }
 
     if (strcmp(op, "ota_begin") == 0) {
+        dks_ota_local_transport_t transport;
+        if (!dks_ota_local_transport_for_carrier(carrier, &transport)) {
+            cJSON_Delete(root);
+            return write_error_json("unknown_op", resp_buf, resp_size);
+        }
         const cJSON *bv = cJSON_GetObjectItemCaseSensitive(root, "boardVariant");
         const cJSON *sz = cJSON_GetObjectItemCaseSensitive(root, "size");
         const cJSON *sh = cJSON_GetObjectItemCaseSensitive(root, "sha256");
@@ -684,8 +670,6 @@ esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json, cha
         }
         char token[OTA_MGR_LOCAL_TOKEN_HEX_LEN + 1U];
         char err[24];
-        ota_local_transport_t transport =
-            (ota_local_transport_t)dks_ota_local_transport_for_carrier(carrier_is_ble(carrier));
         esp_err_t oerr = ota_mgr_local_begin(transport, bv->valuestring, (size_t)sz->valuedouble, sh->valuestring,
                                              token, sizeof(token), err, sizeof(err));
         cJSON_Delete(root);
@@ -702,9 +686,11 @@ esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json, cha
 
     if (strcmp(op, "ota_finish") == 0) {
         cJSON_Delete(root);
+        dks_ota_local_transport_t transport;
+        if (!dks_ota_local_transport_for_carrier(carrier, &transport)) {
+            return write_error_json("unknown_op", resp_buf, resp_size);
+        }
         char err[24];
-        ota_local_transport_t transport =
-            (ota_local_transport_t)dks_ota_local_transport_for_carrier(carrier_is_ble(carrier));
         if (ota_mgr_local_finish(transport, err, sizeof(err)) != ESP_OK) {
             return write_error_json(err[0] ? err : "ota_failed", resp_buf, resp_size);
         }
@@ -714,16 +700,16 @@ esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json, cha
 
     if (strcmp(op, "ota_abort") == 0) {
         cJSON_Delete(root);
-        ota_local_transport_t transport =
-            (ota_local_transport_t)dks_ota_local_transport_for_carrier(carrier_is_ble(carrier));
+        dks_ota_local_transport_t transport;
+        if (!dks_ota_local_transport_for_carrier(carrier, &transport)) {
+            return write_error_json("unknown_op", resp_buf, resp_size);
+        }
         ota_mgr_local_abort(transport);
         int n = snprintf(resp_buf, resp_size, "{\"ok\":true}");
         return (n > 0 && (size_t)n < resp_size) ? ESP_OK : ESP_ERR_NO_MEM;
     }
 
     if (strcmp(op, "configure") == 0) {
-        const dks_prov_carrier_t core_carrier = to_core_carrier(carrier);
-
         for (const cJSON *child = root->child; child != NULL; child = child->next) {
             if (!child->string) {
                 continue;
@@ -731,7 +717,7 @@ esp_err_t prov_mgr_handle_json(prov_carrier_t carrier, const char *req_json, cha
             if (strcmp(child->string, "op") == 0) {
                 continue;
             }
-            if (!dks_carrier_field_allowed(core_carrier, DKS_WIRELESS_ENABLED, child->string)) {
+            if (!dks_carrier_field_allowed(carrier, DKS_WIRELESS_ENABLED, child->string)) {
                 esp_err_t err = write_field_error_json("field_not_allowed", child->string, resp_buf, resp_size);
                 cJSON_Delete(root);
                 return err;

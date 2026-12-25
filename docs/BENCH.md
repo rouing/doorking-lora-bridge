@@ -459,6 +459,7 @@ Therefore, for **`B-2`**, **`B-3`**, **`B-4`**, **`B-14`** (`radio_at` with hard
 - **Procedure:**
   1. From Chrome/Edge Web Bluetooth, Android, and Windows, connect to a `p4-wifi6` bridge over BLE (Hosted VHCI to `ESP32-C5-MINI-1U`).
   2. Verify the 384-byte `S2SessionCmd0` payload succeeds over MTU 517 / GATT prepared writes, measure the 3072-bit SRP6a computation latency on ESP32-P4, verify setting `wifiPass` inside the encrypted Security 2 session, and confirm unencrypted `Control` writes are refused when `linked == 1`.
+  3. Send `0x01` and `0x02` frames as separate `Control` writes split inside the 3-byte header, at the header/payload boundary, and mid-payload; confirm both session setup and an encrypted command succeed, disconnect mid-frame then reconnect to confirm no stale bytes affect the next frame, and record the NimBLE host task stack high-water mark.
 - **Result:** `[ ] Pass` / `[ ] Fail`
 - **Notes (SRP6a ms on ESP32-P4, Chrome / Android / Windows results):**
 

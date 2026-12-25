@@ -229,8 +229,18 @@ static void test_ota_pq_sig_validation(void)
 
 static void test_ota_local_transport_and_ble_auth(void)
 {
-    TEST_ASSERT_EQUAL(DKS_OTA_LOCAL_TRANSPORT_BLE, dks_ota_local_transport_for_carrier(true));
-    TEST_ASSERT_EQUAL(DKS_OTA_LOCAL_TRANSPORT_LAN, dks_ota_local_transport_for_carrier(false));
+    dks_ota_local_transport_t transport = DKS_OTA_LOCAL_TRANSPORT_LAN;
+    TEST_ASSERT_TRUE(dks_ota_local_transport_for_carrier(DKS_CARRIER_BLE, &transport));
+    TEST_ASSERT_EQUAL(DKS_OTA_LOCAL_TRANSPORT_BLE, transport);
+    TEST_ASSERT_TRUE(dks_ota_local_transport_for_carrier(DKS_CARRIER_BLE_SEC2, &transport));
+    TEST_ASSERT_EQUAL(DKS_OTA_LOCAL_TRANSPORT_BLE, transport);
+    TEST_ASSERT_TRUE(dks_ota_local_transport_for_carrier(DKS_CARRIER_LAN, &transport));
+    TEST_ASSERT_EQUAL(DKS_OTA_LOCAL_TRANSPORT_LAN, transport);
+    TEST_ASSERT_TRUE(dks_ota_local_transport_for_carrier(DKS_CARRIER_LAN_SEC2, &transport));
+    TEST_ASSERT_EQUAL(DKS_OTA_LOCAL_TRANSPORT_LAN, transport);
+    TEST_ASSERT_FALSE(dks_ota_local_transport_for_carrier(DKS_CARRIER_UART, &transport));
+    TEST_ASSERT_FALSE(dks_ota_local_transport_for_carrier((dks_prov_carrier_t)99, &transport));
+    TEST_ASSERT_FALSE(dks_ota_local_transport_for_carrier(DKS_CARRIER_LAN, NULL));
 
     /* Unlinked BLE OTA write allowed regardless of Sec2 state */
     TEST_ASSERT_TRUE(dks_ota_ble_write_allowed(false, false));

@@ -70,11 +70,11 @@ static void test_session_open_decide_reasons(void)
 
     TEST_ASSERT_EQUAL(DKS_SESSION_OPEN_BUSY,
                       dks_session_open_decide(false, false, false, DKS_SESSION_OWNER_NONE, &reason));
-    TEST_ASSERT_EQUAL_STRING("busy", reason);
+    TEST_ASSERT_NULL(reason);
 
     TEST_ASSERT_EQUAL(DKS_SESSION_OPEN_BUSY,
                       dks_session_open_decide(false, false, false, DKS_SESSION_OWNER_SESSION, &reason));
-    TEST_ASSERT_EQUAL_STRING("busy", reason);
+    TEST_ASSERT_NULL(reason);
 }
 
 static void test_session_open_exec_order(void)

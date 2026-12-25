@@ -466,7 +466,7 @@ void app_main(void)
     init_mdns(&cfg);
     radio_txn_init();
     ota_mgr_init();
-    ESP_ERROR_CHECK(usb_serial_host_init(&cfg));
+    ESP_ERROR_CHECK(usb_serial_host_init());
     clock_trust_boot();
     clock_trust_start_sntp();
     ESP_ERROR_CHECK(admin_init());

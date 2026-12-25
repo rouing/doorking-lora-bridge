@@ -123,6 +123,7 @@ static bool validate_host_and_origin(httpd_req_t *req)
     }
     char bare_host[128] = {0};
 
+    bool ok = false;
     bool host_ok =
         dks_http_check_host(host_hdr, eth.has_ip ? eth.ip_str : NULL, hostname, bare_host, sizeof(bare_host));
     if (!host_ok && wifi.connected) {
@@ -130,7 +131,7 @@ static bool validate_host_and_origin(httpd_req_t *req)
     }
     if (!host_ok) {
         (void)send_json_error(req, "403 Forbidden", "host_not_allowed");
-        return false;
+        goto out;
     }
 
     char origin_hdr[160] = {0};
@@ -140,11 +141,14 @@ static bool validate_host_and_origin(httpd_req_t *req)
             httpd_req_get_hdr_value_str(req, "Origin", origin_hdr, sizeof(origin_hdr)) != ESP_OK ||
             !dks_http_check_origin(origin_hdr, bare_host)) {
             (void)send_json_error(req, "403 Forbidden", "origin_not_allowed");
-            return false;
+            goto out;
         }
     }
 
-    return true;
+    ok = true;
+out:
+    mbedtls_platform_zeroize(&cfg, sizeof(cfg));
+    return ok;
 }
 
 static esp_err_t handle_get_root(httpd_req_t *req)
@@ -213,12 +217,13 @@ static esp_err_t handle_post_cmd(httpd_req_t *req)
     char body[PROV_HTTP_MAX_BODY_LEN + 1U];
     size_t total_read = 0;
     if (recv_request_body(req, (uint8_t *)body, &total_read) != ESP_OK) {
+        mbedtls_platform_zeroize(body, sizeof(body));
         return ESP_OK;
     }
     body[total_read] = '\0';
 
     char resp_buf[PROV_HTTP_RESP_BUF_SIZE];
-    esp_err_t err = prov_mgr_handle_json(PROV_CARRIER_LAN, body, resp_buf, sizeof(resp_buf));
+    esp_err_t err = prov_mgr_handle_json(DKS_CARRIER_LAN, body, resp_buf, sizeof(resp_buf));
     mbedtls_platform_zeroize(body, sizeof(body));
     if (err != ESP_OK) {
         return send_json_error(req, "500 Internal Server Error", "internal_error");
@@ -409,12 +414,14 @@ static esp_err_t handle_post_sec2_session(httpd_req_t *req)
 
     size_t body_len = 0;
     if (read_sec2_body(req, body, PROV_HTTP_SEC2_MAX_BODY_LEN, &body_len) != ESP_OK) {
+        mbedtls_platform_zeroize(body, PROV_HTTP_SEC2_MAX_BODY_LEN);
         free(body);
         return ESP_OK;
     }
 
     dks_sec2_msg_type_t msg_type = sec2_mgr_classify_session_msg(body, body_len);
     if (msg_type == DKS_SEC2_MSG_INVALID) {
+        mbedtls_platform_zeroize(body, PROV_HTTP_SEC2_MAX_BODY_LEN);
         free(body);
         return send_json_error(req, "400 Bad Request", "sec2_invalid_payload");
     }
@@ -425,6 +432,7 @@ static esp_err_t handle_post_sec2_session(httpd_req_t *req)
 
     sec2_mgr_reply_t rep;
     sec2_mgr_handle_request(DKS_SEC2_TRANSPORT_LAN, cookie_present, cookie_val, msg_type, body, body_len, &rep);
+    mbedtls_platform_zeroize(body, PROV_HTTP_SEC2_MAX_BODY_LEN);
     free(body);
 
     esp_err_t res = send_sec2_reply(req, &rep);
@@ -441,6 +449,7 @@ static esp_err_t handle_post_sec2_cmd(httpd_req_t *req)
 
     size_t body_len = 0;
     if (read_sec2_body(req, body, PROV_HTTP_SEC2_MAX_BODY_LEN, &body_len) != ESP_OK) {
+        mbedtls_platform_zeroize(body, PROV_HTTP_SEC2_MAX_BODY_LEN);
         free(body);
         return ESP_OK;
     }
@@ -452,6 +461,7 @@ static esp_err_t handle_post_sec2_cmd(httpd_req_t *req)
     sec2_mgr_reply_t rep;
     sec2_mgr_handle_request(DKS_SEC2_TRANSPORT_LAN, cookie_present, cookie_val, DKS_SEC2_MSG_APP_CMD, body, body_len,
                             &rep);
+    mbedtls_platform_zeroize(body, PROV_HTTP_SEC2_MAX_BODY_LEN);
     free(body);
 
     esp_err_t res = send_sec2_reply(req, &rep);
@@ -525,7 +535,7 @@ static esp_err_t handle_post_ota(httpd_req_t *req)
 
     uint8_t *buf = (uint8_t *)malloc(PROV_HTTP_OTA_BUF_BYTES);
     if (!buf) {
-        ota_mgr_local_abort(OTA_LOCAL_TRANSPORT_LAN);
+        ota_mgr_local_abort(DKS_OTA_LOCAL_TRANSPORT_LAN);
         return send_json_error(req, "500 Internal Server Error", "internal_error");
     }
 
@@ -541,7 +551,7 @@ static esp_err_t handle_post_ota(httpd_req_t *req)
         }
         if (esp_timer_get_time() >= deadline_us) {
             free(buf);
-            ota_mgr_local_abort(OTA_LOCAL_TRANSPORT_LAN);
+            ota_mgr_local_abort(DKS_OTA_LOCAL_TRANSPORT_LAN);
             httpd_resp_set_hdr(req, "Connection", "close");
             (void)send_json_error(req, "408 Request Timeout", "request_timeout");
             return ESP_FAIL;
@@ -551,7 +561,7 @@ static esp_err_t handle_post_ota(httpd_req_t *req)
         if (r == HTTPD_SOCK_ERR_TIMEOUT) {
             if (++timeouts >= PROV_HTTP_OTA_MAX_TIMEOUTS) {
                 free(buf);
-                ota_mgr_local_abort(OTA_LOCAL_TRANSPORT_LAN);
+                ota_mgr_local_abort(DKS_OTA_LOCAL_TRANSPORT_LAN);
                 httpd_resp_set_hdr(req, "Connection", "close");
                 (void)send_json_error(req, "408 Request Timeout", "request_timeout");
                 return ESP_FAIL;
@@ -560,15 +570,15 @@ static esp_err_t handle_post_ota(httpd_req_t *req)
         }
         if (r <= 0) {
             free(buf);
-            ota_mgr_local_abort(OTA_LOCAL_TRANSPORT_LAN);
+            ota_mgr_local_abort(DKS_OTA_LOCAL_TRANSPORT_LAN);
             return ESP_FAIL; /* socket is dead; httpd closes it */
         }
         timeouts = 0U;
         size_t expected = 0U;
-        if (ota_mgr_local_write(OTA_LOCAL_TRANSPORT_LAN, offset, buf, (size_t)r, &expected, err, sizeof(err)) !=
+        if (ota_mgr_local_write(DKS_OTA_LOCAL_TRANSPORT_LAN, offset, buf, (size_t)r, &expected, err, sizeof(err)) !=
             ESP_OK) {
             free(buf);
-            ota_mgr_local_abort(OTA_LOCAL_TRANSPORT_LAN);
+            ota_mgr_local_abort(DKS_OTA_LOCAL_TRANSPORT_LAN);
             httpd_resp_set_hdr(req, "Connection", "close");
             (void)send_json_error(req, "400 Bad Request", err[0] ? err : "ota_failed");
             return ESP_FAIL;
@@ -581,7 +591,7 @@ static esp_err_t handle_post_ota(httpd_req_t *req)
     }
     free(buf);
 
-    if (ota_mgr_local_finish(OTA_LOCAL_TRANSPORT_LAN, err, sizeof(err)) != ESP_OK) {
+    if (ota_mgr_local_finish(DKS_OTA_LOCAL_TRANSPORT_LAN, err, sizeof(err)) != ESP_OK) {
         return send_json_error(req, "400 Bad Request", err[0] ? err : "ota_failed");
     }
     httpd_resp_set_type(req, "application/json");

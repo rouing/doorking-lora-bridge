@@ -91,7 +91,7 @@ static esp_err_t dks_prov_ep_handler(uint32_t session_id, const uint8_t *inbuf, 
 {
     (void)session_id;
     dks_sec2_transport_t t = *(const dks_sec2_transport_t *)priv_data;
-    prov_carrier_t carrier = (t == DKS_SEC2_TRANSPORT_BLE) ? PROV_CARRIER_BLE_SEC2 : PROV_CARRIER_LAN_SEC2;
+    dks_prov_carrier_t carrier = (t == DKS_SEC2_TRANSPORT_BLE) ? DKS_CARRIER_BLE_SEC2 : DKS_CARRIER_LAN_SEC2;
 
     if (!inbuf || inlen <= 0 || (size_t)inlen > SEC2_MAX_REQ_JSON || !outbuf || !outlen) {
         return ESP_ERR_INVALID_ARG;

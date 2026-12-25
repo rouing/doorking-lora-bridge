@@ -188,7 +188,10 @@ static void cmd_radio_txn(const char *const *cmds, size_t count)
 static const char *e220_err_sentence(const char *code)
 {
     if (strcmp(code, "e220_readback_failed") == 0) {
-        return "the stick accepted the write, but its settings could not be read back";
+        return "the stick accepted the write, but its settings could not be confirmed; read the radio again";
+    }
+    if (strcmp(code, "radio_update_mode") == 0) {
+        return "the stick is in firmware update mode; unplug it and plug it back in";
     }
     if (strcmp(code, "e220_no_reply") == 0) {
         return "no reply from the E220 module; flip the SH-L1A switch to Config mode and retry";
@@ -201,6 +204,9 @@ static const char *e220_err_sentence(const char *code)
     }
     if (strcmp(code, "usb_disconnected") == 0) {
         return "no USB radio stick connected";
+    }
+    if (strcmp(code, "serial_unavailable") == 0) {
+        return "the USB radio stick is attached, but its serial port is not ready; try again shortly";
     }
     if (strcmp(code, "restart_pending") == 0) {
         return "a restart or OTA update is pending";

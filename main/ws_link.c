@@ -840,6 +840,7 @@ static void ws_supervisor_task(void *arg)
 
         bool ever_authenticated = false;
         bool last_serial_ready = false;
+        uint32_t last_unplug_count = 0;
         bool last_is_wifi = false;
         const char *last_radio_state = "ok";
         bool status_dirty = false;
@@ -911,6 +912,7 @@ static void ws_supervisor_task(void *arg)
                 bool cur_is_wifi = false;
                 ws_link_get_active_link(&cur_is_wifi, NULL);
                 last_serial_ready = usb.connected;
+                last_unplug_count = usb.unplug_count;
                 last_is_wifi = cur_is_wifi;
                 last_radio_state = radio_txn_get_state_str();
                 status_dirty = false;
@@ -924,12 +926,13 @@ static void ws_supervisor_task(void *arg)
             ws_link_get_active_link(&cur_is_wifi, NULL);
 
             bool serial_changed = (usb.connected != last_serial_ready);
-            bool usb_just_disconnected = (last_serial_ready && !usb.connected);
+            bool usb_just_disconnected = (usb.unplug_count != last_unplug_count);
             const char *cur_radio_state = radio_txn_get_state_str();
             bool radio_changed = (strcmp(cur_radio_state, last_radio_state) != 0);
             bool state_changed = serial_changed || (cur_is_wifi != last_is_wifi) || radio_changed;
 
             if (usb_just_disconnected) {
+                last_unplug_count = usb.unplug_count;
                 wdt_mutex_take(s_state_mutex, "s_state_mutex");
                 s_at_matcher_reset = true;
                 xSemaphoreGive(s_state_mutex);

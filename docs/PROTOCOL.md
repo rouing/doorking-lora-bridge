@@ -192,7 +192,7 @@ ESP-IDF v6.1.1's `transport_ws.c` (`:782-790`) delivers WebSocket payload bytes 
   ```json
   {"type":"session_ack","id":42,"state":"busy","reason":"radio_command"}
   ```
-  Supported `reason` values from Wave F5 are `"radio_command"`, `"radio_update_mode"`, and `"restarting"` (plus `"stick_update"`, `"stick_replug_needed"`, and `"radio_unconfirmed"` reserved for conditional Wave F9).
+  Supported `reason` values from Wave F5 are `"radio_command"`, `"radio_update_mode"`, and `"restarting"` (plus `"stick_update"`, `"stick_replug_needed"`, and `"radio_unconfirmed"` reserved for conditional Wave F9). `reason` is omitted when none of the listed values applies.
 - **Closing a session and 4,000 ms drain bound (`{"type":"session","state":"closed","id":<int>}`, `close_drain.c`):**
   - The bridge writes already-received server bytes to USB serial, discards incoming serial bytes, releases `SESSION`, and replies `{"type":"session_ack","id":<int>,"state":"closed"}`.
   - **Bounded drain:** Drain takes at most `4,000 ms` from receipt of `closed` and aborts immediately on the first USB serial write timeout after `closed`. Any remaining unwritten bytes are discarded, added to `dropped`, reported as `{"type":"error","code":"serial_write_timeout"}`, and followed immediately by `session_ack` `closed`.
@@ -797,7 +797,7 @@ Replace the legacy 5 s and 15 s BOOT button holds on Waveshare ESP32-P4 boards w
 ### 7.1 Serial Owner Token (`AD-16`, `INV-11`)
 - **Single owner state:** `main/usb_serial_host.c` maintains one owner enum `s_owner` with values **`NONE`**, **`SESSION`**, and **`RCT`** (plus `STICK` reserved for conditional Wave F9) and a nonzero monotonic `uint32_t` token counter guarded by `s_dev_mutex` and spinlock `s_stats_lock`.
 - **Non-blocking acquire and token-checked writes:**
-  - `usb_serial_host_acquire(owner, &token)` attempts `s_dev_mutex` with `0` wait, returning `session_open` if `SESSION` owns the port or `busy` if `RCT` owns the port or `s_dev_mutex` is contended.
+  - `usb_serial_host_acquire(owner, &token)` attempts `s_dev_mutex` with `0` wait, returning `session_open` if `SESSION` owns the port or `busy` if no stick is ready, `RCT` owns the port, or `s_dev_mutex` is contended.
   - `usb_serial_host_write(token, data, len, timeout_ms)` verifies under `s_dev_mutex` that `token` matches the active owner token before performing a USB CDC-ACM bulk transfer.
   - `usb_serial_host_release(token)` invalidates the token under `s_stats_lock` without blocking; if a blocking USB write is currently in flight under `s_dev_mutex`, it sets `release_pending = true` so the writer finishes the transfer and clears ownership cleanly upon exit.
 - **Lock-free USB RX callback (`AD-16`, `AD-37`, `D-53`):**
@@ -846,7 +846,7 @@ Every RCT evaluates these pre-checks in order before writing a single byte:
 1. **Enter (`+++\r\n` -> Exact Entry Reply + `300 ms` Silence):**
    - Flush RX buffer, mark `rct_in_progress = true` in `RTC_NOINIT_ATTR` (`radio` reported as `"busy"` in live `status`), and write `+++\r\n` (`2B 2B 2B 0D 0A`, no guard time).
    - Collect RX bytes for up to `1,500 ms`.
-   - **`3F 3E` Update-Mode Detection (`WF-1`):** If the received bytes start with `3F 3E` (`?>`), the stick is in bootloader firmware-update mode (entered by holding `KEY` while plugging the stick in). Firmware writes nothing more, sets `radio = "unknown"`, latches `update_mode = true` in `RTC_NOINIT_ATTR`, releases `RCT`, and returns `radio_update_mode`. All subsequent RCTs return `radio_update_mode` and all `session open` requests return `session_ack` `busy` (`"reason":"radio_update_mode"`) until the stick is physically unplugged and plugged back in without holding `KEY`.
+   - **`3F 3E` Update-Mode Detection (`WF-1`):** If the received bytes start with `3F 3E` (`?>`), the stick is in bootloader firmware-update mode (entered by holding `KEY` while plugging the stick in). Firmware writes nothing more, sets `radio = "unknown"`, latches `update_mode = true` in `RTC_NOINIT_ATTR`, releases `RCT`, and returns `radio_update_mode`. All subsequent RCTs and E220 operations return `radio_update_mode` and all `session open` requests return `session_ack` `busy` (`"reason":"radio_update_mode"`) until the stick is physically unplugged and plugged back in without holding `KEY`.
    - **Exact Entry Confirmation + `300 ms` Silence:** Entry succeeds (`state = IN_AT`) **only** when the bytes received within `1,500 ms` equal the profile's exact `entry_reply` (or exact `already_in_at_reply`) as the **first and only** bytes since `+++\r\n`, and **zero additional bytes** arrive during the `300 ms` silence window following the complete reply (even if the reply arrived split across multiple USB bulk IN packets).
    - **Unconfirmed Entry (`radio_no_entry_reply`):** If zero bytes arrive within `1,500 ms`, any unexpected byte arrives before or after the entry reply, only a partial reply arrives by `1,500 ms`, or any byte arrives during the `300 ms` silence window, firmware writes nothing more (never `AT+EXIT\r\n`), sets `radio = "unknown"`, releases `RCT`, and returns `radio_no_entry_reply`.
 2. **Commands (`state == IN_AT` only):**

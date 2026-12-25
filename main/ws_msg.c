@@ -1017,7 +1017,9 @@ void handle_control_json(const char *json_str)
                 } else if (st == DKS_SESSION_OPEN_BUSY) {
                     cJSON *ack = dks_proto_build_session_ack(req_id, "busy");
                     if (ack) {
-                        cJSON_AddStringToObject(ack, "reason", reason ? reason : "busy");
+                        if (reason != NULL) {
+                            cJSON_AddStringToObject(ack, "reason", reason);
+                        }
                         (void)ws_msg_enqueue_cjson(DKS_TEXT_PRIO_1_AUTH_HELLO_ACK, ack);
                         cJSON_Delete(ack);
                     }

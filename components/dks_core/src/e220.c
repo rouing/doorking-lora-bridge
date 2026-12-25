@@ -43,30 +43,43 @@ bool dks_e220_decode_read_reply(const uint8_t buf[14], dks_e220_cfg_t *out)
     return true;
 }
 
+static void encode_writable_regs(const dks_e220_cfg_t *cfg, uint8_t regs[6])
+{
+    regs[0] = (uint8_t)(cfg->address >> 8);
+    regs[1] = (uint8_t)(cfg->address & 0xFFU);
+    regs[2] = (uint8_t)((clamp_u8(cfg->baud_idx, 7U) << 5) | (clamp_u8(cfg->parity_idx, 3U) << 3) |
+                        clamp_u8(cfg->air_rate_idx, 7U));
+    regs[3] = (uint8_t)((clamp_u8(cfg->packet_size_idx, 3U) << 6) | ((cfg->channel_rssi ? 1U : 0U) << 5) |
+                        clamp_u8(cfg->power_idx, 3U));
+    regs[4] = cfg->channel;
+    regs[5] =
+        (uint8_t)(((cfg->rssi_byte ? 1U : 0U) << 7) | ((cfg->fixed_mode ? 1U : 0U) << 6) | ((cfg->lbt ? 1U : 0U) << 4) |
+                  ((cfg->wor_tx ? 1U : 0U) << 3) | clamp_u8(cfg->wor_cycle_idx, 7U));
+}
+
 void dks_e220_encode_write_req(const dks_e220_cfg_t *cfg, uint8_t out[11])
 {
     if (cfg == NULL || out == NULL) {
         return;
     }
-    uint8_t sp1 = (uint8_t)((clamp_u8(cfg->baud_idx, 7U) << 5) | (clamp_u8(cfg->parity_idx, 3U) << 3) |
-                            clamp_u8(cfg->air_rate_idx, 7U));
-    uint8_t sp2 = (uint8_t)((clamp_u8(cfg->packet_size_idx, 3U) << 6) | ((cfg->channel_rssi ? 1U : 0U) << 5) |
-                            clamp_u8(cfg->power_idx, 3U));
-    uint8_t opt =
-        (uint8_t)(((cfg->rssi_byte ? 1U : 0U) << 7) | ((cfg->fixed_mode ? 1U : 0U) << 6) | ((cfg->lbt ? 1U : 0U) << 4) |
-                  ((cfg->wor_tx ? 1U : 0U) << 3) | clamp_u8(cfg->wor_cycle_idx, 7U));
-
     out[0] = 0xC0U;
     out[1] = 0x00U;
     out[2] = 0x08U;
-    out[3] = (uint8_t)(cfg->address >> 8);
-    out[4] = (uint8_t)(cfg->address & 0xFFU);
-    out[5] = sp1;
-    out[6] = sp2;
-    out[7] = cfg->channel;
-    out[8] = opt;
+    encode_writable_regs(cfg, &out[3]);
     out[9] = (uint8_t)(cfg->key >> 8);
     out[10] = (uint8_t)(cfg->key & 0xFFU);
+}
+
+bool dks_e220_cfg_matches_written(const dks_e220_cfg_t *want, const dks_e220_cfg_t *readback)
+{
+    if (want == NULL || readback == NULL) {
+        return false;
+    }
+    uint8_t want_regs[6];
+    uint8_t rb_regs[6];
+    encode_writable_regs(want, want_regs);
+    encode_writable_regs(readback, rb_regs);
+    return memcmp(want_regs, rb_regs, sizeof(want_regs)) == 0;
 }
 
 bool dks_e220_validate_write_reply(const uint8_t buf[11])

@@ -876,7 +876,7 @@ static void handle_ndjson_line(int in_fd)
     }
 
     s_line_buf[len] = '\0';
-    if (prov_mgr_handle_json(PROV_CARRIER_UART, s_line_buf, s_resp_buf, sizeof(s_resp_buf) - 2U) != ESP_OK) {
+    if (prov_mgr_handle_json(DKS_CARRIER_UART, s_line_buf, s_resp_buf, sizeof(s_resp_buf) - 2U) != ESP_OK) {
         snprintf(s_resp_buf, sizeof(s_resp_buf) - 2U, "{\"ok\":false,\"error\":\"internal_error\"}");
     }
     mbedtls_platform_zeroize(s_line_buf, sizeof(s_line_buf));

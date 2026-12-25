@@ -48,13 +48,8 @@ static uint64_t rct_now_ms(void *ctx)
 
 static bool rct_is_disconnected(void *ctx)
 {
-    rct_io_ctx_t *c = (rct_io_ctx_t *)ctx;
-    if (c != NULL && c->acquired && c->token != 0) {
-        return !usb_serial_host_is_token_connected(c->token);
-    }
-    usb_host_status_t st;
-    usb_serial_host_get_status(&st);
-    return !st.connected;
+    const rct_io_ctx_t *c = (const rct_io_ctx_t *)ctx;
+    return !usb_serial_host_is_token_connected(c->token);
 }
 
 static int rct_write(void *ctx, const uint8_t *buf, size_t len)
@@ -184,7 +179,12 @@ dks_rct_err_t radio_txn_run(const char *const *cmds, size_t count, bool console_
     };
 
     bool session_holds = false;
-    if (!rct_acquire(&ctx, &session_holds)) {
+    bool acquired = rct_acquire(&ctx, &session_holds);
+    usb_host_status_t usb;
+    usb_serial_host_get_status(&usb);
+    /* No stick: fall through so dks_at_txn_run reports profile/serial_unavailable in contract order.
+     * rct_write refuses an unacquired ctx, so nothing can be sent. */
+    if (!acquired && (session_holds || usb.connected)) {
         memset(out, 0, sizeof(*out));
         out->err = session_holds ? DKS_RCT_ERR_SESSION_OPEN : DKS_RCT_ERR_BUSY;
         out->radio_state = radio_txn_get_state();
@@ -335,6 +335,10 @@ static esp_err_t e220_run(e220_body_fn body, void *arg, char *err_out, size_t er
         e220_set_err(err_out, err_cap, "restart_pending");
         return ESP_ERR_INVALID_STATE;
     }
+    if (radio_txn_is_update_mode()) {
+        e220_set_err(err_out, err_cap, "radio_update_mode");
+        return ESP_ERR_INVALID_STATE;
+    }
 
     rct_io_ctx_t ctx = {
         .token = 0,
@@ -346,7 +350,15 @@ static esp_err_t e220_run(e220_body_fn body, void *arg, char *err_out, size_t er
     if (!rct_acquire(&ctx, &session_holds)) {
         usb_host_status_t st;
         usb_serial_host_get_status(&st);
-        e220_set_err(err_out, err_cap, session_holds ? "session_open" : (!st.connected ? "usb_disconnected" : "busy"));
+        const char *reason = "busy";
+        if (session_holds) {
+            reason = "session_open";
+        } else if (!st.attached) {
+            reason = "usb_disconnected";
+        } else if (!st.connected) {
+            reason = "serial_unavailable";
+        }
+        e220_set_err(err_out, err_cap, reason);
         return ESP_ERR_INVALID_STATE;
     }
 
@@ -360,8 +372,25 @@ static esp_err_t e220_run(e220_body_fn body, void *arg, char *err_out, size_t er
     }
 
     /* Unconditional restore of the DoorKing line coding (19200 8N1) before releasing. */
-    if (usb_serial_host_set_baud(ctx.token, DKS_FIXED_BAUD_RATE) != ESP_OK) {
-        ESP_LOGW("radio_txn", "failed to restore %u baud after E220 op", (unsigned)DKS_FIXED_BAUD_RATE);
+    bool restored = false;
+    for (int attempt = 0; attempt < 3; attempt++) {
+        feed_wdt_if_subscribed(&ctx);
+        if (attempt > 0) {
+            vTaskDelay(pdMS_TO_TICKS(50));
+        }
+        if (usb_serial_host_set_baud(ctx.token, DKS_FIXED_BAUD_RATE) == ESP_OK) {
+            restored = true;
+            break;
+        }
+    }
+    if (!restored) {
+        ESP_LOGE("radio_txn", "failed to restore %u baud after E220 op; requesting line recovery",
+                 (unsigned)DKS_FIXED_BAUD_RATE);
+        usb_serial_host_request_line_recovery(ctx.token);
+        if (res == ESP_OK) {
+            res = ESP_FAIL;
+            err = "serial_unavailable";
+        }
     }
     usb_serial_host_rct_flush(ctx.token);
     rct_release(&ctx);
@@ -440,7 +469,12 @@ static esp_err_t e220_write_body(rct_io_ctx_t *ctx, void *varg, const char **err
     vTaskDelay(pdMS_TO_TICKS(100));
     esp_err_t r = e220_do_read(ctx, &rb, true, err);
     if (r == ESP_OK) {
-        *a->out = rb;
+        if (dks_e220_cfg_matches_written(&want, &rb)) {
+            *a->out = rb;
+        } else {
+            *err = "e220_readback_failed";
+            r = ESP_ERR_INVALID_RESPONSE;
+        }
     } else {
         *err = "e220_readback_failed";
     }

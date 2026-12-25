@@ -6,7 +6,6 @@
 #include "esp_err.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/stream_buffer.h"
-#include "config_store.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -19,6 +18,7 @@ typedef enum {
 } usb_serial_owner_t;
 
 typedef struct {
+    bool attached;
     bool connected;
     uint16_t vid;
     uint16_t pid;
@@ -29,13 +29,15 @@ typedef struct {
     uint64_t rx_bytes;
     uint64_t tx_bytes;
     uint32_t rx_overflow_drops;
+    uint32_t unplug_count;
 } usb_host_status_t;
 
-esp_err_t usb_serial_host_init(const bridge_config_t *cfg);
+esp_err_t usb_serial_host_init(void);
 esp_err_t usb_serial_host_acquire(usb_serial_owner_t owner, uint32_t *token_out);
 void usb_serial_host_release(uint32_t token);
 /* RCT-only: temporarily change line coding to `baud` 8N1. Caller MUST restore DKS_FIXED_BAUD_RATE before release. */
 esp_err_t usb_serial_host_set_baud(uint32_t token, uint32_t baud);
+void usb_serial_host_request_line_recovery(uint32_t token);
 esp_err_t usb_serial_host_write(uint32_t token, const uint8_t *data, size_t len, uint32_t timeout_ms);
 usb_serial_owner_t usb_serial_host_get_owner(void);
 bool usb_serial_host_txn_active(void);

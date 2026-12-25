@@ -75,6 +75,8 @@ static char s_ble_name[24];
 
 static char s_rx_buf[BLE_RX_BUF_SIZE];
 static size_t s_rx_len = 0;
+/* Shared dispatch buffer for both plain-text/JSON and Sec2 paths (sequential on NimBLE host task). */
+static char s_rx_dispatch_buf[BLE_RX_BUF_SIZE];
 
 static uint8_t s_ble_sec2_rx_buf[BLE_RX_BUF_SIZE];
 static uint8_t s_ble_sec2_hdr[3];
@@ -89,30 +91,25 @@ static bool s_cached_info_valid = false;
 
 static void start_advertising(void);
 
-/* Guards s_conn_handle, s_rx_len and the sec2 RX framing state against start/stop (supervisor,
- * admin, console tasks) racing the NimBLE host task. Copy/reset only: never held across
- * blocking or NimBLE calls. */
+/* Guards s_conn_handle, s_rx_buf/s_rx_len, sec2 RX state/buffer, and s_cached_info* against
+ * start/stop (supervisor, admin, console tasks) racing the NimBLE host task. Bounded, non-blocking
+ * copy/scan/zeroize only (including os_mbuf_copydata); no FreeRTOS, logging, notify or allocation calls. */
 static portMUX_TYPE s_ble_state_mux = portMUX_INITIALIZER_UNLOCKED;
 
 static void reset_sec2_rx_locked(void)
 {
+    mbedtls_platform_zeroize(s_ble_sec2_rx_buf, sizeof(s_ble_sec2_rx_buf));
     s_ble_sec2_hdr_have = 0;
     s_ble_sec2_rx_ch = 0;
     s_ble_sec2_expected = 0;
     s_ble_sec2_have = 0;
 }
 
-static void reset_sec2_rx(void)
-{
-    portENTER_CRITICAL(&s_ble_state_mux);
-    reset_sec2_rx_locked();
-    portEXIT_CRITICAL(&s_ble_state_mux);
-}
-
-/* Reset RX line buffer length and sec2 framing atomically. */
+/* Reset and wipe RX line buffer and sec2 framing atomically. */
 static void reset_all_rx(void)
 {
     portENTER_CRITICAL(&s_ble_state_mux);
+    mbedtls_platform_zeroize(s_rx_buf, sizeof(s_rx_buf));
     s_rx_len = 0;
     reset_sec2_rx_locked();
     portEXIT_CRITICAL(&s_ble_state_mux);
@@ -135,9 +132,11 @@ static uint16_t get_conn_handle(void)
 
 static void clear_cached_info(void)
 {
+    portENTER_CRITICAL(&s_ble_state_mux);
     s_cached_info_valid = false;
     s_cached_info_len = 0;
     s_cached_info[0] = '\0';
+    portEXIT_CRITICAL(&s_ble_state_mux);
 }
 
 static bool is_complete_json_object(const char *buf, size_t len)
@@ -246,7 +245,7 @@ static void send_sec2_channel_reply(uint8_t ch, const sec2_mgr_reply_t *rep)
 static void process_rx_command(const char *cmd_str)
 {
     char resp[BLE_RESP_BUF_SIZE];
-    esp_err_t err = prov_mgr_handle_json(PROV_CARRIER_BLE, cmd_str, resp, sizeof(resp) - 2);
+    esp_err_t err = prov_mgr_handle_json(DKS_CARRIER_BLE, cmd_str, resp, sizeof(resp) - 2);
     if (err != ESP_OK) {
         snprintf(resp, sizeof(resp) - 2, "{\"ok\":false,\"error\":\"internal_error\"}");
     }
@@ -266,16 +265,32 @@ static int gatt_info_access_cb(uint16_t conn_handle, uint16_t attr_handle, struc
         return BLE_ATT_ERR_UNLIKELY;
     }
 
-    if (!s_cached_info_valid) {
-        if (prov_mgr_build_info_json(s_cached_info, sizeof(s_cached_info), false) != ESP_OK) {
+    char info_buf[BLE_RESP_BUF_SIZE];
+    size_t info_len = 0;
+
+    portENTER_CRITICAL(&s_ble_state_mux);
+    bool valid = s_cached_info_valid;
+    if (valid) {
+        info_len = s_cached_info_len;
+        memcpy(info_buf, s_cached_info, info_len);
+        info_buf[info_len] = '\0';
+    }
+    portEXIT_CRITICAL(&s_ble_state_mux);
+
+    if (!valid) {
+        if (prov_mgr_build_info_json(info_buf, sizeof(info_buf), false) != ESP_OK) {
             clear_cached_info();
             return BLE_ATT_ERR_UNLIKELY;
         }
-        s_cached_info_len = strlen(s_cached_info);
+        info_len = strlen(info_buf);
+        portENTER_CRITICAL(&s_ble_state_mux);
+        memcpy(s_cached_info, info_buf, info_len + 1U);
+        s_cached_info_len = info_len;
         s_cached_info_valid = true;
+        portEXIT_CRITICAL(&s_ble_state_mux);
     }
 
-    int rc = os_mbuf_append(ctxt->om, s_cached_info, (uint16_t)s_cached_info_len);
+    int rc = os_mbuf_append(ctxt->om, info_buf, (uint16_t)info_len);
     return (rc == 0) ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
 }
 
@@ -296,11 +311,16 @@ static int gatt_ctrl_access_cb(uint16_t conn_handle, uint16_t attr_handle, struc
 
     if (config_store_is_linked()) {
         size_t off = 0U;
+        const char *err_code = NULL;
+        size_t payload_len = 0; /* nonzero once a full frame is in s_rx_dispatch_buf */
+
+        portENTER_CRITICAL(&s_ble_state_mux);
         if (s_ble_sec2_hdr_have < 3U) {
             size_t need = 3U - s_ble_sec2_hdr_have;
             size_t take = (om_len < need) ? (size_t)om_len : need;
             if (os_mbuf_copydata(ctxt->om, 0, (int)take, s_ble_sec2_hdr + s_ble_sec2_hdr_have) != 0) {
-                reset_sec2_rx();
+                reset_sec2_rx_locked();
+                portEXIT_CRITICAL(&s_ble_state_mux);
                 return BLE_ATT_ERR_UNLIKELY;
             }
             s_ble_sec2_hdr_have += take;
@@ -310,122 +330,141 @@ static int gatt_ctrl_access_cb(uint16_t conn_handle, uint16_t attr_handle, struc
                 s_ble_sec2_rx_ch = s_ble_sec2_hdr[0];
                 s_ble_sec2_expected = (uint16_t)(((uint16_t)s_ble_sec2_hdr[1] << 8) | (uint16_t)s_ble_sec2_hdr[2]);
                 if (s_ble_sec2_rx_ch != 0x01U && s_ble_sec2_rx_ch != 0x02U) {
-                    reset_sec2_rx();
-                    const char *auth_err = "{\"ok\":false,\"error\":\"auth_required\"}\n";
-                    send_notify_chunked(auth_err, strlen(auth_err));
-                    return 0;
-                }
-                if (s_ble_sec2_expected == 0U || s_ble_sec2_expected > BLE_RX_BUF_SIZE) {
-                    uint8_t bad_ch = s_ble_sec2_rx_ch;
-                    const char *err_code =
-                        (s_ble_sec2_expected > BLE_RX_BUF_SIZE) ? "request_too_large" : "sec2_invalid_payload";
-                    reset_sec2_rx();
-                    sec2_mgr_reply_t err_rep = {.http_status = 400, .error_code = err_code};
-                    send_sec2_channel_reply(bad_ch, &err_rep);
-                    return 0;
+                    err_code = "auth_required";
+                } else if (s_ble_sec2_expected > BLE_RX_BUF_SIZE) {
+                    err_code = "request_too_large";
+                } else if (s_ble_sec2_expected == 0U) {
+                    err_code = "sec2_invalid_payload";
                 }
             }
         }
-
-        if (off < (size_t)om_len) {
+        if (err_code == NULL && off < (size_t)om_len) {
             size_t avail = (size_t)om_len - off;
-            size_t rem = (size_t)s_ble_sec2_expected - s_ble_sec2_have;
-            if (avail > rem) {
-                uint8_t bad_ch = s_ble_sec2_rx_ch;
-                reset_sec2_rx();
-                sec2_mgr_reply_t err_rep = {.http_status = 400, .error_code = "sec2_invalid_payload"};
-                send_sec2_channel_reply(bad_ch, &err_rep);
-                return 0;
-            }
-            if (os_mbuf_copydata(ctxt->om, (int)off, (int)avail, s_ble_sec2_rx_buf + s_ble_sec2_have) != 0) {
-                reset_sec2_rx();
+            if (avail > (size_t)s_ble_sec2_expected - s_ble_sec2_have) {
+                err_code = "sec2_invalid_payload";
+            } else if (os_mbuf_copydata(ctxt->om, (int)off, (int)avail, s_ble_sec2_rx_buf + s_ble_sec2_have) != 0) {
+                reset_sec2_rx_locked();
+                portEXIT_CRITICAL(&s_ble_state_mux);
                 return BLE_ATT_ERR_UNLIKELY;
+            } else {
+                s_ble_sec2_have += avail;
             }
-            s_ble_sec2_have += avail;
         }
+        const uint8_t ch = s_ble_sec2_rx_ch;
+        if (err_code != NULL) {
+            reset_sec2_rx_locked();
+        } else if (s_ble_sec2_hdr_have == 3U && s_ble_sec2_have == (size_t)s_ble_sec2_expected) {
+            payload_len = s_ble_sec2_have;
+            memcpy(s_rx_dispatch_buf, s_ble_sec2_rx_buf, payload_len);
+            reset_sec2_rx_locked();
+        }
+        portEXIT_CRITICAL(&s_ble_state_mux);
 
-        if (s_ble_sec2_hdr_have < 3U || s_ble_sec2_have < (size_t)s_ble_sec2_expected) {
+        if (err_code != NULL && ch != 0x01U && ch != 0x02U) {
+            /* Not a Sec2 client: reply in plain newline-delimited JSON. */
+            const char *auth_err = "{\"ok\":false,\"error\":\"auth_required\"}\n";
+            send_notify_chunked(auth_err, strlen(auth_err));
+            return 0;
+        }
+        if (err_code != NULL) {
+            sec2_mgr_reply_t err_rep = {.http_status = 400, .error_code = err_code};
+            send_sec2_channel_reply(ch, &err_rep);
+            return 0;
+        }
+        if (payload_len == 0U) {
             return 0;
         }
 
-        uint8_t ch = s_ble_sec2_rx_ch;
-        size_t payload_len = (size_t)s_ble_sec2_expected;
-        reset_sec2_rx();
-
-        if (ch == 0x01U) {
-            dks_sec2_msg_type_t mtype = sec2_mgr_classify_session_msg(s_ble_sec2_rx_buf, payload_len);
-            if (mtype == DKS_SEC2_MSG_INVALID) {
-                sec2_mgr_reply_t err_rep = {.http_status = 400, .error_code = "sec2_invalid_payload"};
-                send_sec2_channel_reply(0x01U, &err_rep);
-                mbedtls_platform_zeroize(s_ble_sec2_rx_buf, payload_len);
-                return 0;
-            }
-            uint32_t cur_cookie = sec2_mgr_get_session_cookie(DKS_SEC2_TRANSPORT_BLE);
-            sec2_mgr_reply_t rep;
-            sec2_mgr_handle_request(DKS_SEC2_TRANSPORT_BLE, (mtype != DKS_SEC2_MSG_CMD0) && (cur_cookie != 0U),
-                                    cur_cookie, mtype, s_ble_sec2_rx_buf, payload_len, &rep);
-            mbedtls_platform_zeroize(s_ble_sec2_rx_buf, payload_len);
-            send_sec2_channel_reply(0x01U, &rep);
-            free(rep.outbuf);
-            return 0;
+        uint8_t *frame = (uint8_t *)s_rx_dispatch_buf;
+        dks_sec2_msg_type_t mtype =
+            (ch == 0x01U) ? sec2_mgr_classify_session_msg(frame, payload_len) : DKS_SEC2_MSG_APP_CMD;
+        sec2_mgr_reply_t rep = {.http_status = 400, .error_code = "sec2_invalid_payload"};
+        if (mtype != DKS_SEC2_MSG_INVALID) {
+            uint32_t cookie = sec2_mgr_get_session_cookie(DKS_SEC2_TRANSPORT_BLE);
+            sec2_mgr_handle_request(DKS_SEC2_TRANSPORT_BLE, (mtype != DKS_SEC2_MSG_CMD0) && (cookie != 0U), cookie,
+                                    mtype, frame, payload_len, &rep);
         }
-        /* ch == 0x02U */
-        uint32_t cur_cookie = sec2_mgr_get_session_cookie(DKS_SEC2_TRANSPORT_BLE);
-        sec2_mgr_reply_t rep;
-        sec2_mgr_handle_request(DKS_SEC2_TRANSPORT_BLE, cur_cookie != 0U, cur_cookie, DKS_SEC2_MSG_APP_CMD,
-                                s_ble_sec2_rx_buf, payload_len, &rep);
-        mbedtls_platform_zeroize(s_ble_sec2_rx_buf, payload_len);
-        send_sec2_channel_reply(0x02U, &rep);
+        mbedtls_platform_zeroize(s_rx_dispatch_buf, sizeof(s_rx_dispatch_buf));
+        send_sec2_channel_reply(ch, &rep);
         free(rep.outbuf);
         return 0;
     }
 
+    portENTER_CRITICAL(&s_ble_state_mux);
     if (s_rx_len + om_len >= BLE_RX_BUF_SIZE) {
-        ESP_LOGW(TAG, "BLE control RX buffer overflow; resetting");
-        portENTER_CRITICAL(&s_ble_state_mux);
+        mbedtls_platform_zeroize(s_rx_buf, sizeof(s_rx_buf));
         s_rx_len = 0;
         portEXIT_CRITICAL(&s_ble_state_mux);
+        ESP_LOGW(TAG, "BLE control RX buffer overflow; resetting");
         const char *ovf = "{\"ok\":false,\"error\":\"request_too_large\"}\n";
         send_notify_chunked(ovf, strlen(ovf));
         return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
     }
 
-    uint16_t copied = 0;
-    int rc = ble_hs_mbuf_to_flat(ctxt->om, s_rx_buf + s_rx_len, (uint16_t)(BLE_RX_BUF_SIZE - 1 - s_rx_len), &copied);
-    if (rc != 0) {
+    if (os_mbuf_copydata(ctxt->om, 0, (int)om_len, s_rx_buf + s_rx_len) != 0) {
+        mbedtls_platform_zeroize(s_rx_buf, sizeof(s_rx_buf));
+        s_rx_len = 0;
+        portEXIT_CRITICAL(&s_ble_state_mux);
         return BLE_ATT_ERR_UNLIKELY;
     }
-    s_rx_len += copied;
+    s_rx_len += om_len;
     s_rx_buf[s_rx_len] = '\0';
+    portEXIT_CRITICAL(&s_ble_state_mux);
 
     /* Process newline-delimited commands (if any) */
-    char *nl = NULL;
-    while ((nl = memchr(s_rx_buf, '\n', s_rx_len)) != NULL) {
-        size_t line_len = (size_t)(nl - s_rx_buf);
-        *nl = '\0';
-        if (line_len > 0 && s_rx_buf[line_len - 1] == '\r') {
-            s_rx_buf[line_len - 1] = '\0';
+    while (true) {
+        bool found_nl = false;
+        bool have_cmd = false;
+        portENTER_CRITICAL(&s_ble_state_mux);
+        char *nl = memchr(s_rx_buf, '\n', s_rx_len);
+        if (nl != NULL) {
+            found_nl = true;
+            size_t line_len = (size_t)(nl - s_rx_buf);
+            size_t copy_len = line_len;
+            if (copy_len > 0 && s_rx_buf[copy_len - 1] == '\r') {
+                copy_len--;
+            }
+            if (copy_len > 0) {
+                memcpy(s_rx_dispatch_buf, s_rx_buf, copy_len);
+                s_rx_dispatch_buf[copy_len] = '\0';
+                have_cmd = true;
+            }
+            size_t consumed = line_len + 1;
+            size_t old_len = s_rx_len;
+            size_t rem = old_len - consumed;
+            if (rem > 0) {
+                memmove(s_rx_buf, s_rx_buf + consumed, rem);
+            }
+            s_rx_len = rem;
+            /* Wipe the consumed command (and stale tail left by memmove). */
+            mbedtls_platform_zeroize(s_rx_buf + rem, old_len + 1U - rem);
         }
-        if (s_rx_buf[0] != '\0') {
-            process_rx_command(s_rx_buf);
+        portEXIT_CRITICAL(&s_ble_state_mux);
+
+        if (!found_nl) {
+            break;
         }
-        size_t consumed = line_len + 1;
-        size_t old_len = s_rx_len;
-        size_t rem = old_len - consumed;
-        if (rem > 0) {
-            memmove(s_rx_buf, s_rx_buf + consumed, rem);
+        if (have_cmd) {
+            process_rx_command(s_rx_dispatch_buf);
+            mbedtls_platform_zeroize(s_rx_dispatch_buf, sizeof(s_rx_dispatch_buf));
         }
-        s_rx_len = rem;
-        /* Wipe the dispatched command (and stale tail left by memmove). */
-        mbedtls_platform_zeroize(s_rx_buf + rem, old_len + 1U - rem);
     }
 
     /* Also accept a single-write complete JSON object without trailing newline */
+    bool have_json = false;
+    portENTER_CRITICAL(&s_ble_state_mux);
     if (s_rx_len > 0 && is_complete_json_object(s_rx_buf, s_rx_len)) {
-        process_rx_command(s_rx_buf);
-        mbedtls_platform_zeroize(s_rx_buf, s_rx_len);
+        memcpy(s_rx_dispatch_buf, s_rx_buf, s_rx_len);
+        s_rx_dispatch_buf[s_rx_len] = '\0';
+        mbedtls_platform_zeroize(s_rx_buf, s_rx_len + 1U);
         s_rx_len = 0;
-        s_rx_buf[0] = '\0';
+        have_json = true;
+    }
+    portEXIT_CRITICAL(&s_ble_state_mux);
+
+    if (have_json) {
+        process_rx_command(s_rx_dispatch_buf);
+        mbedtls_platform_zeroize(s_rx_dispatch_buf, sizeof(s_rx_dispatch_buf));
     }
 
     return 0;
@@ -471,8 +510,8 @@ static int gatt_ota_access_cb(uint16_t conn_handle, uint16_t attr_handle, struct
 
     char err[24];
     size_t expected = 0U;
-    esp_err_t rc = ota_mgr_local_write(OTA_LOCAL_TRANSPORT_BLE, (size_t)offset, s_ota_pkt + 4, payload_len, &expected,
-                                       err, sizeof(err));
+    esp_err_t rc = ota_mgr_local_write(DKS_OTA_LOCAL_TRANSPORT_BLE, (size_t)offset, s_ota_pkt + 4, payload_len,
+                                       &expected, err, sizeof(err));
     char json[96];
     if (rc != ESP_OK) {
         snprintf(json, sizeof(json), "{\"ok\":false,\"error\":\"%s\",\"expectedOffset\":%u}", err, (unsigned)expected);
@@ -551,7 +590,7 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
         set_conn_handle(BLE_HS_CONN_HANDLE_NONE);
         s_conn_mtu = 23;
         if (ota_mgr_local_is_active()) {
-            ota_mgr_local_abort(OTA_LOCAL_TRANSPORT_BLE);
+            ota_mgr_local_abort(DKS_OTA_LOCAL_TRANSPORT_BLE);
         }
         atomic_store_explicit(&s_ota_notify_enabled, false, memory_order_release);
         atomic_store_explicit(&s_notify_enabled, false, memory_order_release);

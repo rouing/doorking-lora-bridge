@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "cJSON.h"
+#include "dks_carrier_fields.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -113,8 +114,8 @@ dks_ota_err_t dks_ota_map_http_status(int http_status);
 /* Check active session / RCT / stick update / ota_in_progress / rollback_pending guards. */
 dks_ota_err_t dks_ota_check_start_guards(const dks_ota_guard_state_t *st);
 
-/* Map carrier BLE flag to local OTA transport. */
-dks_ota_local_transport_t dks_ota_local_transport_for_carrier(bool carrier_is_ble);
+/* Map provisioning carrier to local OTA transport. Returns false for UART, unknown carriers, or out == NULL. */
+bool dks_ota_local_transport_for_carrier(dks_prov_carrier_t carrier, dks_ota_local_transport_t *out);
 
 /* True iff a BLE OTA characteristic write is authorized. */
 bool dks_ota_ble_write_allowed(bool linked, bool sec2_authenticated);

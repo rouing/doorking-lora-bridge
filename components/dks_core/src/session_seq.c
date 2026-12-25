@@ -13,7 +13,7 @@ dks_session_open_status_t dks_session_open_decide(bool restart_pending, bool upd
         reason = "radio_update_mode";
         status = DKS_SESSION_OPEN_BUSY;
     } else if (!acquire_ok) {
-        reason = (current_owner == DKS_SESSION_OWNER_RCT) ? "radio_command" : "busy";
+        reason = (current_owner == DKS_SESSION_OWNER_RCT) ? "radio_command" : NULL;
         status = DKS_SESSION_OPEN_BUSY;
     }
 
@@ -27,7 +27,7 @@ dks_session_open_status_t dks_session_open_exec(const dks_session_open_params_t 
 {
     if (params == NULL) {
         if (reason_out != NULL) {
-            *reason_out = "busy";
+            *reason_out = NULL;
         }
         return DKS_SESSION_OPEN_BUSY;
     }

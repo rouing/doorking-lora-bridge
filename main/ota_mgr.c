@@ -69,7 +69,7 @@ static struct {
     bool active;
     bool ota_begun;
     bool hash_begun;
-    ota_local_transport_t transport;
+    dks_ota_local_transport_t transport;
     esp_ota_handle_t handle;
     const esp_partition_t *part;
     psa_hash_operation_t hash;
@@ -552,7 +552,7 @@ static void local_teardown_locked(const char *state)
     snprintf(s_state, sizeof(s_state), "%s", state);
 }
 
-esp_err_t ota_mgr_local_begin(ota_local_transport_t transport, const char *board_variant, size_t total_size,
+esp_err_t ota_mgr_local_begin(dks_ota_local_transport_t transport, const char *board_variant, size_t total_size,
                               const char *sha256_hex, char *upload_token_out, size_t token_cap, char *err_out,
                               size_t err_cap)
 {
@@ -626,7 +626,7 @@ esp_err_t ota_mgr_local_begin(ota_local_transport_t transport, const char *board
     return ESP_OK;
 }
 
-esp_err_t ota_mgr_local_write(ota_local_transport_t transport, size_t offset, const uint8_t *data, size_t len,
+esp_err_t ota_mgr_local_write(dks_ota_local_transport_t transport, size_t offset, const uint8_t *data, size_t len,
                               size_t *expected_offset_out, char *err_out, size_t err_cap)
 {
     local_set_err(err_out, err_cap, "");
@@ -638,9 +638,8 @@ esp_err_t ota_mgr_local_write(ota_local_transport_t transport, size_t offset, co
     if (s_local.active && s_local.transport == transport && expected_offset_out) {
         *expected_offset_out = s_local.written;
     }
-    dks_ota_err_t werr =
-        dks_ota_check_local_write(s_local.active, (dks_ota_local_transport_t)s_local.transport,
-                                  (dks_ota_local_transport_t)transport, offset, s_local.written, len, s_local.total);
+    dks_ota_err_t werr = dks_ota_check_local_write(s_local.active, s_local.transport, transport, offset,
+                                                   s_local.written, len, s_local.total);
     if (werr != DKS_OTA_OK || !data) {
         if (werr == DKS_OTA_OK) {
             werr = DKS_OTA_ERR_INVALID_SIZE;
@@ -759,7 +758,7 @@ esp_err_t ota_mgr_local_write(ota_local_transport_t transport, size_t offset, co
     return ESP_OK;
 }
 
-esp_err_t ota_mgr_local_finish(ota_local_transport_t transport, char *err_out, size_t err_cap)
+esp_err_t ota_mgr_local_finish(dks_ota_local_transport_t transport, char *err_out, size_t err_cap)
 {
     local_set_err(err_out, err_cap, "");
     if (!s_ota_mutex) {
@@ -767,9 +766,9 @@ esp_err_t ota_mgr_local_finish(ota_local_transport_t transport, char *err_out, s
         return ESP_ERR_INVALID_STATE;
     }
     wdt_mutex_take(s_ota_mutex, "s_ota_mutex");
-    dks_ota_err_t ferr = dks_ota_check_local_finish(
-        s_local.active, (dks_ota_local_transport_t)s_local.transport, (dks_ota_local_transport_t)transport,
-        s_local.ota_begun && s_local.hdr_len >= DKS_OTA_APP_DESC_MIN_LEN, s_local.written, s_local.total);
+    dks_ota_err_t ferr = dks_ota_check_local_finish(s_local.active, s_local.transport, transport,
+                                                    s_local.ota_begun && s_local.hdr_len >= DKS_OTA_APP_DESC_MIN_LEN,
+                                                    s_local.written, s_local.total);
     if (ferr == DKS_OTA_ERR_NOT_ACTIVE || ferr == DKS_OTA_ERR_TRANSPORT_MISMATCH) {
         xSemaphoreGive(s_ota_mutex);
         local_set_err(err_out, err_cap, dks_ota_err_code(ferr));
@@ -832,7 +831,7 @@ fail:
     return ESP_FAIL;
 }
 
-void ota_mgr_local_abort(ota_local_transport_t transport)
+void ota_mgr_local_abort(dks_ota_local_transport_t transport)
 {
     if (!s_ota_mutex) {
         return;
@@ -852,7 +851,7 @@ bool ota_mgr_local_verify_token(const char *token)
     }
     size_t n = strnlen(token, OTA_MGR_LOCAL_TOKEN_HEX_LEN + 1U);
     wdt_mutex_take(s_ota_mutex, "s_ota_mutex");
-    bool ok = s_local.active && s_local.transport == OTA_LOCAL_TRANSPORT_LAN && n == OTA_MGR_LOCAL_TOKEN_HEX_LEN;
+    bool ok = s_local.active && s_local.transport == DKS_OTA_LOCAL_TRANSPORT_LAN && n == OTA_MGR_LOCAL_TOKEN_HEX_LEN;
     if (ok) {
         uint8_t diff = 0U;
         for (size_t i = 0U; i < OTA_MGR_LOCAL_TOKEN_HEX_LEN; i++) {

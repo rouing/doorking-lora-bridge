@@ -2,6 +2,7 @@
 
 #include <inttypes.h>
 #include <string.h>
+#include "dks_cfg_validate.h"
 #include "dks_usb_serial.h"
 #include "esp_log.h"
 #include "wdt_mutex.h"
@@ -32,9 +33,10 @@ static const dks_usb_allow_entry_t s_usb_allowlist[] = {
 static SemaphoreHandle_t s_dev_mutex = NULL;
 /* Direct-to-task notification bits for usb_device_task (replaces two binary semaphores).
  * BIT_ATTACH: signaled by new_dev_cb on an allowlisted attach so the manager sleeps instead of polling.
- * BIT_DISCONN: signaled by handle_event when the open CDC-ACM device goes away. */
+ * BIT_DISCONN: physical removal only. BIT_RELINE: re-apply line coding on the open handle. */
 #define USB_NOTIFY_BIT_DISCONN (1u << 0)
 #define USB_NOTIFY_BIT_ATTACH (1u << 1)
+#define USB_NOTIFY_BIT_RELINE (1u << 2)
 static TaskHandle_t s_usb_dev_task = NULL;
 static StreamBufferHandle_t s_rx_stream = NULL;
 static StreamBufferHandle_t s_rct_stream = NULL;
@@ -49,19 +51,21 @@ static uint32_t s_conn_epoch = 0;
 static uint32_t s_owner_epoch = 0;
 
 static cdc_acm_dev_hdl_t s_cdc_dev = NULL;
+static bool s_attached = false;
 static bool s_connected = false;
 static uint16_t s_active_vid = 0;
 static uint16_t s_active_pid = 0;
 static dks_usb_drv_t s_active_drv = DKS_USB_DRV_CDC_ACM;
 
 static const uint32_t s_baud_rate = DKS_FIXED_BAUD_RATE;
-static const uint8_t s_data_bits = CONFIG_DEFAULT_DATA_BITS;
-static const uint8_t s_parity = CONFIG_DEFAULT_PARITY;
-static const uint8_t s_stop_bits = CONFIG_DEFAULT_STOP_BITS;
+static const uint8_t s_data_bits = DKS_FIXED_DATA_BITS;
+static const uint8_t s_parity = DKS_FIXED_PARITY;
+static const uint8_t s_stop_bits = DKS_FIXED_STOP_BITS;
 
 static uint64_t s_rx_bytes = 0;
 static uint64_t s_tx_bytes = 0;
 static uint32_t s_rx_overflow_drops = 0;
+static uint32_t s_unplug_count = 0;
 static int64_t s_last_rx_ms = 0;
 static int64_t s_last_tx_ms = 0;
 static int64_t s_open_ms = 0;
@@ -121,6 +125,21 @@ static esp_err_t cp210x_configure(cdc_acm_dev_hdl_t dev, uint32_t baud, uint8_t 
     }
 
     return ESP_OK;
+}
+
+/* s_dev_mutex held. */
+static esp_err_t line_apply(cdc_acm_dev_hdl_t dev, dks_usb_drv_t drv, uint32_t baud)
+{
+    if (drv == DKS_USB_DRV_CP210X) {
+        return cp210x_configure(dev, baud, s_data_bits, s_parity, s_stop_bits);
+    }
+    const cdc_acm_line_coding_t lc = {
+        .dwDTERate = baud,
+        .bCharFormat = s_stop_bits,
+        .bParityType = s_parity,
+        .bDataBits = s_data_bits,
+    };
+    return cdc_acm_host_line_coding_set(dev, &lc);
 }
 
 /*
@@ -244,53 +263,52 @@ static void usb_device_task(void *arg)
             continue;
         }
 
-        if (!wdt_mutex_take_for(s_dev_mutex, WDT_MUTEX_DEFAULT_SLICES, "s_dev_mutex")) {
-            (void)cdc_acm_host_close(dev);
-            continue;
-        }
-        s_cdc_dev = dev;
-
         portENTER_CRITICAL(&s_stats_lock);
-        s_conn_epoch++;
-        s_connected = true;
-        s_active_vid = matched->vid;
-        s_active_pid = matched->pid;
-        s_active_drv = matched->drv;
-        s_open_ms = esp_timer_get_time() / 1000LL;
+        s_attached = true;
         portEXIT_CRITICAL(&s_stats_lock);
 
-        if (matched->drv == DKS_USB_DRV_CDC_ACM) {
-            cdc_acm_line_coding_t lc = {
-                .dwDTERate = s_baud_rate,
-                .bCharFormat = s_stop_bits,
-                .bParityType = s_parity,
-                .bDataBits = s_data_bits,
-            };
-            esp_err_t err = cdc_acm_host_line_coding_set(dev, &lc);
-            if (err != ESP_OK) {
-                ESP_LOGW(TAG, "line_coding_set failed: %s", esp_err_to_name(err));
-            }
-
-            err = cdc_acm_host_set_control_line_state(dev, true, true);
-            if (err != ESP_OK) {
-                ESP_LOGW(TAG, "set_control_line_state(DTR+RTS) failed: %s", esp_err_to_name(err));
-            }
-        } else if (matched->drv == DKS_USB_DRV_CP210X) {
-            esp_err_t err = cp210x_configure(dev, s_baud_rate, s_data_bits, s_parity, s_stop_bits);
-            if (err != ESP_OK) {
-                ESP_LOGW(TAG, "cp210x_configure failed: %s", esp_err_to_name(err));
-            }
-        }
-        xSemaphoreGive(s_dev_mutex);
-
-        ESP_LOGI(TAG, "USB serial opened (%s, VID=0x%04X PID=0x%04X) at %" PRIu32 " %u%c%u", matched->name,
-                 matched->vid, matched->pid, s_baud_rate, s_data_bits,
-                 s_parity == 0 ? 'N' : (s_parity == 1 ? 'O' : 'E'), s_stop_bits == 2 ? 2 : 1);
-
-        /* Wait until disconnect event */
+        uint32_t backoff_ms = 250U;
         notify_bits = 0;
-        while ((notify_bits & USB_NOTIFY_BIT_DISCONN) == 0u) {
-            (void)xTaskNotifyWait(0, UINT32_MAX, &notify_bits, pdMS_TO_TICKS(5000));
+        while ((notify_bits & USB_NOTIFY_BIT_DISCONN) == 0U) {
+            if (!wdt_mutex_take_for(s_dev_mutex, WDT_MUTEX_DEFAULT_SLICES, "s_dev_mutex")) {
+                dks_restart_force_now(DKS_RESTART_REASON_AUTO_RECOVERY);
+                return;
+            }
+            s_cdc_dev = dev;
+            esp_err_t cfg_err = line_apply(dev, matched->drv, s_baud_rate);
+            if (cfg_err == ESP_OK) {
+                if (matched->drv == DKS_USB_DRV_CDC_ACM) {
+                    esp_err_t err = cdc_acm_host_set_control_line_state(dev, true, true);
+                    if (err != ESP_OK) {
+                        ESP_LOGW(TAG, "set_control_line_state(DTR+RTS) failed: %s", esp_err_to_name(err));
+                    }
+                }
+                portENTER_CRITICAL(&s_stats_lock);
+                s_conn_epoch++;
+                s_connected = true;
+                s_active_vid = matched->vid;
+                s_active_pid = matched->pid;
+                s_active_drv = matched->drv;
+                s_open_ms = esp_timer_get_time() / 1000LL;
+                portEXIT_CRITICAL(&s_stats_lock);
+            }
+            xSemaphoreGive(s_dev_mutex);
+
+            notify_bits = 0;
+            if (cfg_err != ESP_OK) {
+                /* Never close here: EP0 may still own the control transfer (usbh_dev_close asserts). */
+                ESP_LOGW(TAG, "line setup failed: %s; retrying", esp_err_to_name(cfg_err));
+                (void)xTaskNotifyWait(0, UINT32_MAX, &notify_bits, pdMS_TO_TICKS(backoff_ms));
+                backoff_ms = (backoff_ms >= 2000U) ? 4000U : backoff_ms * 2U;
+                continue;
+            }
+            backoff_ms = 250U;
+            ESP_LOGI(TAG, "USB serial opened (%s, VID=0x%04X PID=0x%04X) at %" PRIu32 " %u%c%u", matched->name,
+                     matched->vid, matched->pid, s_baud_rate, s_data_bits,
+                     s_parity == 0 ? 'N' : (s_parity == 1 ? 'O' : 'E'), s_stop_bits == 2 ? 2 : 1);
+            while ((notify_bits & (USB_NOTIFY_BIT_DISCONN | USB_NOTIFY_BIT_RELINE)) == 0U) {
+                (void)xTaskNotifyWait(0, UINT32_MAX, &notify_bits, pdMS_TO_TICKS(5000));
+            }
         }
 
         if (!wdt_mutex_take_for(s_dev_mutex, WDT_MUTEX_DEFAULT_SLICES, "s_dev_mutex")) {
@@ -304,10 +322,12 @@ static void usb_device_task(void *arg)
         }
         portENTER_CRITICAL(&s_stats_lock);
         s_conn_epoch++;
+        s_attached = false;
         s_connected = false;
         s_active_vid = 0;
         s_active_pid = 0;
         s_open_ms = 0;
+        s_unplug_count++;
         portEXIT_CRITICAL(&s_stats_lock);
         xSemaphoreGive(s_dev_mutex);
 
@@ -318,12 +338,8 @@ static void usb_device_task(void *arg)
     }
 }
 
-esp_err_t usb_serial_host_init(const bridge_config_t *cfg)
+esp_err_t usb_serial_host_init(void)
 {
-    if (!cfg) {
-        return ESP_ERR_INVALID_ARG;
-    }
-
     s_dev_mutex = xSemaphoreCreateMutex();
     s_rx_stream = xStreamBufferCreate(USB_RX_STREAM_SIZE, 1);
     s_rct_stream = xStreamBufferCreate(USB_RCT_STREAM_SIZE, 1);
@@ -382,7 +398,7 @@ esp_err_t usb_serial_host_acquire(usb_serial_owner_t owner, uint32_t *token_out)
 
     esp_err_t res = ESP_ERR_INVALID_STATE;
     portENTER_CRITICAL(&s_stats_lock);
-    if (s_owner == USB_SERIAL_OWNER_NONE && !s_write_in_flight && !s_release_pending) {
+    if (s_connected && s_owner == USB_SERIAL_OWNER_NONE && !s_write_in_flight && !s_release_pending) {
         s_next_token++;
         if (s_next_token == 0) {
             s_next_token = 1;
@@ -435,20 +451,30 @@ esp_err_t usb_serial_host_set_baud(uint32_t token, uint32_t baud)
 
     esp_err_t err = ESP_ERR_INVALID_STATE;
     if (valid && s_cdc_dev != NULL) {
-        if (s_active_drv == DKS_USB_DRV_CP210X) {
-            err = cp210x_configure(s_cdc_dev, baud, 8, 0, 0);
-        } else {
-            const cdc_acm_line_coding_t lc = {
-                .dwDTERate = baud,
-                .bCharFormat = 0,
-                .bParityType = 0,
-                .bDataBits = 8,
-            };
-            err = cdc_acm_host_line_coding_set(s_cdc_dev, &lc);
-        }
+        err = line_apply(s_cdc_dev, s_active_drv, baud);
     }
     xSemaphoreGive(s_dev_mutex);
     return err;
+}
+
+void usb_serial_host_request_line_recovery(uint32_t token)
+{
+    if (token == 0U) {
+        return;
+    }
+
+    TaskHandle_t dev_task = NULL;
+    portENTER_CRITICAL(&s_stats_lock);
+    if (s_owner == USB_SERIAL_OWNER_RCT && s_owner_token == token && s_owner_epoch == s_conn_epoch && s_connected) {
+        s_connected = false;
+        s_conn_epoch++;
+        dev_task = s_usb_dev_task;
+    }
+    portEXIT_CRITICAL(&s_stats_lock);
+
+    if (dev_task != NULL) {
+        (void)xTaskNotify(dev_task, USB_NOTIFY_BIT_RELINE, eSetBits);
+    }
 }
 
 esp_err_t usb_serial_host_write(uint32_t token, const uint8_t *data, size_t len, uint32_t timeout_ms)
@@ -620,6 +646,7 @@ void usb_serial_host_get_status(usb_host_status_t *out)
     memset(out, 0, sizeof(*out));
 
     portENTER_CRITICAL(&s_stats_lock);
+    out->attached = s_attached;
     out->connected = s_connected;
     out->vid = s_active_vid;
     out->pid = s_active_pid;
@@ -630,5 +657,6 @@ void usb_serial_host_get_status(usb_host_status_t *out)
     out->rx_bytes = s_rx_bytes;
     out->tx_bytes = s_tx_bytes;
     out->rx_overflow_drops = s_rx_overflow_drops;
+    out->unplug_count = s_unplug_count;
     portEXIT_CRITICAL(&s_stats_lock);
 }

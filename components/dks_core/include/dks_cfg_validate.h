@@ -20,9 +20,6 @@ typedef struct {
     const char *eth_gateway;
     const char *eth_dns;
     const char *server_host;
-    uint8_t data_bits;
-    uint8_t parity;
-    uint8_t stop_bits;
 } dks_cfg_fields_t;
 
 /* Strict dotted-quad IPv4 parser: four decimal octets 0..255, no leading zeros. */

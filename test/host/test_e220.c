@@ -112,6 +112,107 @@ static void test_e220_bad_header(void)
     TEST_ASSERT_FALSE(dks_e220_validate_write_reply(badw));
 }
 
+static void test_e220_cfg_matches_written(void)
+{
+    const dks_e220_cfg_t base = {
+        .address = 0x1234U,
+        .baud_idx = 4U,
+        .parity_idx = 0U,
+        .air_rate_idx = 5U,
+        .packet_size_idx = 1U,
+        .channel_rssi = true,
+        .power_idx = 2U,
+        .channel = 0x17U,
+        .rssi_byte = true,
+        .fixed_mode = false,
+        .lbt = true,
+        .wor_tx = false,
+        .wor_cycle_idx = 3U,
+        .key = 0xABCDU,
+        .ver_major = 3U,
+        .ver_minor = 2U,
+        .band_code = 10U,
+        .cap_dbm = 22U,
+    };
+
+    /* Exact match */
+    TEST_ASSERT_TRUE(dks_e220_cfg_matches_written(&base, &base));
+
+    /* NULL pointer safety */
+    TEST_ASSERT_FALSE(dks_e220_cfg_matches_written(NULL, &base));
+    TEST_ASSERT_FALSE(dks_e220_cfg_matches_written(&base, NULL));
+    TEST_ASSERT_FALSE(dks_e220_cfg_matches_written(NULL, NULL));
+
+    /* Write-only key and read-only identity differences ignored */
+    dks_e220_cfg_t rb = base;
+    rb.key = 0x0000U;
+    rb.ver_major = 9U;
+    rb.ver_minor = 8U;
+    rb.band_code = 11U;
+    rb.cap_dbm = 30U;
+    memcpy(rb.fw_code, "fw-v2", sizeof("fw-v2"));
+    memcpy(rb.dev_type, "E220-900T30S", sizeof("E220-900T30S"));
+    TEST_ASSERT_TRUE(dks_e220_cfg_matches_written(&base, &rb));
+
+    /* Out-of-range inputs compare equal to clamped readback values */
+    dks_e220_cfg_t unclamped = base;
+    unclamped.baud_idx = 200U;
+    unclamped.parity_idx = 9U;
+    unclamped.air_rate_idx = 99U;
+    unclamped.packet_size_idx = 8U;
+    unclamped.power_idx = 5U;
+    unclamped.wor_cycle_idx = 12U;
+    rb = base;
+    rb.baud_idx = 7U;
+    rb.parity_idx = 3U;
+    rb.air_rate_idx = 7U;
+    rb.packet_size_idx = 3U;
+    rb.power_idx = 3U;
+    rb.wor_cycle_idx = 7U;
+    TEST_ASSERT_TRUE(dks_e220_cfg_matches_written(&unclamped, &rb));
+
+    /* Single-field mismatch detection across every writable field */
+    rb = base;
+    rb.address ^= 1U;
+    TEST_ASSERT_FALSE(dks_e220_cfg_matches_written(&base, &rb));
+    rb = base;
+    rb.baud_idx = 3U;
+    TEST_ASSERT_FALSE(dks_e220_cfg_matches_written(&base, &rb));
+    rb = base;
+    rb.parity_idx = 1U;
+    TEST_ASSERT_FALSE(dks_e220_cfg_matches_written(&base, &rb));
+    rb = base;
+    rb.air_rate_idx = 2U;
+    TEST_ASSERT_FALSE(dks_e220_cfg_matches_written(&base, &rb));
+    rb = base;
+    rb.packet_size_idx = 0U;
+    TEST_ASSERT_FALSE(dks_e220_cfg_matches_written(&base, &rb));
+    rb = base;
+    rb.channel_rssi = false;
+    TEST_ASSERT_FALSE(dks_e220_cfg_matches_written(&base, &rb));
+    rb = base;
+    rb.power_idx = 0U;
+    TEST_ASSERT_FALSE(dks_e220_cfg_matches_written(&base, &rb));
+    rb = base;
+    rb.channel = 0x18U;
+    TEST_ASSERT_FALSE(dks_e220_cfg_matches_written(&base, &rb));
+    rb = base;
+    rb.rssi_byte = false;
+    TEST_ASSERT_FALSE(dks_e220_cfg_matches_written(&base, &rb));
+    rb = base;
+    rb.fixed_mode = true;
+    TEST_ASSERT_FALSE(dks_e220_cfg_matches_written(&base, &rb));
+    rb = base;
+    rb.lbt = false;
+    TEST_ASSERT_FALSE(dks_e220_cfg_matches_written(&base, &rb));
+    rb = base;
+    rb.wor_tx = true;
+    TEST_ASSERT_FALSE(dks_e220_cfg_matches_written(&base, &rb));
+    rb = base;
+    rb.wor_cycle_idx = 4U;
+    TEST_ASSERT_FALSE(dks_e220_cfg_matches_written(&base, &rb));
+}
+
 void register_e220_tests(void)
 {
     RUN_TEST(test_e220_decode_encode_roundtrip);
@@ -120,4 +221,5 @@ void register_e220_tests(void)
     RUN_TEST(test_e220_encode_clamps);
     RUN_TEST(test_e220_freq);
     RUN_TEST(test_e220_bad_header);
+    RUN_TEST(test_e220_cfg_matches_written);
 }

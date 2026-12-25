@@ -12,9 +12,6 @@ extern "C" {
 
 #define CONFIG_NVS_NAMESPACE "bridge_cfg"
 #define CONFIG_DEFAULT_HOSTNAME "dks-lora-bridge"
-#define CONFIG_DEFAULT_DATA_BITS 8
-#define CONFIG_DEFAULT_PARITY 0
-#define CONFIG_DEFAULT_STOP_BITS 0
 #define CONFIG_DEFAULT_ETH_NETMASK "255.255.255.0"
 #define CONFIG_SERVER_URL_MAX 192
 
@@ -41,11 +38,8 @@ typedef struct {
     char ntp_server[65];
     bool ntp_enabled;
     char timezone[65];
-    uint8_t data_bits; /* 8 */
-    uint8_t parity;    /* 0=None */
-    uint8_t stop_bits; /* 0=1 stop bit (USB CDC bCharFormat) */
-    bool configured;   /* explicit NVS flag set by first successful configure */
-    bool linked;       /* explicit NVS flag set once registered/linked */
+    bool configured; /* explicit NVS flag set by first successful configure */
+    bool linked;     /* explicit NVS flag set once registered/linked */
 } bridge_config_t;
 
 typedef esp_err_t (*config_store_mutator_t)(bridge_config_t *cfg, void *ctx);
