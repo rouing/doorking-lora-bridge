@@ -9,11 +9,16 @@ typedef struct {
     bool is_comm;
 } at_param_spec_t;
 
+/* Ranges match Waveshare USB-TO-LoRa-HF-B V1.2 firmware:
+ * - NETID is a uint8_t (0..255).
+ * - TXCH/RXCH clamp at <= 81 (850 + ch MHz -> 850..931 MHz).
+ * - KEY must stay 0: non-zero AT+KEY pads TX payloads to 16-byte AES-128-CBC blocks without
+ *   storing true length and emits all padding bytes to UART on RX, corrupting Series 30 frames. */
 static const at_param_spec_t k_settable_params[] = {
-    {"SF", true, 7U, 12U, false},   {"BW", true, 0U, 2U, false},        {"CR", true, 1U, 4U, false},
-    {"PWR", true, 10U, 22U, false}, {"NETID", true, 0U, 65535U, false}, {"LBT", true, 0U, 1U, false},
-    {"MODE", true, 1U, 1U, false},  {"TXCH", true, 0U, 80U, false},     {"RXCH", true, 0U, 80U, false},
-    {"RSSI", true, 0U, 0U, false},  {"ADDR", true, 0U, 65535U, false},  {"KEY", true, 0U, 65535U, false},
+    {"SF", true, 7U, 12U, false},   {"BW", true, 0U, 2U, false},       {"CR", true, 1U, 4U, false},
+    {"PWR", true, 10U, 22U, false}, {"NETID", true, 0U, 255U, false},  {"LBT", true, 0U, 1U, false},
+    {"MODE", true, 1U, 1U, false},  {"TXCH", true, 0U, 81U, false},    {"RXCH", true, 0U, 81U, false},
+    {"RSSI", true, 0U, 0U, false},  {"ADDR", true, 0U, 65535U, false}, {"KEY", true, 0U, 0U, false},
     {"COMM", true, 0U, 0U, true},
 };
 
@@ -98,9 +103,10 @@ bool dks_at_validate_cmd(const char *raw_cmd, const dks_at_profile_t *profile, c
         return false;
     }
 
-    /* Explicitly refused prefixes */
+    /* Explicitly refused prefixes (REBOOT/PORT are also outside the allow-list) */
     if (strcmp(body, "EXIT") == 0 || strncmp(body, "EXIT=", 5) == 0 || strncmp(body, "EXIT?", 5) == 0 ||
-        strncmp(body, "ALLP", 4) == 0 || strncmp(body, "RESTORE", 7) == 0) {
+        strncmp(body, "REBOOT", 6) == 0 || strncmp(body, "PORT", 4) == 0 || strncmp(body, "ALLP", 4) == 0 ||
+        strncmp(body, "RESTORE", 7) == 0) {
         return false;
     }
 
@@ -187,7 +193,8 @@ bool dks_at_check_budget(const char *const *cmds, size_t count, const dks_at_pro
         return false;
     }
 
-    uint32_t total_ms = DKS_AT_BUDGET_BASE_MS;
+    uint32_t total_ms =
+        DKS_AT_BUDGET_BASE_MS + (dks_at_profile_entry_is_echo(profile) ? DKS_AT_BUDGET_ECHO_CONFIRM_MS : 0U);
     for (size_t i = 0U; i < count; i++) {
         uint32_t cmd_ms = 0U;
         if (!dks_at_validate_cmd(cmds[i], profile, NULL, 0U, &cmd_ms)) {

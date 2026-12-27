@@ -68,6 +68,36 @@ static bool check_quiet_line(const dks_at_txn_precheck_t *pre, uint64_t now)
     return true;
 }
 
+typedef enum {
+    SILENCE_OK = 0,
+    SILENCE_BROKEN,
+    SILENCE_DISCONNECTED,
+} silence_res_t;
+
+static silence_res_t wait_enter_silence(const dks_at_txn_io_t *io)
+{
+    uint64_t sil_start = io->now_ms(io->ctx);
+    while (true) {
+        if (is_disconnected(io)) {
+            return SILENCE_DISCONNECTED;
+        }
+        uint64_t sil_now = io->now_ms(io->ctx);
+        uint64_t sil_elapsed = (sil_now >= sil_start) ? (sil_now - sil_start) : 0ULL;
+        if (sil_elapsed >= DKS_RCT_ENTER_SILENCE_MS) {
+            return SILENCE_OK;
+        }
+        uint32_t sil_rem = (uint32_t)(DKS_RCT_ENTER_SILENCE_MS - sil_elapsed);
+        uint8_t extra[16];
+        int m = io->read_bytes(io->ctx, extra, sizeof(extra), sil_rem);
+        if (is_disconnected(io)) {
+            return SILENCE_DISCONNECTED;
+        }
+        if (m > 0) {
+            return SILENCE_BROKEN;
+        }
+    }
+}
+
 dks_rct_err_t dks_at_txn_run(const dks_at_txn_io_t *io, const dks_at_profile_t *profile,
                              const dks_at_txn_precheck_t *pre, const char *const *cmds, size_t cmd_count,
                              dks_at_txn_result_t *out)
@@ -134,99 +164,90 @@ dks_rct_err_t dks_at_txn_run(const dks_at_txn_io_t *io, const dks_at_profile_t *
 
     /* Step 2: Enter AT mode ("+++\r\n") */
     static const uint8_t k_enter[] = {'+', '+', '+', '\r', '\n'};
-    if (!write_all(io, k_enter, sizeof(k_enter))) {
-        if (is_disconnected(io)) {
-            out->err = DKS_RCT_ERR_USB_DISCONNECTED;
-            out->radio_state = DKS_RADIO_OK;
-        } else {
-            out->err = DKS_RCT_ERR_NO_ENTRY_REPLY;
-            out->radio_state = DKS_RADIO_UNKNOWN;
-        }
-        goto release_and_return;
-    }
-
-    uint8_t entry_rx[128];
-    size_t entry_rx_len = 0U;
     size_t entry_len = strlen(profile->entry_reply);
     size_t already_len = (profile->already_in_at_reply != NULL) ? strlen(profile->already_in_at_reply) : 0U;
+    bool entry_is_echo = dks_at_profile_entry_is_echo(profile);
     bool in_at = false;
-    uint64_t enter_start = io->now_ms(io->ctx);
+    bool confirming = false;
+    bool send_probe = true;
 
-    while (true) {
-        if (is_disconnected(io)) {
-            out->err = DKS_RCT_ERR_USB_DISCONNECTED;
-            out->radio_state = DKS_RADIO_OK;
-            goto release_and_return;
-        }
-
-        uint64_t cur = io->now_ms(io->ctx);
-        uint64_t elapsed = (cur >= enter_start) ? (cur - enter_start) : 0ULL;
-        if (elapsed >= DKS_RCT_ENTER_TIMEOUT_MS || entry_rx_len >= sizeof(entry_rx)) {
-            break;
-        }
-
-        uint32_t rem = (uint32_t)(DKS_RCT_ENTER_TIMEOUT_MS - elapsed);
-        int n = io->read_bytes(io->ctx, entry_rx + entry_rx_len, sizeof(entry_rx) - entry_rx_len, rem);
-        if (is_disconnected(io)) {
-            out->err = DKS_RCT_ERR_USB_DISCONNECTED;
-            out->radio_state = DKS_RADIO_OK;
-            goto release_and_return;
-        }
-        if (n <= 0) {
-            break;
-        }
-        entry_rx_len += (size_t)n;
-
-        /* Check update mode signature 0x3F 0x3E */
-        if (entry_rx_len >= 2U && entry_rx[0] == 0x3FU && entry_rx[1] == 0x3EU) {
-            out->update_mode_marked = true;
-            out->radio_state = DKS_RADIO_UNKNOWN;
-            out->err = DKS_RCT_ERR_UPDATE_MODE;
-            goto release_and_return;
-        }
-
-        bool exact_entry = (entry_rx_len == entry_len && memcmp(entry_rx, profile->entry_reply, entry_len) == 0);
-        bool exact_already = (already_len > 0U && entry_rx_len == already_len &&
-                              memcmp(entry_rx, profile->already_in_at_reply, already_len) == 0);
-
-        if (exact_entry || exact_already) {
-            /* Must be followed by 300 ms of complete silence */
-            uint64_t sil_start = io->now_ms(io->ctx);
-            bool silence_ok = false;
-            while (true) {
-                if (is_disconnected(io)) {
-                    out->err = DKS_RCT_ERR_USB_DISCONNECTED;
-                    out->radio_state = DKS_RADIO_OK;
-                    goto release_and_return;
-                }
-                uint64_t sil_now = io->now_ms(io->ctx);
-                uint64_t sil_elapsed = (sil_now >= sil_start) ? (sil_now - sil_start) : 0ULL;
-                if (sil_elapsed >= DKS_RCT_ENTER_SILENCE_MS) {
-                    silence_ok = true;
-                    break;
-                }
-                uint32_t sil_rem = (uint32_t)(DKS_RCT_ENTER_SILENCE_MS - sil_elapsed);
-                uint8_t extra[16];
-                int m = io->read_bytes(io->ctx, extra, sizeof(extra), sil_rem);
-                if (is_disconnected(io)) {
-                    out->err = DKS_RCT_ERR_USB_DISCONNECTED;
-                    out->radio_state = DKS_RADIO_OK;
-                    goto release_and_return;
-                }
-                if (m > 0) {
-                    silence_ok = false;
-                    break;
-                }
+    while (send_probe) {
+        send_probe = false;
+        if (!write_all(io, k_enter, sizeof(k_enter))) {
+            if (is_disconnected(io)) {
+                out->err = DKS_RCT_ERR_USB_DISCONNECTED;
+                out->radio_state = DKS_RADIO_OK;
+            } else {
+                out->err = DKS_RCT_ERR_NO_ENTRY_REPLY;
+                out->radio_state = DKS_RADIO_UNKNOWN;
             }
-            in_at = silence_ok;
-            break;
+            goto release_and_return;
         }
 
-        bool could_be_update = (entry_rx_len == 1U && entry_rx[0] == 0x3FU);
-        bool could_be_entry = is_prefix(entry_rx, entry_rx_len, profile->entry_reply);
-        bool could_be_already = (already_len > 0U) && is_prefix(entry_rx, entry_rx_len, profile->already_in_at_reply);
-        if (!could_be_update && !could_be_entry && !could_be_already) {
-            break;
+        uint8_t entry_rx[128];
+        size_t entry_rx_len = 0U;
+        uint64_t enter_start = io->now_ms(io->ctx);
+
+        while (true) {
+            if (is_disconnected(io)) {
+                out->err = DKS_RCT_ERR_USB_DISCONNECTED;
+                out->radio_state = DKS_RADIO_OK;
+                goto release_and_return;
+            }
+
+            uint64_t cur = io->now_ms(io->ctx);
+            uint64_t elapsed = (cur >= enter_start) ? (cur - enter_start) : 0ULL;
+            if (elapsed >= DKS_RCT_ENTER_TIMEOUT_MS || entry_rx_len >= sizeof(entry_rx)) {
+                break;
+            }
+
+            uint32_t rem = (uint32_t)(DKS_RCT_ENTER_TIMEOUT_MS - elapsed);
+            int n = io->read_bytes(io->ctx, entry_rx + entry_rx_len, sizeof(entry_rx) - entry_rx_len, rem);
+            if (is_disconnected(io)) {
+                out->err = DKS_RCT_ERR_USB_DISCONNECTED;
+                out->radio_state = DKS_RADIO_OK;
+                goto release_and_return;
+            }
+            if (n <= 0) {
+                break;
+            }
+            entry_rx_len += (size_t)n;
+
+            /* Check update mode signature 0x3F 0x3E */
+            if (entry_rx_len >= 2U && entry_rx[0] == 0x3FU && entry_rx[1] == 0x3EU) {
+                out->update_mode_marked = true;
+                out->radio_state = DKS_RADIO_UNKNOWN;
+                out->err = DKS_RCT_ERR_UPDATE_MODE;
+                goto release_and_return;
+            }
+
+            bool exact_entry =
+                !confirming && entry_rx_len == entry_len && memcmp(entry_rx, profile->entry_reply, entry_len) == 0;
+            bool exact_already = already_len > 0U && entry_rx_len == already_len &&
+                                 memcmp(entry_rx, profile->already_in_at_reply, already_len) == 0;
+            if (exact_entry || exact_already) {
+                silence_res_t sr = wait_enter_silence(io);
+                if (sr == SILENCE_DISCONNECTED) {
+                    out->err = DKS_RCT_ERR_USB_DISCONNECTED;
+                    out->radio_state = DKS_RADIO_OK;
+                    goto release_and_return;
+                }
+                if (sr == SILENCE_OK) {
+                    /* A trigger echo alone proves nothing: probe once more and require already_in_at_reply. */
+                    send_probe = exact_entry && entry_is_echo;
+                    confirming = send_probe;
+                    in_at = !send_probe;
+                }
+                break;
+            }
+
+            bool could_be_update = (entry_rx_len == 1U && entry_rx[0] == 0x3FU);
+            bool could_be_entry = !confirming && is_prefix(entry_rx, entry_rx_len, profile->entry_reply);
+            bool could_be_already =
+                (already_len > 0U) && is_prefix(entry_rx, entry_rx_len, profile->already_in_at_reply);
+            if (!could_be_update && !could_be_entry && !could_be_already) {
+                break;
+            }
         }
     }
 
@@ -418,7 +439,7 @@ dks_rct_err_t dks_at_txn_run(const dks_at_txn_io_t *io, const dks_at_profile_t *
         }
     }
 
-    /* Settle for 3,500 ms discarding input */
+    /* Settle for DKS_RCT_EXIT_SETTLE_MS, discarding input */
     uint64_t settle_start = io->now_ms(io->ctx);
     while (true) {
         if (is_disconnected(io)) {

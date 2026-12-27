@@ -11,7 +11,8 @@ extern "C" {
 
 #define DKS_AT_CMD_MAX_LEN 48
 #define DKS_AT_MAX_CMDS 8
-#define DKS_AT_BUDGET_BASE_MS 6300U /* Enter 1500 + silence 300 + Exit 1000 + settle 3500 */
+#define DKS_AT_BUDGET_BASE_MS 7300U         /* Enter 1500 + silence 300 + Exit 1000 + settle 4500 */
+#define DKS_AT_BUDGET_ECHO_CONFIRM_MS 1800U /* Second probe 1500 + silence 300 when entry_reply == "+++\r\n" */
 #define DKS_AT_BUDGET_MAX_MS 20000U
 #define DKS_AT_TIMEOUT_STD_MS 1000U
 #define DKS_AT_TIMEOUT_LONG_MS 2000U

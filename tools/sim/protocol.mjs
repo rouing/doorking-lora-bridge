@@ -837,16 +837,18 @@ export function isValidAtCommand(rawCmd) {
     case 'PWR':
       return num >= 10 && num <= 22;
     case 'NETID':
+      return num >= 0 && num <= 255;
     case 'ADDR':
-    case 'KEY':
       return num >= 0 && num <= 65535;
+    case 'KEY':
+      return num === 0;
     case 'LBT':
       return num >= 0 && num <= 1;
     case 'MODE':
       return num === 1;
     case 'TXCH':
     case 'RXCH':
-      return num >= 0 && num <= 80;
+      return num >= 0 && num <= 81;
     case 'RSSI':
       return num === 0;
     default:

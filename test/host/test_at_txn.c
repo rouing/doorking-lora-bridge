@@ -389,6 +389,178 @@ static void test_txn_ver_completes_on_200ms_silence(void)
     TEST_ASSERT_EQUAL_UINT8_ARRAY((const uint8_t *)expected_tx, m.tx_buf, strlen(expected_tx));
 }
 
+static void test_txn_echo_entry_two_step_confirm_and_4500ms_settle(void)
+{
+    mock_io_ctx_t m;
+    memset(&m, 0, sizeof(m));
+    m.now = 100000ULL;
+
+    /* Real USB-TO-LoRa-HF-B V1.2 replies:
+     * 1) "+++\r\n" -> "+++\r\n" (enters AT mode), then 300 ms silence before probe 2
+     * 2) 2nd "+++\r\n" -> "\r\nERROR\r\n" (proves AT mode, not loopback), then 300 ms silence
+     * 3) "AT+PWR=22\r\n" -> "AT+PWR=22\n\r\nOK\r\n"
+     * 4) "AT+EXIT\r\n" -> "EXIT\n\r\nOK\r\n", followed by 4500 ms bootloader settle */
+    m.events[0] = (rx_event_t){.data = (const uint8_t *)"+++\r\n", .len = 5, .delay_ms = 10};
+    m.events[1] = (rx_event_t){.data = (const uint8_t *)"\r\nERROR\r\n", .len = 9, .delay_ms = 310};
+    m.events[2] = (rx_event_t){.data = (const uint8_t *)"AT+PWR=22\n\r\nOK\r\n", .len = 16, .delay_ms = 350};
+    m.events[3] = (rx_event_t){.data = (const uint8_t *)"EXIT\n\r\nOK\r\n", .len = 11, .delay_ms = 10};
+    m.event_count = 4;
+
+    dks_at_txn_io_t io = make_io(&m);
+    dks_at_profile_t p = *dks_at_profile_default();
+    p.verified = true;
+    p.bench_id = "B-2-test";
+    dks_at_txn_precheck_t pre = make_quiet_pre(m.now);
+    dks_at_txn_result_t res;
+    const char *cmds[] = {"AT+PWR=22"};
+
+    uint64_t t0 = m.now;
+    TEST_ASSERT_EQUAL(DKS_RCT_OK, dks_at_txn_run(&io, &p, &pre, cmds, 1, &res));
+    TEST_ASSERT_EQUAL(DKS_RADIO_OK, res.radio_state);
+    TEST_ASSERT_TRUE(res.exit_attempted);
+    TEST_ASSERT_TRUE(res.exit_confirmed);
+    TEST_ASSERT_EQUAL_UINT(1, res.results_count);
+    TEST_ASSERT_TRUE(res.results[0].ok);
+    TEST_ASSERT_EQUAL_UINT(5180, m.now - t0);
+    TEST_ASSERT_TRUE(m.released);
+
+    const char *expected_tx = "+++\r\n+++\r\nAT+PWR=22\r\nAT+EXIT\r\n";
+    TEST_ASSERT_EQUAL_UINT(strlen(expected_tx), m.tx_len);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY((const uint8_t *)expected_tx, m.tx_buf, strlen(expected_tx));
+}
+
+static void test_txn_echo_entry_rejects_dumb_loopback(void)
+{
+    mock_io_ctx_t m;
+    memset(&m, 0, sizeof(m));
+    m.now = 100000ULL;
+
+    /* Dumb loopback echoes "+++\r\n" both times -> rejected before any AT+ command is sent */
+    m.events[0] = (rx_event_t){.data = (const uint8_t *)"+++\r\n", .len = 5, .delay_ms = 5};
+    m.events[1] = (rx_event_t){.data = (const uint8_t *)"+++\r\n", .len = 5, .delay_ms = 310};
+    m.event_count = 2;
+
+    dks_at_txn_io_t io = make_io(&m);
+    dks_at_profile_t p = *dks_at_profile_default();
+    p.verified = true;
+    p.bench_id = "B-2-test";
+    dks_at_txn_precheck_t pre = make_quiet_pre(m.now);
+    dks_at_txn_result_t res;
+    const char *cmds[] = {"AT+PWR=22"};
+
+    TEST_ASSERT_EQUAL(DKS_RCT_ERR_NO_ENTRY_REPLY, dks_at_txn_run(&io, &p, &pre, cmds, 1, &res));
+    TEST_ASSERT_EQUAL(DKS_RADIO_UNKNOWN, res.radio_state);
+    TEST_ASSERT_FALSE(res.exit_attempted);
+    TEST_ASSERT_EQUAL_UINT(10, m.tx_len);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY((const uint8_t *)"+++\r\n+++\r\n", m.tx_buf, 10);
+    TEST_ASSERT_TRUE(m.released);
+}
+
+static void test_txn_echo_entry_already_in_at_skips_second_probe(void)
+{
+    mock_io_ctx_t m;
+    memset(&m, 0, sizeof(m));
+    m.now = 100000ULL;
+
+    /* Already in AT mode: 1st "+++\r\n" immediately yields "\r\nERROR\r\n" -> no 2nd "+++\r\n" */
+    m.events[0] = (rx_event_t){.data = (const uint8_t *)"\r\nERROR\r\n", .len = 9, .delay_ms = 10};
+    m.events[1] = (rx_event_t){.data = (const uint8_t *)"EXIT\n\r\nOK\r\n", .len = 11, .delay_ms = 350};
+    m.event_count = 2;
+
+    dks_at_txn_io_t io = make_io(&m);
+    dks_at_profile_t p = *dks_at_profile_default();
+    p.verified = true;
+    p.bench_id = "B-2-test";
+    dks_at_txn_precheck_t pre = make_quiet_pre(m.now);
+    dks_at_txn_result_t res;
+
+    TEST_ASSERT_EQUAL(DKS_RCT_OK, dks_at_txn_run(&io, &p, &pre, NULL, 0, &res));
+    TEST_ASSERT_EQUAL(DKS_RADIO_OK, res.radio_state);
+    TEST_ASSERT_TRUE(res.exit_confirmed);
+    const char *expected_tx = "+++\r\nAT+EXIT\r\n";
+    TEST_ASSERT_EQUAL_UINT(strlen(expected_tx), m.tx_len);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY((const uint8_t *)expected_tx, m.tx_buf, strlen(expected_tx));
+}
+
+static void test_txn_echo_entry_rejects_queued_suffix_after_first_echo(void)
+{
+    mock_io_ctx_t m;
+    memset(&m, 0, sizeof(m));
+    m.now = 100000ULL;
+
+    /* Queued bytes arriving during probe 1's 300 ms silence fail closed before probe 2 */
+    m.events[0] = (rx_event_t){.data = (const uint8_t *)"+++\r\n", .len = 5, .delay_ms = 10};
+    m.events[1] = (rx_event_t){.data = (const uint8_t *)"\r\nERROR\r\n", .len = 9, .delay_ms = 0};
+    m.event_count = 2;
+
+    dks_at_txn_io_t io = make_io(&m);
+    dks_at_profile_t p = *dks_at_profile_default();
+    p.verified = true;
+    p.bench_id = "B-2-test";
+    dks_at_txn_precheck_t pre = make_quiet_pre(m.now);
+    dks_at_txn_result_t res;
+    const char *cmds[] = {"AT+PWR=22"};
+
+    TEST_ASSERT_EQUAL(DKS_RCT_ERR_NO_ENTRY_REPLY, dks_at_txn_run(&io, &p, &pre, cmds, 1, &res));
+    TEST_ASSERT_EQUAL(DKS_RADIO_UNKNOWN, res.radio_state);
+    TEST_ASSERT_FALSE(res.exit_attempted);
+    TEST_ASSERT_EQUAL_UINT(5, m.tx_len);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY((const uint8_t *)"+++\r\n", m.tx_buf, 5);
+    TEST_ASSERT_TRUE(m.released);
+}
+
+static void test_txn_echo_entry_silent_second_probe_rejected(void)
+{
+    mock_io_ctx_t m;
+    memset(&m, 0, sizeof(m));
+    m.now = 100000ULL;
+
+    m.events[0] = (rx_event_t){.data = (const uint8_t *)"+++\r\n", .len = 5, .delay_ms = 10};
+    m.event_count = 1;
+
+    dks_at_txn_io_t io = make_io(&m);
+    dks_at_profile_t p = *dks_at_profile_default();
+    p.verified = true;
+    p.bench_id = "B-2-test";
+    dks_at_txn_precheck_t pre = make_quiet_pre(m.now);
+    dks_at_txn_result_t res;
+    const char *cmds[] = {"AT+PWR=22"};
+
+    TEST_ASSERT_EQUAL(DKS_RCT_ERR_NO_ENTRY_REPLY, dks_at_txn_run(&io, &p, &pre, cmds, 1, &res));
+    TEST_ASSERT_EQUAL(DKS_RADIO_UNKNOWN, res.radio_state);
+    TEST_ASSERT_FALSE(res.exit_attempted);
+    TEST_ASSERT_EQUAL_UINT(10, m.tx_len);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY((const uint8_t *)"+++\r\n+++\r\n", m.tx_buf, 10);
+    TEST_ASSERT_TRUE(m.released);
+}
+
+static void test_txn_echo_entry_broken_silence_after_confirm_rejected(void)
+{
+    mock_io_ctx_t m;
+    memset(&m, 0, sizeof(m));
+    m.now = 100000ULL;
+
+    m.events[0] = (rx_event_t){.data = (const uint8_t *)"+++\r\n", .len = 5, .delay_ms = 10};
+    m.events[1] = (rx_event_t){.data = (const uint8_t *)"\r\nERROR\r\n", .len = 9, .delay_ms = 310};
+    m.events[2] = (rx_event_t){.data = (const uint8_t *)"X", .len = 1, .delay_ms = 100};
+    m.event_count = 3;
+
+    dks_at_txn_io_t io = make_io(&m);
+    dks_at_profile_t p = *dks_at_profile_default();
+    p.verified = true;
+    p.bench_id = "B-2-test";
+    dks_at_txn_precheck_t pre = make_quiet_pre(m.now);
+    dks_at_txn_result_t res;
+    const char *cmds[] = {"AT+PWR=22"};
+
+    TEST_ASSERT_EQUAL(DKS_RCT_ERR_NO_ENTRY_REPLY, dks_at_txn_run(&io, &p, &pre, cmds, 1, &res));
+    TEST_ASSERT_EQUAL(DKS_RADIO_UNKNOWN, res.radio_state);
+    TEST_ASSERT_FALSE(res.exit_attempted);
+    TEST_ASSERT_EQUAL_UINT(10, m.tx_len);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY((const uint8_t *)"+++\r\n+++\r\n", m.tx_buf, 10);
+    TEST_ASSERT_TRUE(m.released);
+}
+
 void register_at_txn_tests(void)
 {
     RUN_TEST(test_txn_precheck_failures);
@@ -399,4 +571,10 @@ void register_at_txn_tests(void)
     RUN_TEST(test_txn_cmd_silence_skips_exit_vs_bad_reply_sends_exit);
     RUN_TEST(test_txn_unplug_aborts_and_resets_ok);
     RUN_TEST(test_txn_ver_completes_on_200ms_silence);
+    RUN_TEST(test_txn_echo_entry_two_step_confirm_and_4500ms_settle);
+    RUN_TEST(test_txn_echo_entry_rejects_dumb_loopback);
+    RUN_TEST(test_txn_echo_entry_already_in_at_skips_second_probe);
+    RUN_TEST(test_txn_echo_entry_rejects_queued_suffix_after_first_echo);
+    RUN_TEST(test_txn_echo_entry_silent_second_probe_rejected);
+    RUN_TEST(test_txn_echo_entry_broken_silence_after_confirm_rejected);
 }

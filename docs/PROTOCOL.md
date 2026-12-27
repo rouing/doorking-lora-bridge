@@ -128,7 +128,7 @@ Waits of 30 minutes or longer are saved in `RTC_NOINIT_ATTR` for the current dia
 - `"boot_button"`: included only when `CONFIG_DKS_EXT_BTN_GPIO >= 0`.
 - `"radio_at"`: included only when `dks_at_profile_validate(dks_at_profile_default())` passes (`s_default_profile.verified = true` with measured replies and `bench_id` after bench check `B-2`).
 - `"local_auth"`: included from Wave F10 (`v1.8.0`, Protocomm Security 2 local sign-in & break-glass local user, `DC-23`, `DC-26`, `RC-22`, `RC-23`).
-- Added in subsequent waves: `"console_auth"` (Wave F11), `"ota"` (Wave F12), and `"stick_update"` (reserved for conditional Wave F9).
+- Added in subsequent waves: `"console_auth"` (Wave F11), `"ota"` (Wave F12), and `"stick_update"` (reserved; Wave F9 dropped).
 
 **OTA Variant Safety (`DC-27`, `RC-26`, Wave F12):** Release manifests and `ota_start` commands carry `"boardVariant": "p4-eth" | "p4-wifi6"`. A bridge rejects any mismatched variant with `ota_variant_mismatch` before starting an HTTPS download or erasing flash.
 
@@ -192,7 +192,7 @@ ESP-IDF v6.1.1's `transport_ws.c` (`:782-790`) delivers WebSocket payload bytes 
   ```json
   {"type":"session_ack","id":42,"state":"busy","reason":"radio_command"}
   ```
-  Supported `reason` values from Wave F5 are `"radio_command"`, `"radio_update_mode"`, and `"restarting"` (plus `"stick_update"`, `"stick_replug_needed"`, and `"radio_unconfirmed"` reserved for conditional Wave F9). `reason` is omitted when none of the listed values applies.
+  Supported `reason` values from Wave F5 are `"radio_command"`, `"radio_update_mode"`, and `"restarting"` (plus `"stick_update"`, `"stick_replug_needed"`, and `"radio_unconfirmed"` reserved; Wave F9 dropped). `reason` is omitted when none of the listed values applies.
 - **Closing a session and 4,000 ms drain bound (`{"type":"session","state":"closed","id":<int>}`, `close_drain.c`):**
   - The bridge writes already-received server bytes to USB serial, discards incoming serial bytes, releases `SESSION`, and replies `{"type":"session_ack","id":<int>,"state":"closed"}`.
   - **Bounded drain:** Drain takes at most `4,000 ms` from receipt of `closed` and aborts immediately on the first USB serial write timeout after `closed`. Any remaining unwritten bytes are discarded, added to `dropped`, reported as `{"type":"error","code":"serial_write_timeout"}`, and followed immediately by `session_ack` `closed`.
@@ -243,7 +243,7 @@ Sent every `60 s` and on state changes, throttled to at most once every `10 s` (
   - `"ok"`: The LoRa stick is expected to be in transparent stream mode at 19200 8N1.
   - `"busy"`: A Radio Command Transaction (RCT) currently holds the serial port.
   - `"unknown"`: The stick's mode cannot be guaranteed (after an RCT with unconfirmed entry/exit or silence, after forwarding `+++\r\n` inside a session, or after receiving `3F 3E` update-mode bytes). `"unknown"` is informational and does not block board sessions.
-  - Reserved for conditional Wave F9: `"updating"` and `"replug_needed"`.
+  - Reserved (Wave F9 dropped): `"updating"` and `"replug_needed"`.
   - **Boot persistence (`UD-F6 = B`):** Stored in `RTC_NOINIT_ATTR` with magic and CRC-32 alongside `rct_in_progress`. Cleared to `"ok"` on power-on reset; restored across software resets, or set to `"unknown"` if the CRC is invalid or `rct_in_progress` was set during the reset.
 
 ### `DC-14` — Error and Data-Loss Reporting
@@ -264,7 +264,7 @@ Valid `code` values: `"overflow"`, `"serial_unavailable"`, `"serial_write_timeou
 The bridge never parses Series 30 protocol bytes and never writes to the USB stick unprompted. It writes only:
 1. Bytes received from the server in binary frames while holding `SESSION`;
 2. Inside an explicit Radio Command Transaction (Wave F5): `+++\r\n` after the quiet-line check, grammar-checked AT commands only after the stick's entry reply is confirmed as the sole data since `+++\r\n`, and `AT+EXIT\r\n` once (never after a silent step);
-3. *(Reserved for conditional Wave F9)* Verified stick firmware image blocks while holding `STICK` after receiving the exact ready sequence `3F 3E 01 0A`.
+3. *(Reserved; Wave F9 dropped)* Verified stick firmware image blocks while holding `STICK` after receiving the exact ready sequence `3F 3E 01 0A`.
 
 If `+++\r\n` is forwarded during a board session, the bridge reports `radio_command_mode` (`DC-14`) and never sends `AT+EXIT\r\n` on its own (`UD-B7 = A`).
 
@@ -285,8 +285,8 @@ If `+++\r\n` is forwarded during a board session, the bridge reports `radio_comm
 - **Envelope & pacing (`AD-19`, `AD-28`):** Server-to-device `{"type":"admin","id":<int 1..2147483647>,"op":"<op>",...}` requests and device-to-server `{"type":"admin_result","id":<same>,"ok":<bool>,...}` responses (Section 8, `RC-1`–`RC-14`). Responses pass through `text_pacer.c` at priority tier 3 (`DC-12`), and `"admin"` is advertised in `hello.features` (`DC-6`).
 - **Extensions (`RC-14`):** Extended in Wave F10 (`local_auth_grant`, `local_user_set`, `RC-22`, `RC-23`) and Wave F12 (`ota_start`, `ota_status`, `ota_abort`, `RC-24`–`RC-26`). Builds before those waves answer `unknown_op`.
 
-### `DC-22` — Stick Firmware Update *(Reserved — Conditional Wave F9, Gated on `B-16`)*
-- **Status in `v1.9.0`:** **Reserved (not built in this release).** Updating the Waveshare USB-TO-LoRa stick through the bridge is conditional on listen-only bench check `B-16` ([`docs/BENCH.md`](BENCH.md)) proving that the stick emits the exact ready line `3F 3E 01 0A` (`?>\x01\n`) unprompted upon entering bootloader update mode with zero bytes written (`INV-20`, `UD-F3`). Until `B-16` passes and conditional Wave F9 is built, sticks must be updated on a computer away from the gate, `"stick_update"` is omitted from `hello.features`, and `DC-22` (the `admin` operations `stick_update_info`, `stick_update_begin`, `stick_update_data`, `stick_update_cancel` and the unsolicited device-to-server `{"type":"stick_update",...}` event specified in `RC-15`–`RC-21`) remains reserved.
+### `DC-22` — Stick Firmware Update *(Reserved — Wave F9 Dropped 2026-12-27)*
+- **Status:** **Reserved; Wave F9 dropped (`2026-12-27`).** Static analysis proved the Waveshare GD32F103 bootloader erases app flash upon entering update mode and never emits `3F 3E 01 0A` unprompted (`INV-20`, `UD-F3`). Sticks must be updated on a computer away from the gate (`B-22`), `"stick_update"` is omitted from `hello.features`, and `DC-22` (the `admin` operations `stick_update_info`, `stick_update_begin`, `stick_update_data`, `stick_update_cancel` and the unsolicited device-to-server `{"type":"stick_update",...}` event specified in `RC-15`–`RC-21`) remains reserved.
 
 ### `DC-23` — Local-Auth and Break-Glass Admin Messages (`AD-39`, `UD-F14`, `UD-F15`, Wave F10)
 - Carried inside the `admin` / `admin_result` envelope (`RC-1`, `RC-22`, `RC-23`) and paced through `text_pacer.c` (`DC-12`, priority tier 3).
@@ -667,7 +667,7 @@ Legacy error codes `server_host_not_allowed`, `provisioning_window_closed`, `ide
   error: busy: A radio command is running; try again in a few seconds.
   ```
   Nothing is written to NVS when a command is refused.
-- *(Reserved for conditional Wave F9)* While a stick firmware update holds `STICK`, restarting and `radio` commands are refused with `error: stick_update_active: A stick firmware update is running; try again when it ends.` (during the update) or `error: stick_replug_needed: Unplug the stick and plug it back in without pressing KEY.` (during the replug hold). `stick` and `stick cancel` remain accepted.
+- *(Reserved; Wave F9 dropped)* While a stick firmware update holds `STICK`, restarting and `radio` commands are refused with `error: stick_update_active: A stick firmware update is running; try again when it ends.` (during the update) or `error: stick_replug_needed: Unplug the stick and plug it back in without pressing KEY.` (during the replug hold). `stick` and `stick cancel` remain accepted.
 
 ### `CC-6` — Command Table and `p4-eth` vs `p4-wifi6` Wireless Hiding (`UD-F4 = A`, `UD-F20` – `UD-F23`, `CC-13`, `CC-14`)
 
@@ -696,7 +696,7 @@ Legacy error codes `server_host_not_allowed`, `provisioning_window_closed`, `ide
 | `restart` | Both | Checks restart gate (`AD-38`); prints `Restarting.` and reboots |
 | `log on\|off` | Both | Enables or disables live log output on UART0 (`CC-3`) |
 | `login` *(Wave F11, `UD-F19`)* | Both | Device-code sign-in over the server WebSocket (`CC-11`), followed by the ANSI VT100 arrow-key gate picker menu (`CC-12`) |
-| `stick` / `stick cancel` *(conditional Wave F9)* | Both | Shows or cancels a local LoRa stick firmware update (`CC-10`, `RC-16`, `RC-18`) |
+| `stick` / `stick cancel` *(reserved; Wave F9 dropped)* | Both | Shows or cancels a local LoRa stick firmware update (`CC-10`, `RC-16`, `RC-18`) |
 
 - **Compile-time wireless hiding on `p4-eth` (`UD-F21`):** `console_parse.c` takes `bool wireless_enabled` (`true` when `CONFIG_DKS_ENABLE_WIRELESS=y` on `p4-wifi6`, `false` on `p4-eth`), and `main/console.c` guards Wi-Fi and BLE command handlers with `#ifdef CONFIG_DKS_ENABLE_WIRELESS`. On `p4-eth`, `wifi`, `wifi off`, `setup-wifi`, and `ble start` are omitted from `help` and rejected with `error: unknown_command: ...`.
 - **Removed legacy commands (`UD-F4 = A`, `UD-F12`):** `server use <1|2>`, `radio baud`, `--from`, `serial baud`, and `radio raw` are removed.
@@ -731,7 +731,7 @@ Leaving command mode... confirmed. Radio back in stream mode.
   - **Entry reply unconfirmed:**
     `error: radio_no_entry_reply: The radio did not confirm command mode; it may be in command mode now. Run 'radio recover'.`
   - **Bootloader update mode (`3F 3E` bytes seen):**
-    `error: radio_update_mode: The stick answered as if it were in firmware update mode. Nothing more was written. Unplug the stick and plug it back in without pressing KEY.`
+    `error: radio_update_mode: Radio stick is in firmware update mode; reflash it on a computer at 115200 8N1, then plug it back in.`
   - **Silence after an AT command (no `AT+EXIT` sent, `INV-12`):**
     `error: radio_no_reply: The radio stopped answering. Nothing more was written, and the radio may still be in command mode. Run 'radio recover'.`
 
@@ -789,14 +789,14 @@ Replace the legacy 5 s and 15 s BOOT button holds on Waveshare ESP32-P4 boards w
     Warning: hardware ECDSA eFuse key in BLOCK_KEY5 is immutable; NVS settings erased, hardware identity unchanged. Restarting.
     ```
 
-*(Note: `CC-10` is reserved for conditional Wave F9 stick firmware updates.)*
+*(Note: `CC-10` is reserved; Wave F9 stick firmware updates dropped 2026-12-27.)*
 
 ---
 
 ## 7. Radio Command Transactions (RCT) & `RC-9` AT Grammar
 
 ### 7.1 Serial Owner Token (`AD-16`, `INV-11`)
-- **Single owner state:** `main/usb_serial_host.c` maintains one owner enum `s_owner` with values **`NONE`**, **`SESSION`**, and **`RCT`** (plus `STICK` reserved for conditional Wave F9) and a nonzero monotonic `uint32_t` token counter guarded by `s_dev_mutex` and spinlock `s_stats_lock`.
+- **Single owner state:** `main/usb_serial_host.c` maintains one owner enum `s_owner` with values **`NONE`**, **`SESSION`**, and **`RCT`** (plus `STICK` reserved; Wave F9 dropped) and a nonzero monotonic `uint32_t` token counter guarded by `s_dev_mutex` and spinlock `s_stats_lock`.
 - **Non-blocking acquire and token-checked writes:**
   - `usb_serial_host_acquire(owner, &token)` attempts `s_dev_mutex` with `0` wait, returning `session_open` if `SESSION` owns the port or `busy` if no stick is ready, `RCT` owns the port, or `s_dev_mutex` is contended.
   - `usb_serial_host_write(token, data, len, timeout_ms)` verifies under `s_dev_mutex` that `token` matches the active owner token before performing a USB CDC-ACM bulk transfer.
@@ -807,25 +807,25 @@ Replace the legacy 5 s and 15 s BOOT button holds on Waveshare ESP32-P4 boards w
   - If the server sends `{"type":"session","state":"open","id":<int>}` while `s_owner == RCT` (or while the stick is latched in update mode or a restart is pending), the bridge replies `{"type":"session_ack","id":<int>,"state":"busy","reason":"radio_command"|"radio_update_mode"|"restarting"}`.
 
 ### 7.2 Fail-Closed AT Profile Gate (`AD-17`)
-- Stick reply strings (`entry_reply`, `already_in_at_reply`, `ok_reply`, `err_reply`, `exit_reply`), supported query names (`query_names`, `query_count`), `verified`, and `bench_id` live in `s_default_profile` in `components/dks_core/src/at_profile.c` (default `verified = false`, `bench_id = NULL`).
-- Until bench check `B-2` verifies the stick's exact replies at `19200 8N1`, populates `s_default_profile` with the replies, `.verified = true`, and `.bench_id`:
+- Stick reply strings (`entry_reply`, `already_in_at_reply`, `ok_reply`, `err_reply`, `exit_reply`), supported query names (`query_names`, `query_count`), `verified`, and `bench_id` live in `s_default_profile` in `components/dks_core/src/at_profile.c` (pre-populated from `USB-TO-LoRa-HF-B-V1_2.bin` analysis with `verified = false`, `bench_id = NULL` until bench check `B-2` confirms on hardware).
+- Until bench check `B-2` confirms the stick's live replies at `19200 8N1` and sets `.verified = true` + `.bench_id`:
   - `"radio_at"` is omitted from `hello.features` (`DC-6`);
   - Every `radio at`, `radio recover`, `radio_at`, and `radio_recover` request fails closed in pre-check step 1 with `radio_profile_unverified` before acquiring the serial port or writing any byte.
-- `dks_at_profile_validate()` rejects any profile where `verified` is false, `bench_id` is empty, `entry_reply` (or a non-empty `already_in_at_reply`) is empty or echoes `+++`, `ok_reply`/`err_reply`/`exit_reply` is empty, or `query_names`/`query_count` is invalid.
+- `dks_at_profile_validate()` rejects any profile where `verified` is false, `bench_id` is empty, `entry_reply` is empty or a partial prefix of `"+++\r\n"`, `already_in_at_reply` echoes `+++`, `ok_reply`/`err_reply`/`exit_reply` is empty, or `query_names`/`query_count` is invalid. Exact `"+++\r\n"` `entry_reply` (matching `USB-TO-LoRa-HF-B` V1.2) is accepted only when paired with a non-empty, non-echo `already_in_at_reply` (`"\r\nERROR\r\n"`) so `at_txn.c` can prove AT mode with a second `"+++\r\n"` probe before writing any `AT+...` bytes.
 
 ### 7.3 20,000 ms Time Budget (`Section 2.4`, `RC-4`)
 Checked before acquiring the serial port or writing any byte:
-- **Entry window:** `1,500 ms` max for the exact entry reply + `300 ms` post-reply silence = **`1,800 ms`**.
+- **Entry window:** `1,500 ms` max for the exact entry reply + `300 ms` post-reply silence = **`1,800 ms`** (plus **`1,800 ms`** — `1,500 ms` probe + `300 ms` silence — for the second `"+++\r\n"` confirm probe when `entry_reply == "+++\r\n"`).
 - **Per-command window (`0..8` commands):**
   - Standard commands: **`1,000 ms`** max each.
   - Multi-line commands (`AT+VER`, `AT+HELP`): **`2,000 ms`** max each (completing after `200 ms` of trailing silence).
-- **Exit window:** **`1,000 ms`** max for the exit reply + **`3,500 ms`** post-exit reboot settle = **`4,500 ms`**.
+- **Exit window:** **`1,000 ms`** max for the exit reply + **`4,500 ms`** post-exit reboot settle (`4.0 s` GD32F103 bootloader TIM2 boot window + `500 ms` app/SX1262 startup margin) = **`5,500 ms`**.
 - **Budget formula:**
   ```text
-  1,800 ms + sum(cmd_max_ms[0..n-1]) + 1,000 ms + 3,500 ms <= 20,000 ms
+  7,300 ms [+ 1,800 ms if echo-confirm] + sum(cmd_max_ms[0..n-1]) <= 20,000 ms
   ```
-  - Up to 8 one-second commands (`1,800 + 8,000 + 4,500 = 14,300 ms`) or 6 two-second commands (`1,800 + 12,000 + 4,500 = 18,300 ms`) fit within `20,000 ms`.
-  - 7 two-second commands (`20,300 ms`) exceed `20,000 ms` and are rejected up front with `radio_command_rejected` and the `index` of the first command that exceeds the budget.
+  - Up to 8 one-second commands fit under both profiles (`15,300 ms` non-echo, `17,100 ms` echo-confirm).
+  - Multi-line commands (`2,000 ms` each): up to 6 fit under a non-echo profile (`19,300 ms`; 7 rejected at index 6), and up to 5 fit under the default `"+++\r\n"` echo-confirm profile (`19,100 ms`; 6 rejected at index 5).
 - **No mid-RCT cut:** Once started, no overall timer cuts an RCT mid-flight (so the Exit step is never skipped due to a global timeout), and the restart gate (`AD-38`, `INV-28`) defers timer/reset restarts until the RCT finishes.
 
 ### 7.4 Pre-Checks and Quiet-Line Rule (`Section 2.5`, `INV-12`)
@@ -847,16 +847,16 @@ Every RCT evaluates these pre-checks in order before writing a single byte:
 1. **Enter (`+++\r\n` -> Exact Entry Reply + `300 ms` Silence):**
    - Flush RX buffer, mark `rct_in_progress = true` in `RTC_NOINIT_ATTR` (`radio` reported as `"busy"` in live `status`), and write `+++\r\n` (`2B 2B 2B 0D 0A`, no guard time).
    - Collect RX bytes for up to `1,500 ms`.
-   - **`3F 3E` Update-Mode Detection (`WF-1`):** If the received bytes start with `3F 3E` (`?>`), the stick is in bootloader firmware-update mode (entered by holding `KEY` while plugging the stick in). Firmware writes nothing more, sets `radio = "unknown"`, latches `update_mode = true` in `RTC_NOINIT_ATTR`, releases `RCT`, and returns `radio_update_mode`. All subsequent RCTs and E220 operations return `radio_update_mode` and all `session open` requests return `session_ack` `busy` (`"reason":"radio_update_mode"`) until the stick is physically unplugged and plugged back in without holding `KEY`.
-   - **Exact Entry Confirmation + `300 ms` Silence:** Entry succeeds (`state = IN_AT`) **only** when the bytes received within `1,500 ms` equal the profile's exact `entry_reply` (or exact `already_in_at_reply`) as the **first and only** bytes since `+++\r\n`, and **zero additional bytes** arrive during the `300 ms` silence window following the complete reply (even if the reply arrived split across multiple USB bulk IN packets).
+   - **`3F 3E` Update-Mode Detection (`WF-1`):** Holding `KEY` during the 4 s boot window erases app flash and enters bootloader update mode at `115200 8N1`, so a `19200 8N1` bridge normally sees framing garbage or silence and returns `radio_no_entry_reply`. The `3F 3E` (`?>`) latch stays as a fail-closed safeguard: if received bytes start with `3F 3E`, firmware writes nothing more, sets `radio = "unknown"`, latches `update_mode = true` in `RTC_NOINIT_ATTR`, releases `RCT`, and returns `radio_update_mode`. All subsequent RCTs and E220 operations return `radio_update_mode` and all `session open` requests return `session_ack` `busy` (`"reason":"radio_update_mode"`). Unplugging and replugging clears only the bridge's software latch, not erased flash — recovery requires reflashing the stick on a computer at `115200 8N1`.
+   - **Exact Entry Confirmation + `300 ms` Silence:** Entry succeeds (`state = IN_AT`) **only** when the bytes received within `1,500 ms` equal the profile's exact `entry_reply` (or exact `already_in_at_reply`) as the **first and only** bytes since `+++\r\n`, and **zero additional bytes** arrive during the `300 ms` silence window following the complete reply (even if the reply arrived split across multiple USB bulk IN packets). When `entry_reply` equals `"+++\r\n"` (real `USB-TO-LoRa-HF-B` V1.2 behavior) and the first probe matched `entry_reply` rather than `already_in_at_reply`, that first echo must also be followed by `300 ms` of silence before firmware writes `"+++\r\n"` a second time (never `AT+...`) and requires `already_in_at_reply` (`"\r\nERROR\r\n"`) + `300 ms` silence, rejecting queued trailing bytes and passive loopbacks before any AT command is sent.
    - **Unconfirmed Entry (`radio_no_entry_reply`):** If zero bytes arrive within `1,500 ms`, any unexpected byte arrives before or after the entry reply, only a partial reply arrives by `1,500 ms`, or any byte arrives during the `300 ms` silence window, firmware writes nothing more (never `AT+EXIT\r\n`), sets `radio = "unknown"`, releases `RCT`, and returns `radio_no_entry_reply`.
 2. **Commands (`state == IN_AT` only):**
    - For each command `i` (`0..n-1`), write `<CMD>\r\n` and read up to `1,000 ms` (`2,000 ms` with `200 ms` trailing silence for `AT+VER` and `AT+HELP`), capturing up to `256` bytes (`1,024` bytes on the UART0 console for `AT+HELP`).
    - **Recognized reply (`OK` or profile error line):** Record `results[i] = {command, reply, ok}` and continue to the next command (or step 3 after the last command).
    - **Unrecognized non-empty reply:** Because the stick answered with bytes, it is still in AT command mode; record `ok = false` for command `i`, skip any remaining commands, and proceed immediately to step 3 (**Exit**).
    - **Silence-Without-Exit Safety Rule (`INV-12`, `Round 2 R4-3`):** If a command times out with **zero bytes received** (complete silence), the bridge cannot rule out that the command reset the stick or dropped it back into transparent stream mode. Because `AT+EXIT\r\n` contains `T`, `+`, `E`, `X` (`0x2B, 0x45, 0x58`, where `0x58` has bit `0x40` = relay 1 set), writing `AT+EXIT\r\n` into stream mode could actuate relay 1 on the gate board. Firmware **stops immediately without writing `AT+EXIT\r\n`**, sets `radio = "unknown"`, releases `RCT`, and returns `radio_no_reply` (along with the partial `results` collected up to the silent step).
-3. **Exit (`AT+EXIT\r\n` + `3,500 ms` Settle):**
-   - Write `AT+EXIT\r\n` once, wait up to `1,000 ms` for the profile's `exit_reply`, and then wait `3,500 ms` while discarding RX bytes as the stick resets back into stream mode.
+3. **Exit (`AT+EXIT\r\n` + `4,500 ms` Settle):**
+   - Write `AT+EXIT\r\n` once, wait up to `1,000 ms` for the profile's `exit_reply` (`"EXIT\n\r\nOK\r\n"`), and then wait `4,500 ms` while discarding RX bytes as the stick executes `NVIC_SystemReset()` and clears the GD32F103 bootloader's 4.0 s boot window back into stream mode.
    - **Exit reply confirmed:** `exitConfirmed = true`, `radio = "ok"`.
    - **No exit reply:** `exitConfirmed = false`, `radio = "unknown"`. Firmware **never** sends `AT+EXIT\r\n` a second time (if the stick already returned to stream mode, a second `AT+EXIT\r\n` would go over the air). Deliberate recovery is a new 0-command RCT (`radio recover` / `radio_recover`), which re-runs all pre-checks and confirms `+++\r\n` entry first.
 4. **Release & Unplug Recovery:**
@@ -878,13 +878,13 @@ Shared by UART0 console `radio at` (`CC-8`) and server `radio_at` (`RC-5`):
 | `BW` | `0..2` | Yes (when in profile) | Bandwidth: `0` = 125 kHz, `1` = 250 kHz, `2` = 500 kHz |
 | `CR` | `1..4` | Yes (when in profile) | Coding rate (`1` = 4/5 .. `4` = 4/8) |
 | `PWR` | `10..22` | Yes (when in profile) | TX power in dBm |
-| `NETID` | `0..65535` | Yes (when in profile) | Network ID (exact ceiling confirmed in `B-2`, `U-18`) |
+| `NETID` | `0..255` | Yes (when in profile) | 1-byte (`uint8_t`) network ID (verified in `USB-TO-LoRa-HF-B-V1_2.bin`) |
 | `LBT` | `0..1` | Yes (when in profile) | Listen-before-talk (`0` = off, `1` = on) |
 | `MODE` | `1` only | Yes (when in profile) | `1` = transparent stream mode only (`2` packet / `3` relay refused) |
-| `TXCH`, `RXCH` | `0..80` | Yes (when in profile) | TX and RX channel index |
-| `RSSI` | `0` only | Yes (when in profile) | `0` = off only (`1` would append RSSI bytes to the Series 30 stream) |
+| `TXCH`, `RXCH` | `0..81` | Yes (when in profile) | TX and RX channel index (`850 + ch` MHz -> `850..931 MHz`; US ISM `52..78`) |
+| `RSSI` | `0` only | Yes (when in profile) | `0` = off only (`1` would append hex `-rssi` bytes to the Series 30 stream) |
 | `ADDR` | `0..65535` | Yes (when in profile) | Node address |
-| `KEY` | `0..65535` | Yes (when in profile) | AES encryption key value (exact command name confirmed in `B-2`, `U-18`) |
+| `KEY` | `0` only | Yes (when in profile) | Must stay `0` — non-zero `AT+KEY` pads TX frames to 16-byte AES-128-CBC blocks and emits all padding bytes to UART on RX, corrupting Series 30 framing |
 | `COMM` | `"8N1"` only | Yes (when in profile) | Framing fixed to `"8N1"` |
 | `VER`, `HELP` | **Refused** (bare form `AT+VER` / `AT+HELP` only) | **Refused** | `2,000 ms` command budget each |
 | `BAUD` | **Refused (`UD-F4 = A`)** | **Query-only (`AT+BAUD?`)** | Bridge is fixed at `19200 8N1`; changing stick baud would lose the stick |
@@ -892,6 +892,7 @@ Shared by UART0 console `radio at` (`CC-8`) and server `radio_at` (`RC-5`):
 | `ATE` | **Refused** | **Refused** | Toggles AT command echo; echo expectation is fixed by `at_profile.c` |
 | `ALLP` | **Refused** | **Refused** | Composite parameter write that also changes baud and mode |
 | `RESTORE` | **Refused** | **Refused** | Resets stick to factory `115200` baud, losing communication with the bridge |
+| `REBOOT`, `PORT` | **Refused** | **Refused** | Resets stick or changes serial port routing outside the RCT state machine |
 
 ### 7.7 `RTC_NOINIT_ATTR` Radio State Record (`radio_state.c`, `UD-F6 = B`)
 `components/dks_core/src/radio_state.c` and `main/radio_txn.c` persist the radio state record across software restarts in `RTC_NOINIT_ATTR` memory guarded by a magic constant and CRC-32:
@@ -908,12 +909,12 @@ Shared by UART0 console `radio at` (`CC-8`) and server `radio_at` (`RC-5`):
 | **USB stick unplugged (`usb_disconnected`)** | `"ok"` (bus-powered stick power-cycles on unplug) | `false` | `false` |
 | **Console `reset-settings` or `factory-reset` (`CC-14`)** | Cleared before reboot -> boots as `"ok"` | `false` | `false` |
 
-### 7.8 Hardware & `KEY` Button Safety Notes (`UD-F4 = A`, `U-30`, `B-2`, `B-16`)
-- **Pre-configure both radios to `19200 8N1` on a PC (`UD-F4 = A`):** The USB LoRa stick ships at `115200 8N1` and the gate DIN unit (`SX1262-LoRa-DTU-HF`) ships at `RS485 9600 8N1`. Both units must be configured on a PC to `19200 8N1` transparent stream mode (`AT+MODE=1`, `AT+COMM="8N1"`, `AT+RSSI=0`) before installation. `9600` baud and raw AT console mode (`radio raw`) are not supported.
+### 7.8 Hardware & `KEY` Button Safety Notes (`UD-F4 = A`, `U-30`, `B-2`)
+- **Pre-configure both radios to `19200 8N1` on a PC (`UD-F4 = A`):** The USB LoRa stick ships at `115200 8N1` and the gate DIN unit (`SX1262-LoRa-DTU-HF`) ships at `RS485 9600 8N1`. Both units must be configured on a PC to `19200 8N1` transparent stream mode (`AT+MODE=1`, `AT+COMM="8N1"`, `AT+RSSI=0`, `AT+KEY=0`) before installation. `9600` baud and raw AT console mode (`radio raw`) are not supported.
 - **Far gate DTU is local-serial only:** The gate DTU never parses AT commands over RF; radio parameter changes require matching updates on the gate DTU on site.
-- **USB LoRa stick `KEY` button:** Press `KEY` on the stick **only within 3 s of power-on** when entering firmware-update mode on a PC. Holding `KEY` **more than 3 s after power-on** factory-resets the stick to `115200 8N1`, losing communication with the `19200 8N1` bridge. If a stick is plugged into the bridge while holding `KEY` (update mode), RCT entry detects `3F 3E`, latches `radio_update_mode`, and refuses all sessions until the stick is unplugged and replugged without holding `KEY`.
+- **USB LoRa stick `KEY` button:** Holding `KEY` during the **4 s boot window** immediately erases app flash and enters bootloader update mode at `115200 8N1` (so a `19200 8N1` bridge normally sees framing garbage or silence and returns `radio_no_entry_reply`; the `3F 3E` latch stays as a fail-closed safeguard). Holding `KEY` **`>= 1 s` while the app is running** factory-resets the stick to `115200 8N1`, losing communication with the `19200 8N1` bridge. Unplugging and replugging clears only the bridge's software latch, not erased flash; recovery from erased flash requires reflashing the stick on a computer at `115200 8N1`.
 - **Gate DTU `KEY` button at the gate:** After boot, a **short tap** cycles the DTU between `RS485`, `RS232`, and `RS422`, and a **long hold** factory-resets the DTU to `RS485 9600 8N1`. Either action cuts RS-232 communication with the DoorKing gate board until reconfigured on site.
-- **Stick firmware updates:** This release (`1.7.0`) cannot update the stick firmware through the bridge; update the stick on a computer away from the gate (`DC-22` and `RC-15`–`RC-21` are reserved pending `B-16`).
+- **Stick firmware updates:** Stick firmware cannot be updated through the bridge; update the stick on a computer away from the gate (`DC-22` and `RC-15`–`RC-21` are reserved; Wave F9 dropped 2026-12-27).
 
 ---
 
@@ -934,7 +935,7 @@ Every `admin` op requires the authenticated server state to be `unassigned` or `
 
 ### `RC-4` — Size and Timing Limits (`DC-10`)
 - **Frame limit:** Both `admin` requests and `admin_result` responses are capped at **4,096 bytes**; the device trims variable text fields (`logs_get.text`, `radio_at` replies) so the serialized JSON fits within 4,096 bytes.
-- **`radio_at` limits:** At most **8 commands** of at most **48 characters** each, with at most **256 bytes** of reply per command, fitting inside the **20,000 ms** RCT time budget (allowing at most six 2-second commands such as `AT+VER` and `AT+HELP` in one request).
+- **`radio_at` limits:** At most **8 commands** of at most **48 characters** each, with at most **256 bytes** of reply per command, fitting inside the **20,000 ms** RCT time budget (allowing at most five 2-second commands such as `AT+VER` and `AT+HELP` in one request under the default echo-confirm profile, or six under a non-echo profile; see Section 7.3).
 - **Timeouts:** The device responds within **25 s**; the server timeout is **30 s**.
 
 ### `RC-5` — Operations Table
@@ -989,13 +990,13 @@ Passes through the `dks_restart` gate (refused with `session_open` or `busy` per
 - `log_ring` never stores Wi-Fi passwords, private keys, nonces, signatures, `otaToken`, or plaintext `claimCode`.
 
 ### `RC-13` — Canonical Error Codes
-`not_registered`, `busy`, `session_open`, `unknown_op`, `invalid_request`, `invalid_field` (with `field`), `radio_profile_unverified`, `radio_command_rejected` (with `index`), `radio_no_entry_reply`, `radio_no_reply`, `radio_line_busy`, `radio_update_mode`, `serial_unavailable`, `usb_disconnected`, `save_failed`, `internal_error`; plus Wave F10 `invalid_sec2_params` and Wave F12 `ota_in_progress`, `ota_invalid_release`, `ota_variant_mismatch`, `ota_redirect_refused`, `ota_download_failed`, `ota_sha256_mismatch`, `ota_verify_failed`, `ota_rollback_pending`, `ota_not_active`. (`RC-15`–`RC-21` stick-update codes remain reserved for conditional Wave F9.)
+`not_registered`, `busy`, `session_open`, `unknown_op`, `invalid_request`, `invalid_field` (with `field`), `radio_profile_unverified`, `radio_command_rejected` (with `index`), `radio_no_entry_reply`, `radio_no_reply`, `radio_line_busy`, `radio_update_mode`, `serial_unavailable`, `usb_disconnected`, `save_failed`, `internal_error`; plus Wave F10 `invalid_sec2_params` and Wave F12 `ota_in_progress`, `ota_invalid_release`, `ota_variant_mismatch`, `ota_redirect_refused`, `ota_download_failed`, `ota_sha256_mismatch`, `ota_verify_failed`, `ota_rollback_pending`, `ota_not_active`. (`RC-15`–`RC-21` stick-update codes remain reserved; Wave F9 dropped.)
 
 ### `RC-14` — Extensions
 Local-auth and break-glass ops (`local_auth_grant`, `local_user_set`) are added in Wave F10 (`RC-22`, `RC-23`), and network OTA ops (`ota_start`, `ota_status`, `ota_abort`) in Wave F12 (`RC-24`–`RC-26`). Builds prior to those waves return `unknown_op`.
 
-### `RC-15` – `RC-21` — Stick Firmware Update Contract *(Reserved — Conditional Wave F9, Gated on `B-16`)*
-`RC-15` through `RC-21` (together with `DC-22` and console `CC-10` `stick` / `stick cancel`) are **reserved** and not implemented in this release (`1.7.0`). Conditional Wave F9 is gated on listen-only bench check `B-16` ([`docs/BENCH.md`](BENCH.md)) confirming an unprompted `3F 3E 01 0A` ready line in update mode without writing any probe byte (`INV-20`, `UD-F3`). Until then, update the USB LoRa stick on a computer away from the gate, and any `stick_update_*` op returns `unknown_op`:
+### `RC-15` – `RC-21` — Stick Firmware Update Contract *(Reserved — Wave F9 Dropped 2026-12-27)*
+`RC-15` through `RC-21` (together with `DC-22` and console `CC-10` `stick` / `stick cancel`) are **reserved**; Wave F9 was dropped (`2026-12-27`) after static analysis proved the Waveshare GD32F103 bootloader erases app flash on entry and never emits `3F 3E 01 0A` unprompted (`INV-20`, `UD-F3`). Update the USB LoRa stick on a computer away from the gate (`B-22`); any `stick_update_*` op returns `unknown_op`:
 - **`RC-15` (Reserved):** Scope, gating (`CONFIG_DKS_STICK_UPDATE_VERIFIED`), `"stick_update"` capability flag in `hello.features`, and refusal of restarting/radio ops with `stick_update_active` or `stick_replug_needed`.
 - **`RC-16` (Reserved):** Admin operations `stick_update_info`, `stick_update_begin`, `stick_update_data`, and `stick_update_cancel`.
 - **`RC-17` (Reserved):** Unsolicited device-to-server `{"type":"stick_update",...}` progress and completion event.

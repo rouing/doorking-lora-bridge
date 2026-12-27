@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { isValidAtCommand } from '../protocol.mjs';
 import { SimDevice } from '../sim-device.mjs';
 import { SimServer } from '../sim-server.mjs';
 
@@ -150,6 +151,16 @@ test('RC-5, RC-9, RC-10: radio_at, radio_recover, and radio error cases', async 
     assert.equal(rejAt.ok, false);
     assert.equal(rejAt.error, 'radio_command_rejected');
     assert.equal(rejAt.index, 1);
+
+    assert.equal(isValidAtCommand('AT+NETID=255'), true);
+    assert.equal(isValidAtCommand('AT+NETID=256'), false);
+    assert.equal(isValidAtCommand('AT+KEY=0'), true);
+    assert.equal(isValidAtCommand('AT+KEY=1'), false);
+    assert.equal(isValidAtCommand('AT+TXCH=81'), true);
+    assert.equal(isValidAtCommand('AT+TXCH=82'), false);
+    assert.equal(isValidAtCommand('AT+RXCH=81'), true);
+    assert.equal(isValidAtCommand('AT+RXCH=82'), false);
+    assert.equal(isValidAtCommand('AT+ADDR=65535'), true);
 
     device.radioFailureMode = 'no_entry_reply';
     const failAt = await server.requestAdmin(device.deviceId, 22, 'radio_at', {

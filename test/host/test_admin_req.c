@@ -166,13 +166,13 @@ static void test_admin_radio_at_validation_and_budget(void)
     TEST_ASSERT_EQUAL_STRING("radio_command_rejected", err.code);
     TEST_ASSERT_EQUAL_INT(1, err.index);
 
-    /* >6 VER/HELP exceeds 20s RCT budget at index 6 */
+    /* >5 VER/HELP exceeds 20s RCT budget on default echo-confirm profile (9100 + 6*2000 = 21100) at index 5 */
     const char *over_budget =
         "{\"type\":\"admin\",\"id\":22,\"op\":\"radio_at\","
         "\"commands\":[\"AT+VER\",\"AT+VER\",\"AT+VER\",\"AT+VER\",\"AT+VER\",\"AT+VER\",\"AT+HELP\"]}";
     TEST_ASSERT_FALSE(dks_admin_parse_request(over_budget, strlen(over_budget), &req, &err));
     TEST_ASSERT_EQUAL_STRING("radio_command_rejected", err.code);
-    TEST_ASSERT_EQUAL_INT(6, err.index);
+    TEST_ASSERT_EQUAL_INT(5, err.index);
 
     /* Empty commands array */
     const char *empty_cmds = "{\"type\":\"admin\",\"id\":23,\"op\":\"radio_at\",\"commands\":[]}";

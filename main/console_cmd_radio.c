@@ -98,7 +98,7 @@ static const char *rct_err_sentence(dks_rct_err_t err)
     case DKS_RCT_ERR_COMMAND_REJECTED:
         return "AT command rejected by grammar or time budget.";
     case DKS_RCT_ERR_UPDATE_MODE:
-        return "Radio stick is in firmware update mode; power-cycle the stick.";
+        return "Radio stick is in firmware update mode; reflash it on a computer at 115200 8N1, then plug it back in.";
     case DKS_RCT_ERR_LINE_BUSY:
         return "Serial line was active recently; wait 10-60 s and retry.";
     case DKS_RCT_ERR_SESSION_OPEN:
@@ -191,7 +191,7 @@ static const char *e220_err_sentence(const char *code)
         return "the stick accepted the write, but its settings could not be confirmed; read the radio again";
     }
     if (strcmp(code, "radio_update_mode") == 0) {
-        return "the stick is in firmware update mode; unplug it and plug it back in";
+        return "the stick is in firmware update mode; reflash it on a computer at 115200 8N1, then plug it back in";
     }
     if (strcmp(code, "e220_no_reply") == 0) {
         return "no reply from the E220 module; flip the SH-L1A switch to Config mode and retry";

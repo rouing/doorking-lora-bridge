@@ -27,9 +27,16 @@ typedef struct {
 const dks_at_profile_t *dks_at_profile_default(void);
 
 /**
+ * Returns true if the profile's entry_reply is the exact trigger echo "+++\r\n",
+ * which requires a second "+++\r\n" probe confirming already_in_at_reply in at_txn.
+ */
+bool dks_at_profile_entry_is_echo(const dks_at_profile_t *p);
+
+/**
  * Validates that a profile is verified, has a non-empty bench_id,
- * has non-empty ok/err/exit replies, and has a non-empty entry_reply
- * that is NOT purely a prefix or echo of "+++\r\n".
+ * has non-empty ok/err/exit replies, and has a non-empty entry_reply.
+ * Partial trigger prefixes are rejected; exact "+++\r\n" entry_reply is accepted
+ * only when paired with a non-empty, non-echo already_in_at_reply for two-step proof.
  */
 bool dks_at_profile_validate(const dks_at_profile_t *p);
 

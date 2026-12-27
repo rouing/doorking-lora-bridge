@@ -30,13 +30,13 @@ Hardware verification procedures for the DoorKing RS-232-over-LoRa bridge firmwa
 
 In stream mode, the USB LoRa stick transmits every byte written to it over the air. Every `AT+...` command begins with `T` followed by at least three bytes—matching the byte shape of a DoorKing Series 30 relay command (`T` + 3 mask bytes, which requires no master code).
 
-Therefore, for **`B-2`**, **`B-3`**, **`B-4`**, **`B-14`** (`radio_at` with hardware attached), **`B-15`** (`M5`), the rate-setting step of **`B-16`**, and **`B-17` through `B-22`**: **the DIN unit is switched off or the board is disconnected** before the first byte is written.
+Therefore, for **`B-2`**, **`B-3`**, **`B-4`**, **`B-14`** (`radio_at` with hardware attached), **`B-15`** (`M5`), and **`B-22`**: **the DIN unit is switched off or the board is disconnected** before the first byte is written.
 
 ### 2.2 Stick & DTU `KEY` Button Hazards (`U-30`)
 
-- **USB LoRa Stick (`USB-TO-LoRa-HF`) `KEY` 3 s window:**
-  - Holding `KEY` **within 3 s of power-on** places the stick into firmware update mode (`115200 8N1`). If a stick is plugged into the bridge while in update mode, `radio recover` detects the `3F 3E` reply, sets `radio` to `radio_update_mode`, and refuses all sessions until the stick is unplugged and plugged back in without pressing `KEY`.
-  - Holding `KEY` **more than 3 s after power-on** factory-resets the stick, reverting its serial interface rate to `115200 8N1` and breaking the `19200 8N1` bridge serial link until reconfigured.
+- **USB LoRa Stick (`USB-TO-LoRa-HF`) `KEY` (`PA5`) button hazards (verified in `USB-TO-LoRa-HF-B-V1_2.bin`):**
+  - Pressing/holding `KEY` **during the bootloader's 4 s power-on window** immediately erases all 64 KiB of app flash (`0x08008000`–`0x08017FFF`) and enters silent `115200 8N1` update mode (never announces `3F 3E 01 0A` unprompted). Note that at `19200 8N1`, `3F 3E` replies at `115200` arrive as framing garbage rather than a clean `3F 3E` prefix; recover by reflashing on a computer (`115200 8N1`).
+  - Holding `KEY` for **>= 1 s while the app is running** (`1000 ms` timer, shorter than the wiki's "3 s") factory-resets the stick to `115200 8N1` / `868 MHz` (`TXCH=RXCH=18`) and reboots, breaking the `19200 8N1` bridge link until reconfigured.
 - **Gate DIN Radio (`SX1262-LoRa-DTU-HF`) `KEY` hazards:**
   - **Short tap after boot:** Cycles the DTU physical serial port through `RS485 -> RS232 -> RS422`. A single tap moves the DTU off `RS-232` and cuts communication with the DoorKing gate board.
   - **Long hold (> 3 s after boot):** Factory-resets the DTU back to `RS485 9600 8N1`, cutting communication with the gate board until reconfigured on site.
@@ -63,12 +63,12 @@ Therefore, for **`B-2`**, **`B-3`**, **`B-4`**, **`B-14`** (`radio_at` with hard
 | `B-13` | Wireless (`p4-wifi6`) | `setup-wifi` 2.4/5 GHz scan, wrong-password reason, join, failover, declined join leaves 0 credentials | Wave F3 / F5 | `[ ] Pass` `[ ] Fail` |
 | `B-14` | Remote Admin | Remote admin via simulator (`status_get`, `config_set` 300 s trial/revert, `restart`, `logs_get`, `radio_at`) | Wave F6 | `[ ] Pass` `[ ] Fail` |
 | `B-15` | Radio Link | Server-side radio link measurements `M1`–`M7` over Linux `rs232` at `19200 8N1` | Section 7 Wave 0 | `[ ] Pass` `[ ] Fail` |
-| `B-16` | Stick Update (Gate) | **Listen-only** stick update-mode check (writes nothing, `INV-20`); decides whether conditional Wave F9 is built | **Gates Wave F9** | `[ ] Pass` `[ ] Fail` |
-| `B-17` | Stick Update (F9) | *[Conditional Wave F9]* Bridge stick update on spare HF-B stick (`USB-TO-LoRa-HF-B-V12.ws` -> `Ver1.2`) | Conditional Wave F9 | `[ ] Pass` `[ ] Fail` |
-| `B-18` | Stick Update (F9) | *[Conditional Wave F9]* Record stick AT settings and interface rate before and after update | Conditional Wave F9 | `[ ] Pass` `[ ] Fail` |
-| `B-19` | Stick Update (F9) | *[Conditional Wave F9]* Stick update failure paths, cancellation, unplug, restart hold, half-written recovery | Conditional Wave F9 | `[ ] Pass` `[ ] Fail` |
-| `B-20` | Stick Update (F9) | *[Conditional Wave F9]* Stick variant identification (`USB descriptors`, `AT+VER`, `AT+HELP`) | Conditional Wave F9 | `[ ] Pass` `[ ] Fail` |
-| `B-21` | Stick Update (F9) | *[Conditional Wave F9]* DIN unit RS-232 capture during `B-16`, `B-17`, `B-19`: zero image bytes cross the air | Conditional Wave F9 | `[ ] Pass` `[ ] Fail` |
+| `B-16` | Stick Update (Gate) | **Listen-only** stick update-mode check (`INV-20`) | Retired (Wave F9 dropped 2026-12-27) | — |
+| `B-17` | Stick Update (F9) | Bridge stick update on spare HF-B stick (`USB-TO-LoRa-HF-B-V12.ws` -> `Ver1.2`) | Retired (Wave F9 dropped 2026-12-27) | — |
+| `B-18` | Stick Update (F9) | Record stick AT settings and interface rate before and after update | Retired (Wave F9 dropped 2026-12-27) | — |
+| `B-19` | Stick Update (F9) | Stick update failure paths, cancellation, unplug, restart hold, half-written recovery | Retired (Wave F9 dropped 2026-12-27) | — |
+| `B-20` | Stick Update (F9) | Stick variant identification (`USB descriptors`, `AT+VER`, `AT+HELP`) | Retired (Wave F9 dropped 2026-12-27) | — |
+| `B-21` | Stick Update (F9) | DIN unit RS-232 capture during `B-16`, `B-17`, `B-19`: zero image bytes cross the air | Retired (Wave F9 dropped 2026-12-27) | — |
 | `B-22` | Stick Update (Client) | Client-side stick updater on real hardware (`Section 7 Wave 12`) with all DTUs powered off | Section 7 Wave 12 | `[ ] Pass` `[ ] Fail` |
 | `B-23` | Runtime & Soak | 30-minute bidirectional serial soak with concurrent console `status` and logging | Wave F4 / F8 | `[ ] Pass` `[ ] Fail` |
 | `B-24` | Radio AT & RCT | Gate board incomplete relay-command timeout (`1..120 s`) to verify/adjust 60 s RCT hold-off | Wave F5 (`AD-17`) | `[ ] Pass` `[ ] Fail` |
@@ -115,13 +115,12 @@ Therefore, for **`B-2`**, **`B-3`**, **`B-4`**, **`B-14`** (`radio_at` with hard
   2. Configure the stick's serial interface to `19200 8N1`.
   3. Send `+++\r\n` in stream mode and again while already in AT mode; record exact reply bytes and timings.
   4. Send valid `RC-9` commands, invalid commands, query forms, key command name, and `AT+EXIT\r\n`; record exact replies.
-  5. Check the factory echo setting (`ATE`: record default and leave as found) and record the `TXCH`/`RXCH` (`0..80`) channel-to-frequency mapping (`U-31`; `BW` `0/1/2` = `125/250/500 kHz`).
-  6. Confirm:
-     - (a) `+++\r\n` enters AT mode reliably at `19200 8N1`;
-     - (b) the entry reply is not a mere echo of `+++\r\n`;
-     - (c) every `RC-9` command leaves the stick in AT mode;
-     - (d) the accepted `AT+NETID` range (`0..255` vs `0..65535`);
-     - (e) edit `s_default_profile` in `components/dks_core/src/at_profile.c` with the measured replies (`entry_reply`, `already_in_at_reply`, `ok_reply`, `err_reply`, `exit_reply`, `query_names`/`query_count`), set `.verified = true` and `.bench_id`, and confirm `dks_at_profile_validate(dks_at_profile_default())` passes.
+  5. Confirm against the `USB-TO-LoRa-HF-B-V1_2.bin` static analysis (`ATE` default `1`/ON; `TXCH`/`RXCH` `0..81` = `850 + ch` MHz; `NETID` `0..255`; `KEY` `0` only; `BW` `0/1/2` = `125/250/500 kHz`; `AT+EXIT` reboots with 4 s bootloader delay).
+  6. Confirm on live hardware:
+     - (a) `+++\r\n` enters AT mode reliably at `19200 8N1` and replies `"+++\r\n"`, and a second `"+++\r\n"` replies `"\r\nERROR\r\n"` (two-step echo-confirm in `at_txn.c`);
+     - (b) every `RC-9` command leaves the stick in AT mode and ends with `"\r\nOK\r\n"` (or `"\r\nERROR\r\n"`);
+     - (c) `AT+EXIT\r\n` replies `"EXIT\n\r\nOK\r\n"` and completes reboot back to `19200 8N1` stream mode within `4,500 ms`;
+     - (d) flip `.verified = true` and set `.bench_id` on the pre-populated `s_default_profile` in `components/dks_core/src/at_profile.c`, and confirm `dks_at_profile_validate(dks_at_profile_default())` passes.
 - **Result:** `[ ] Pass` / `[ ] Fail`
 - **Notes (exact entry/exit strings, `ATE` default, `AT+NETID` range, `TXCH`/`RXCH` formula):**
 
@@ -146,7 +145,7 @@ Therefore, for **`B-2`**, **`B-3`**, **`B-4`**, **`B-14`** (`radio_at` with hard
   1. Ensure **the DIN unit is switched off or the board is disconnected**.
   2. Run `radio_at` and `radio recover` end to end at `19200 8N1` through the bridge; test unplugging the stick at each phase (entry wait, command wait, exit wait) and verify the serial owner token (`RCT`) is always released.
   3. Use a second LoRa stick to transmit board-like bytes across the link immediately before/during an RCT; confirm the quiet-line pre-check refuses the RCT with `radio_line_busy` and writes **zero bytes** to the stick.
-  4. Plug in a spare stick while holding `KEY` within 3 s of power-on (update mode) and run `radio recover`; confirm the bridge writes exactly 5 bytes (`+++\r\n`), detects the `3F 3E` reply, sets `radio` to `radio_update_mode`, and refuses board sessions with `busy` (`reason: "radio_update_mode"`) until the stick is unplugged and replugged without pressing `KEY`.
+  4. Do **not** hold `KEY` during power-on on bench sticks: the 4 s boot window immediately erases all 64 KiB of app flash (`0x08008000`–`0x08017FFF`). The `3F 3E` update-mode detection latch is covered by host unit test `test_txn_update_mode_detected`.
 - **Result:** `[ ] Pass` / `[ ] Fail`
 - **Notes:**
 
@@ -314,106 +313,18 @@ Therefore, for **`B-2`**, **`B-3`**, **`B-4`**, **`B-14`** (`radio_at` with hard
 
 ---
 
-### 4.2 Stick Firmware Update Checks (`B-16` – `B-22`) — `B-16` Gates Conditional Wave F9
+### 4.2 Stick Firmware Update Checks (`B-22`; `B-16` – `B-21` Retired)
 
-> **Wave F9 Gate (`UD-F3`, `INV-20`, `U-22`):**
-> - **`B-16` MUST be executed first** among all stick-update checks.
-> - **Wave F9 is conditional on `B-16` passing:** Wave F9 (updating the USB LoRa stick through the bridge, `Section 2.17`, `DC-22`, `RC-15..RC-21`, `CC-10`) is **not built** unless `B-16` proves that the stick sends the exact ready line `3F 3E 01 0A` (`?>\x01\n`) **unprompted** after entering update mode, with **zero bytes written to it**.
-> - **No probe is ever sent (`INV-20`):** Neither `B-16` nor the bridge firmware ever writes a probe byte to test whether a stick is in update mode, because a stick in stream mode transmits every byte over the air (`R-1`).
-> - If `B-16` shows no unprompted ready line within `5–10 s` (the expected reactive-only behavior per `UD-F3`), **Wave F9 is dropped**, `DC-22` / `RC-15..RC-21` remain reserved, and sticks are updated exclusively on a computer away from the gate (`B-22`, Section 7 Wave 12).
-
-#### `B-16` — [FIRST STICK-UPDATE CHECK / GATES WAVE F9] Listen-Only Test of Stick Update Mode (`INV-20`)
-- **First condition: the DIN unit is switched off or the board is disconnected.**
-- **References:** `UD-F3`, `INV-20`, `U-22`, `U-27`, Section `2.17`
-- **Procedure:**
-  1. Ensure **the DIN unit is switched off or the board is disconnected** (power off all DTUs in range).
-  2. **Listen-only test at `115200 8N1` (5 trials):**
-     - Hold `KEY` on a spare `USB-TO-LoRa-HF` stick while plugging it into a Linux host computer (release `KEY` within 3 s of power-on).
-     - Open `/dev/ttyACM<n>` at `115200 8N1` within `<= 2 s` of USB enumeration (`DTR`/`RTS` de-asserted).
-     - **Write zero bytes (`INV-20`).** Listen passively for `5–10 s` and record every byte received. Repeat **5 times**.
-  3. **Rate-setting step & repeat at `19200 8N1` (5 trials):**
-     - **First condition: the DIN unit is switched off or the board is disconnected.** Set the stick's serial interface rate to `19200 8N1` using AT commands (`+++\r\n`, `AT+BAUD=...`, `AT+EXIT\r\n`).
-     - Re-enter update mode (plug in holding `KEY` within 3 s), open at `115200 8N1` within `<= 2 s`, **write nothing**, and listen `5–10 s` (**5 trials**) to verify whether update mode always uses `115200` regardless of the configured stream baud rate (`U-27`).
-  4. **Normal-boot control (5 trials):**
-     - Unplug and replug the stick **5 times without pressing `KEY`**, listening at `115200 8N1` and `19200 8N1` with zero bytes written; confirm `3F 3E 01 0A` never appears during normal boot.
-  5. **Decision gate:**
-     - If `3F 3E 01 0A` arrives unprompted on all update-mode trials: **Pass (`Outcome a`)** — conditional Wave F9 may be built and tested via `B-17..B-21`.
-     - If nothing arrives without writing first: **Reactive-only confirmed (`Outcome b`)** — **Drop Wave F9** and skip `B-17..B-20`.
-- **Result:** `[ ] Pass (Unprompted 3F 3E 01 0A seen — build Wave F9)` / `[ ] Fail (Silent / reactive-only — drop Wave F9)`
-- **Notes (exact bytes and timestamps across all 5 + 5 + 5 trials, enumeration-to-open ms):**
-
----
-
-#### `B-17` — *[Conditional Wave F9 — Run Only If `B-16` Passed]* Bridge Stick Update on Spare `HF-B` Stick
-- **First condition: the DIN unit is switched off or the board is disconnected.**
-- **References:** `U-23..U-25`, `RC-15..RC-21`, Section `2.17`
-- **Procedure:**
-  1. Ensure **the DIN unit is switched off or the board is disconnected**.
-  2. Using a Wave F9 bench build on a spare `USB-TO-LoRa-HF-B` stick, run the full bridge stick update (`USB-TO-LoRa-HF-B-V12.ws`, `38,032` bytes).
-  3. Record per-block acknowledgement timings (`U-23`), all status bytes recorded in `statusSeen` (`U-24`), any `finalLine` after `3F 3E FF` (`U-25`), and USB re-enumeration behavior.
-  4. Replug the stick without `KEY` to clear the release check, then run `AT+VER` (with DIN unit off) and confirm it reports `Ver1.2`.
-- **Result:** `[ ] Pass` / `[ ] Fail` / `[ ] N/A (Wave F9 dropped by B-16)`
-- **Notes:**
-
----
-
-#### `B-18` — *[Conditional Wave F9 — Run Only If `B-16` Passed]* Stick AT Settings Retention Across Update
-- **First condition: the DIN unit is switched off or the board is disconnected.**
-- **References:** `U-26`, `R-7`
-- **Procedure:**
-  1. Ensure **the DIN unit is switched off or the board is disconnected**.
-  2. Record all stick AT settings (`BAUD=19200`, `SF`, `BW`, `TXCH`, `RXCH`, `NETID`, `KEY`, `MODE`) before a stick firmware update and read them back after the update completes to determine whether the update resets settings to factory `115200`.
-- **Result:** `[ ] Pass` / `[ ] Fail` / `[ ] N/A (Wave F9 dropped by B-16)`
-- **Notes (settings preserved vs. reset to defaults):**
-
----
-
-#### `B-19` — *[Conditional Wave F9 — Run Only If `B-16` Passed]* Bridge Stick Update Failure Paths & Recovery
-- **First condition: the DIN unit is switched off or the board is disconnected.**
-- **References:** `U-28`, `INV-21`, `AD-33`, Section `2.17`
-- **Procedure:**
-  1. Ensure **the DIN unit is switched off or the board is disconnected**.
-  2. On a spare stick, verify each failure and recovery path:
-     - Replug without pressing `KEY` while armed -> `no_ready_line`, zero image bytes written;
-     - `stick_update_cancel` / console `stick cancel` while armed -> clean abort;
-     - WebSocket disconnect while armed -> clean abort;
-     - Unplug stick mid-write -> abort, enters `replug_needed` hold;
-     - Software restart mid-write (`stk_upd == 2` in NVS) -> boots into `replug_needed` hold, refuses sessions (`reason: "stick_replug_needed"`);
-     - Replug during `release_check` with `KEY` still held -> stays in `replug_needed` (`inUpdateMode: true`);
-     - Recover the half-written stick by re-entering update mode and completing a full image write (`U-28`).
-- **Result:** `[ ] Pass` / `[ ] Fail` / `[ ] N/A (Wave F9 dropped by B-16)`
-- **Notes:**
-
----
-
-#### `B-20` — *[Conditional Wave F9 — Run Only If `B-16` Passed]* Stick Variant Identification
-- **First condition: the DIN unit is switched off or the board is disconnected.**
-- **References:** `U-29`
-- **Procedure:**
-  1. Ensure **the DIN unit is switched off or the board is disconnected**.
-  2. Inspect USB device/string descriptors and outputs of `AT+VER` and `AT+HELP` across every stick hardware variant on hand (`HF`, `HF-B`, `LF`, `LF-B`) to determine whether software can distinguish variants.
-- **Result:** `[ ] Pass` / `[ ] Fail` / `[ ] N/A (Wave F9 dropped by B-16)`
-- **Notes:**
-
----
-
-#### `B-21` — *[Conditional Wave F9]* Over-the-Air Silence Verification During `B-16`, `B-17` & `B-19`
-- **First condition: the DIN unit is switched off or the board is disconnected** *(board disconnected from DIN unit; serial capture attached to DIN unit RS-232 port)*.
-- **References:** `R-1`, `INV-20`
-- **Procedure:**
-  1. Disconnect the DoorKing gate board from the DIN unit and attach a serial capture monitor to the DIN unit's RS-232 port (`19200 8N1`).
-  2. Throughout `B-16` (and `B-17` / `B-19` if Wave F9 runs), verify that **zero image bytes or probe bytes** ever emerge from the DIN unit's RS-232 port.
-- **Result:** `[ ] Pass` / `[ ] Fail`
-- **Notes:**
-
----
+> **Wave F9 Status (`2026-12-27`, `UD-F3`, `INV-20`, `U-22` — DROPPED):**
+> - Static analysis of Waveshare `USB-TO-LoRa-HF-B-V1_2.bin` (GD32F103 bootloader `0x08000000`–`0x0800281b`) **proved** the bootloader never transmits `3F 3E 01 0A` unprompted: entering update mode (`0x080011e8`) immediately erases all 64 KiB of app flash and waits silently on USART1 (`115200 8N1`); `3F 3E 01 0A` (`0x20000093`) is emitted only at the end of `0x08000d18` after a UART chunk is received, AES-128 decrypted, and flashed.
+> - **Wave F9 is dropped** (`DC-22`, `RC-15..RC-21`, `CC-10` remain reserved; `B-16`..`B-21` are retired and their IDs remain reserved). USB LoRa sticks are updated exclusively on a computer away from the gate (`B-22`, Section 7 Wave 12 computer-side path).
 
 #### `B-22` — Client-Side Stick Updater on Real Hardware (`Section 7 Wave 12`)
 - **First condition: the DIN unit is switched off or the board is disconnected** *(all DTUs in range powered off)*.
 - **References:** `RF-1..RF-13`, `OP-1`, `R-2`, `R-7`
 - **Procedure:**
   1. Ensure **the DIN unit is switched off or the board is disconnected** (power off all DTUs in range and complete the `RF-5 (b)` operator safety confirmations).
-  2. Plug a spare `USB-TO-LoRa-HF-B` stick directly into the client machine in update mode (holding `KEY` within 3 s of plug-in) and run the client updater with the official `USB-TO-LoRa-HF-B-V12.ws` image on each supported client platform (Web Serial in Chromium, Windows native, Android USB serial).
+  2. Plug a spare `USB-TO-LoRa-HF-B` stick directly into the client machine in update mode (holding `KEY` during the 4 s power-on window — entering update mode immediately erases app flash, so the image write must complete) and run the client updater with the official `USB-TO-LoRa-HF-B-V12.ws` image on each supported client platform (Web Serial in Chromium, Windows native, Android USB serial).
   3. Confirm completion, verify `AT+VER` reports `Ver1.2`, and restore/verify `19200 8N1` and AT radio settings (`R-7`).
 - **Result:** `[ ] Pass` / `[ ] Fail`
 - **Notes:**
