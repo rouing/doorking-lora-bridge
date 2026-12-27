@@ -155,12 +155,45 @@ test('RC-5, RC-9, RC-10: radio_at, radio_recover, and radio error cases', async 
     assert.equal(isValidAtCommand('AT+NETID=255'), true);
     assert.equal(isValidAtCommand('AT+NETID=256'), false);
     assert.equal(isValidAtCommand('AT+KEY=0'), true);
+    assert.equal(isValidAtCommand('AT+KEY=00'), false);
     assert.equal(isValidAtCommand('AT+KEY=1'), false);
+    assert.equal(isValidAtCommand('AT+NETID=01'), false);
     assert.equal(isValidAtCommand('AT+TXCH=81'), true);
     assert.equal(isValidAtCommand('AT+TXCH=82'), false);
     assert.equal(isValidAtCommand('AT+RXCH=81'), true);
     assert.equal(isValidAtCommand('AT+RXCH=82'), false);
     assert.equal(isValidAtCommand('AT+ADDR=65535'), true);
+
+    const fiveVer = await server.requestAdmin(device.deviceId, 25, 'radio_at', {
+      commands: ['AT+VER', 'AT+VER', 'AT+VER', 'AT+VER', 'AT+VER'],
+    });
+    assert.equal(fiveVer.ok, true);
+
+    const sixVer = await server.requestAdmin(device.deviceId, 26, 'radio_at', {
+      commands: ['AT+VER', 'AT+VER', 'AT+VER', 'AT+VER', 'AT+VER', 'AT+VER'],
+    });
+    assert.equal(sixVer.ok, false);
+    assert.equal(sixVer.error, 'radio_command_rejected');
+    assert.equal(sixVer.index, 5);
+
+    const fiveVerOneStd = await server.requestAdmin(device.deviceId, 27, 'radio_at', {
+      commands: ['AT+VER', 'AT+VER', 'AT+VER', 'AT+VER', 'AT+VER', 'AT+SF?'],
+    });
+    assert.equal(fiveVerOneStd.ok, false);
+    assert.equal(fiveVerOneStd.error, 'radio_command_rejected');
+    assert.equal(fiveVerOneStd.index, 5);
+
+    const fourVerTwoStd = await server.requestAdmin(device.deviceId, 28, 'radio_at', {
+      commands: ['AT+VER', 'AT+VER', 'AT+VER', 'AT+VER', 'AT+SF?', 'AT+SF?'],
+    });
+    assert.equal(fourVerTwoStd.ok, true);
+
+    const fourVerThreeStd = await server.requestAdmin(device.deviceId, 29, 'radio_at', {
+      commands: ['AT+VER', 'AT+VER', 'AT+VER', 'AT+VER', 'AT+SF?', 'AT+SF?', 'AT+SF?'],
+    });
+    assert.equal(fourVerThreeStd.ok, false);
+    assert.equal(fourVerThreeStd.error, 'radio_command_rejected');
+    assert.equal(fourVerThreeStd.index, 6);
 
     device.radioFailureMode = 'no_entry_reply';
     const failAt = await server.requestAdmin(device.deviceId, 22, 'radio_at', {
