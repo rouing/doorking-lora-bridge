@@ -349,8 +349,8 @@ cp sdkconfig.defaults.local.example sdkconfig.defaults.local
 `tools/sim/` contains a Node 24 reference implementation of the wire contract (`protocol.mjs`), a programmable test server (`sim-server.mjs`) with fault-injection switches (coalesced `101` + `challenge` in one TLS write for `DC-20`, `302` redirect, `1013` close, withheld acks, message floods, expired certs), a simulated bridge (`sim-device.mjs`), and hand-written golden vectors (`tools/sim/vectors/*.json`) shared with the C host tests.
 
 ```bash
-# Run the reference simulator and vector suite inside node:24-slim
-docker run --rm -v "$PWD/tools/sim":/sim -w /sim node:24-slim sh -c "npm ci && node --test"
+# Run the reference simulator and vector suite inside node:26-slim
+docker run --rm -v "$PWD/tools/sim":/sim -w /sim node:26-slim sh -c "npm ci && node --test"
 ```
 
 To build bench firmware that trusts the simulator's local test CA without modifying production code paths:
