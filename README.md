@@ -71,7 +71,7 @@ A single repository builds three board variants (`DKS_VARIANT`), sharing the ESP
 # 1. Build all ESP32-P4 variants (p4-eth, p4-wifi6, and p4-nano) in the pinned ESP-IDF v6.1.1 Docker image
 ./tools/build.sh --all
 
-# 2. Run the pure-C host unit test suite (Unity + cJSON + ASan + UBSan) and Node 24 simulator suite
+# 2. Run the pure-C host unit test suite (Unity + cJSON + ASan + UBSan) and Node 26 simulator suite
 ./tools/test-host.sh
 ./tools/test-host.sh --selftest
 
@@ -346,7 +346,7 @@ cp sdkconfig.defaults.local.example sdkconfig.defaults.local
 
 ### Bench Builds & Reference Simulator (`tools/sim/`)
 
-`tools/sim/` contains a Node 24 reference implementation of the wire contract (`protocol.mjs`), a programmable test server (`sim-server.mjs`) with fault-injection switches (coalesced `101` + `challenge` in one TLS write for `DC-20`, `302` redirect, `1013` close, withheld acks, message floods, expired certs), a simulated bridge (`sim-device.mjs`), and hand-written golden vectors (`tools/sim/vectors/*.json`) shared with the C host tests.
+`tools/sim/` contains a Node 26 reference implementation of the wire contract (`protocol.mjs`), a programmable test server (`sim-server.mjs`) with fault-injection switches (coalesced `101` + `challenge` in one TLS write for `DC-20`, `302` redirect, `1013` close, withheld acks, message floods, expired certs), a simulated bridge (`sim-device.mjs`), and hand-written golden vectors (`tools/sim/vectors/*.json`) shared with the C host tests.
 
 ```bash
 # Run the reference simulator and vector suite inside node:26-slim
