@@ -86,7 +86,7 @@ Never auto-format `main/setup_page.html` (`tools/gen_setup_csp.py` hashes its ex
 
 ## Contributing
 
-Keep `sdkconfig.defaults.local`, `sdkconfig.defaults.bench`, and `tools/privacy-patterns.local` untracked. Enable `git config core.hooksPath tools/githooks` so `tools/privacy-check.sh` runs on every commit.
+Keep `sdkconfig.defaults.local`, `sdkconfig.defaults.bench`, and `tools/privacy-patterns.local` untracked. If your global git hooks also run `.git/hooks`, symlink `.git/hooks/pre-commit -> ../../tools/githooks/pre-commit` and `.git/hooks/commit-msg -> ../../tools/githooks/commit-msg`. Otherwise run `git config core.hooksPath tools/githooks`.
 
 ## Related Repositories
 
